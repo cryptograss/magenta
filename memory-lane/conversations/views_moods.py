@@ -282,6 +282,14 @@ def api_tokens(request):
     return JsonResponse({'blue_railroad': tokens.blue_railroads()})
 
 
+def api_avatars(request):
+    """Each person's picture, for the faces beside their words: {"pictures": {name: url}} (services/avatars.py).
+    Its own request, as tokens are, so a slow wiki never holds up the page; no picture, and the page draws initials."""
+    from .services import avatars
+    people = ThinkingEntity.objects.filter(is_biological_human=True).values_list('name', flat=True)
+    return JsonResponse({'pictures': avatars.pictures(set(people))})
+
+
 def _watchers(request, mood):
     from .services import watchers
     device = mood_auth.device_for(request)

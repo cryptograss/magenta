@@ -189,6 +189,7 @@ urlpatterns = [
     path('api/bundles/<str:record_id>/', views_bundles.api_bundle, name='api_bundle'),
     path('api/bundles/<str:record_id>/text/', views_bundles.api_bundle_text, name='api_bundle_text'),
     path('api/tokens/', views_moods.api_tokens, name='api_tokens'),
+    path('api/avatars/', views_moods.api_avatars, name='api_avatars'),
     path('moods/media/<str:sha256>.<str:ext>', views_moods.media_file, name='mood_media'),
     path('moods/media/<str:sha256>.<str:ext>/preview', views_moods.media_preview, name='mood_media_preview'),
     # The same picture under a size, for looking at: 100 KB as a Mood shows it, 800 KB as its

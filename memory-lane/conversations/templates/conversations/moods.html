@@ -1328,7 +1328,9 @@
   /* One line however many are at work: scrolls sideways rather than stacking (Justin, 27 Oct: reclaim the space). */
   #activityText { display: flex; flex-wrap: nowrap; gap: 4px 14px; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; min-width: 0; }
   #activityText::-webkit-scrollbar { display: none; }
-  #activity .one { display: inline-flex; align-items: center; gap: 8px; }
+  /* Each its own width, the line scrolling sideways when they're more than it holds: squeezed, three at work
+     broke their names a letter to a line. */
+  #activity .one { display: inline-flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; }
   #activity #stopBtn { margin-left: auto; font: inherit; font-size: 12px; padding: 2px 9px; border: 1px solid var(--line);
                        border-radius: 10px; background: var(--panel); color: var(--muted); cursor: pointer; white-space: nowrap; }
   #activity #stopBtn:hover { color: var(--err); border-color: var(--err); }
@@ -2021,6 +2023,51 @@
     #voiceMode .leave { display: none; }
   }
   /* Signed in, you are who you are: no need to choose whose view to see. */
+
+  /* Faces: none on a phone (no room at the left); on a computer, in the gutter (below). */
+  .av { display: none; }
+  /* On a computer, after Element (Justin, 1 Dec 2026). The Mood's bar carries the emergents' settings: their
+     gist beside the name in place of the description, the whole table in what it opens. The box sits at the
+     very bottom, a little shorter, with no field drawn round it: a magenta rule above it divides it from
+     the thread. And a face beside each heading in the thread, in a gutter at its left. */
+  @media (width > 720px) and (not ((pointer: coarse) and (height <= 520px))) {
+    .mood-head.desk { max-width: none; padding: 3px 16px; }
+    .mood-head.desk .mbar { align-items: center; }
+    .mood-head .mthread { flex: none; white-space: nowrap; }
+    .mood-head .gistline { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 0; flex-wrap: nowrap; gap: 4px;
+                           overflow-x: auto; scrollbar-width: none; font-size: 12px; }
+    .mood-head .gistline::-webkit-scrollbar { display: none; }
+    .mood-head .gistline .agent { flex: 0 0 auto; }
+    .mood-head .mbody > .hush { max-width: none; margin: 2px 0 8px; padding: 0; }
+
+    /* The thread fills what the bar and the box leave, so the box is at the bottom however little is said. */
+    main { display: flex; flex-direction: column; }
+    main > * { flex: none; }
+    main > .inner { width: 100%; }
+    #footer { margin-top: auto; border-top: 0; }
+    body.writer #composer { max-width: none; border-top: 1px solid var(--accent); align-items: center; gap: 6px;
+                            padding: 3px max(16px, calc((100% - 760px) / 2 + 16px)) 4px; }
+    #composer .field, #composer .field:focus-within { border: 0; border-radius: 0; background: none; padding: 0; }
+    #composer .field textarea { min-height: 36px; padding: 7px 6px; }
+    #composer .field #attach, #composer .field #memoBtn, #composer .field #emojiBtn, #composer .field #sayHelp { height: 34px; min-width: 34px; margin-bottom: 1px; }
+    #composer #send { padding: 6px 14px; }
+    #composer .expand { top: -7px; }
+
+    /* Faces: 32 px, round, in a gutter the thread keeps at its left; an emergent's turn heading, a line
+       tall when folded, has a smaller one so a run of them doesn't overlap. */
+    .inner { max-width: 800px; padding-left: 62px; }
+    .av { display: inline-flex; position: absolute; align-items: center; justify-content: center; overflow: hidden;
+          width: 32px; height: 32px; border-radius: 50%; left: -38px; top: 10px; flex: none; }
+    .av img { width: 100%; height: 100%; object-fit: cover; }
+    .av.letters { background: var(--av); color: #fff; font-size: 14px; font-weight: 600; letter-spacing: .02em; }
+    .av.agent { color: var(--who, var(--agent)); background: color-mix(in srgb, var(--who, var(--agent)) 16%, transparent); }
+    .av.agent .ico { width: 20px; height: 20px; fill: currentColor; }
+    .turn > .who > .name > .ico, .ahead > .ico { display: none; }
+    .aturn { position: relative; }
+    .ahead > .av { width: 24px; height: 24px; left: -34px; top: 2px; }
+    .ahead > .av .ico { width: 15px; height: 15px; }
+    .abody .turn > .who > .av, .turn.cont > .who > .av { display: none; }
+  }
 </style>
 {% include "conversations/poll_card.html" %}
 </head>
@@ -2587,6 +2634,39 @@
       tokenCounts = await r.json();
     } catch (e) { return; }
     document.querySelectorAll('.badges[data-for]').forEach(el => { el.outerHTML = tokenBadges(el.dataset.for); });
+  }
+
+  // A face beside each heading in the thread, on a computer (Justin, 1 Dec, after Element): a person's
+  // picture from their PickiPedia user page, cropped round (/api/avatars/); else their initials on a disc
+  // of their colour; an emergent, its robot in its colour until emergents have pictures of their own.
+  let avatarPics = {};
+  const AVATAR_HUES = [210, 280, 330, 20, 150, 45, 190, 250];
+  function avatarColour(name) {
+    const own = (looks[name] || {}).colour || '';
+    if (/^#[0-9a-f]{6}$/.test(own)) return own;
+    let h = 0;
+    for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+    return `hsl(${AVATAR_HUES[h % AVATAR_HUES.length]} 45% 42%)`;
+  }
+  function initials(name) {
+    const words = shown(name).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?')[0]).toUpperCase();
+  }
+  function avatar(name, isHuman) {
+    if (!isHuman) return `<span class="av agent" aria-hidden="true">${ICONS.agent}</span>`;
+    const pic = avatarPics[name];
+    return pic ? `<span class="av pic" data-av="${esc(name)}" aria-hidden="true"><img src="${esc(pic)}" alt="" loading="lazy"></span>`
+      : `<span class="av letters" data-av="${esc(name)}" aria-hidden="true" style="--av: ${avatarColour(name)}">${esc(initials(name))}</span>`;
+  }
+  async function loadAvatars() {
+    try {
+      const r = await fetch('/api/avatars/');
+      if (!r.ok) return;
+      avatarPics = (await r.json()).pictures || {};
+    } catch (e) { return; }
+    document.querySelectorAll('.av[data-av]').forEach(el => {
+      if (avatarPics[el.dataset.av]) el.outerHTML = avatar(el.dataset.av, true);
+    });
   }
 
   // Which model, at what effort, an agent's turn ran on.
@@ -3445,29 +3525,36 @@
   let headOpen = !!store.get('headOpen', false);
   // Folded away by default to a handle at its middle, as the Moods list's (Justin, 2 Nov: "completely
   // collapsed by default, with just a handle in the center").
-  let headShown = !!store.get('headShown', false);
+  // On a computer the bar carries the emergents' settings (Justin, 1 Dec), so it's shown unless folded away.
+  let headShown = !!store.get('headShown', !matchMedia(PHONE).matches);
   function drawMoodbar(m) {
     if (!m) { moodbar.innerHTML = ''; return; }
+    // On a computer, the emergents' settings live in this bar (Justin, 1 Dec, after Element): their one-line
+    // gist, pies and all, beside the name, in place of the description; opened, the whole table under it.
+    const desk = !matchMedia(PHONE).matches;
     const handle = `<button type="button" class="headhandle" aria-expanded="${headShown}" title="${headShown
-      ? 'Fold the bar away' : `#${esc(m.slug)}: its name, description and instructions`}" aria-label="${headShown ? 'Fold the Mood\'s bar away' : 'Show the Mood\'s bar'}">${headShown ? '⌃' : '⌄'}</button>`;
-    if (!headShown) { moodbar.innerHTML = `<div class="headfold">${handle}</div>`; return; }
+      ? 'Fold the bar away' : `#${esc(m.slug)}: its name, ${desk ? 'the emergents\' settings' : 'description'} and instructions`}" aria-label="${headShown ? 'Fold the Mood\'s bar away' : 'Show the Mood\'s bar'}">${headShown ? '⌃' : '⌄'}</button>`;
+    if (!headShown) { moodbar.innerHTML = `<div class="headfold">${handle}</div>`; placeHush(); return; }
     const block = m.eth_blockheight ? 'opened at block ' + m.eth_blockheight.toLocaleString() : '';
     const thread = threadLine(m);
-    moodbar.innerHTML = `<div class="mood-head${headOpen ? ' open' : ''}">
-      <div class="mbar" title="${headOpen ? 'Fold it away' : 'Its description, threads and people'}">
-        <button type="button" class="mtoggle" aria-expanded="${headOpen}" aria-label="The Mood's description, threads and people">${headOpen ? '▾' : '▸'}</button>
+    const opens = desk ? "The emergents' settings here, threads and people" : "The Mood's description, threads and people";
+    moodbar.innerHTML = `<div class="mood-head${headOpen ? ' open' : ''}${desk ? ' desk' : ''}">
+      <div class="mbar" title="${headOpen ? 'Fold it away' : esc(opens)}">
+        <button type="button" class="mtoggle" aria-expanded="${headOpen}" aria-label="${esc(opens)}">${headOpen ? '▾' : '▸'}</button>
         <h1>${esc(m.title)}</h1>
-        <span class="mdesc">${m.thread_of ? `${threadMark(m)} of #${esc(m.thread_of)}${m.description ? ' · ' : ''}` : ''}${esc(m.description || '')}</span>
+        ${desk ? `${m.thread_of ? `<span class="mthread">${threadMark(m)} of #${esc(m.thread_of)}</span>` : ''}<span class="mgist-slot"></span>`
+          : `<span class="mdesc">${m.thread_of ? `${threadMark(m)} of #${esc(m.thread_of)}${m.description ? ' · ' : ''}` : ''}${esc(m.description || '')}</span>`}
         <span class="macts"><a href="/moods/${encodeURIComponent(m.slug)}/instructions/" title="What magent is told here: its instructions, this Mood's settings, what each wake says">instructions</a><a href="${moodFolder(m)}" target="_blank" rel="noopener" title="The pictures, video, sound and PDFs left in this Mood's folder on hunter">folder</a>${keyHolder ? `<button type="button" class="newthread" title="Open a thread from here: a Mood of its own, its emergents forked from where they are here, or fresh">⑂ thread</button>` : ''}${m.thread_of && keyHolder ? `<button type="button" class="closethread" title="${isArchived(m.slug) ? 'Open it again' : 'Close it: archived, still readable, a mention still answered'}">${isArchived(m.slug) ? 'reopen' : 'close'}</button>` : ''}</span>
       </div>
       <div class="mbody"${headOpen ? '' : ' hidden'}>
-        ${m.description ? `<p class="desc">${esc(m.description)}</p>` : ''}
+        ${desk ? '<div class="hush-slot"></div>' : m.description ? `<p class="desc">${esc(m.description)}</p>` : ''}
         ${thread}
         <div class="meta">${block ? block + ' · ' : ''}${m.message_count != null ? m.message_count.toLocaleString() + ' messages in the record' : ''}</div>
         <div class="people" id="people">${(m.participants || []).map(n =>
           `<span class="who ${human[n] ? 'human' : 'agent'}" data-who="${esc(n)}"${human[n] ? '' : whoStyle(n)}>${icon(n)}${nameHtml(n)}${tokenBadges(n)}</span>`).join('')}</div>
       </div>
     </div><div class="headfold">${handle}</div>`;
+    placeHush();
   }
   moodbar.addEventListener('click', e => {
     if (e.target.closest('.headhandle')) {
@@ -4695,7 +4782,7 @@
     const answers = t.reply ? `<a class="replyto" href="#m-${esc(t.reply.id)}" data-reveal="${esc(t.reply.id)}" title="Go to the message this replies to">`
       + (t.reply.event ? `↩ ${esc(t.reply.snippet || '(an event)')}</a>`
         : `↩ ${icon(t.reply.sender, human[t.reply.sender] !== false)}<b>${esc(shown(t.reply.sender))}</b> ${esc(t.reply.snippet || '(a message)')}</a>`) : '';
-    el.innerHTML = `<div class="who"><span class="name">${icon(t.sender, t.is_human)}${named}${tokenBadges(t.sender)}</span>${t.is_human ? '' : wakeMark(t.tools)}${tier}${phone}<a class="permalink" href="#m-${esc(t.id)}" title="This message's link: click to copy (paste it with an @mention to have an emergent read from here)"><time datetime="${t.created_at}">${stamp(t.created_at)}</time></a>${cont ? '' : edited}${how(t)}${signed}${onTidings}${cont ? '' : replyBtn + reactBtn + moreBtn}</div>`
+    el.innerHTML = `<div class="who">${avatar(t.sender, t.is_human)}<span class="name">${icon(t.sender, t.is_human)}${named}${tokenBadges(t.sender)}</span>${t.is_human ? '' : wakeMark(t.tools)}${tier}${phone}<a class="permalink" href="#m-${esc(t.id)}" title="This message's link: click to copy (paste it with an @mention to have an emergent read from here)"><time datetime="${t.created_at}">${stamp(t.created_at)}</time></a>${cont ? '' : edited}${how(t)}${signed}${onTidings}${cont ? '' : replyBtn + reactBtn + moreBtn}</div>`
       + answers
       + `<a class="permalink mini" href="#m-${esc(t.id)}" title="${esc(stamp(t.created_at))} · this message's link: click to copy">#</a>`
       + (voiceOn && viewer && !t.deleted ? speakButton(t, true) : '')
@@ -6407,7 +6494,7 @@
     // When it began, as the block it began in (with commas; the time on hover), and the turn's link (to its
     // first step, which opens the turn): click to copy.
     const began = blockText(b._firstBlock, b._firstAt);
-    b.querySelector('.ahead').innerHTML = `<span class="caret">${open ? '▾' : '▸'}</span>`
+    b.querySelector('.ahead').innerHTML = `${avatar(b._agent, false)}<span class="caret">${open ? '▾' : '▸'}</span>`
       + `${icon(b._agent, false)}<b>${esc(b._agent)}</b>${wakeMark(b._tools)}${whyMark(b._why)}${cacheMark(b)}${open ? bundleMark(b) : ''}`
       + (b._firstId ? ` <a class="turnlink" href="/messages/${esc(b._firstId)}" data-href="#m-${esc(b._firstId)}" title="${esc(stamp(b._firstAt))}${began.est ? ' (about this block: its own is stamped a few minutes on)' : ''} · this turn's link: click to copy">${esc(began.text)}</a>` : '')
       + [took ? elapsed(Date.now() / 1000 - took) : '', how].filter(Boolean).map(x => `<span class="how"> · ${esc(x)}</span>`).join('')
@@ -8090,7 +8177,7 @@
     const fullest = Object.keys(agentsNow).sort((a, b) => ((pieAttrs(b) || {}).pct || 0) - ((pieAttrs(a) || {}).pct || 0))[0];
     const gear = document.getElementById('agentsBtn');
     if (fullest) gear.dataset.who = fullest; else delete gear.dataset.who;
-    document.querySelectorAll('.people .who.agent, #hush .agent, #agentsBtn').forEach(el => {
+    document.querySelectorAll('.people .who.agent, #hush .agent, #hushGist .agent, #agentsBtn').forEach(el => {
       const a = pieAttrs(el.dataset.who);
       let p = el.querySelector('.pie');
       if (!a) { if (p) p.remove(); return; }
@@ -8105,6 +8192,24 @@
   // The payload's names for an agent's settings, and the keys its menus carry (data-knob).
   const SHOWN_KNOBS = { listening: 'listening', model: 'model', effort: 'mention_effort', ultracode: 'ultracode',
                         reads: 'catch_up_tokens', discretion: 'discretion', verbosity: 'verbosity' };
+  // Where the settings are drawn: on a computer, in the Mood's bar -- the gist beside its name, the table
+  // in what it opens (Justin, 1 Dec) -- the same two nodes put back each time the bar is drawn, so an open
+  // menu or a glow survives it. On a phone, or with the bar folded away, the footer, as before.
+  const hushBox = document.getElementById('hush');
+  const hushGist = Object.assign(document.createElement('span'), { id: 'hushGist', className: 'hush gistline' });
+  const hushInBar = () => moodbar.contains(hushBox);
+  function placeHush() {
+    const gistSlot = moodbar.querySelector('.mgist-slot'), tableSlot = moodbar.querySelector('.hush-slot');
+    if (gistSlot && tableSlot) {
+      gistSlot.replaceWith(hushGist);
+      tableSlot.replaceWith(hushBox);
+    } else if (moodbar.childElementCount) {  // a phone, or the bar folded away (an empty bar: a Mood on its way)
+      const home = document.getElementById('licenseBar');
+      if (hushBox.nextElementSibling !== home) home.before(hushBox);
+    }
+    renderAgents(agentsNow);
+  }
+  matchMedia(PHONE).addEventListener('change', () => drawMoodbar(headMood));
   function renderAgents(agents) {
     // What someone else changed since the last look (not on first drawing a Mood: nothing to compare).
     const changed = [];
@@ -8117,13 +8222,14 @@
       }
     }
     agentsNow = agents;
-    const box = document.getElementById('hush');
+    const box = hushBox;
     // Redraw the menus only when a setting changed: never under someone's open menu.
     const key = JSON.stringify(Object.entries(agents).map(([n, a]) => [n, a.listening, a.model, a.effort, a.ultracode, a.reads,
-                                                                       a.discretion, a.verbosity, a.pace, viewer]).concat(agentsWhole()));
+                                                                       a.discretion, a.verbosity, a.pace, viewer]).concat(agentsWhole(), hushInBar()));
     if (box && (key !== agentsShown || !box.childElementCount)) {
       agentsShown = key;
       box.innerHTML = agentRows(agents);
+      hushGist.innerHTML = hushInBar() ? agentGists(agents) : '';
     }
     if (box) {
       // Each setting says who set it, and when, on hover; one someone else just changed glows a moment.
@@ -8148,7 +8254,7 @@
   // all, an agent to a row. Open is remembered on a computer; a phone always starts on
   // the one line, which is all the room it has above the box (and there's no ⚙ any more).
   let agentsOpen = matchMedia(PHONE).matches ? false : store.get('agentsOpen', false);
-  const agentsWhole = () => agentsOpen;
+  const agentsWhole = () => hushInBar() || agentsOpen;  // in the bar, the gist is beside the name: below it, the table
   // The model it runs here: set, or last seen running here, or last seen anywhere (never "default").
   function ctx_runs(a) { return a.model || (a.context || {}).model || a.runs || ''; }
   function agentGist(a) {
@@ -8174,16 +8280,16 @@
     agentsShown = '';
     renderAgents(agentsNow);
   });
+  // Each agent's gist, in its colour; a click opens its settings (the folded footer's, or the bar's).
+  const agentGists = agents => Object.entries(agents).map(([agent, a]) =>
+    `<span class="agent gist${a.listening.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}`
+    + ` title="${esc(agent)}: ${esc(describeListening(a.listening))}; model ${esc(a.model || ctx_runs(a))}; click for its settings">${esc(agentGist(a))}</span>`).join('');
   function agentRows(agents) {
     if (!Object.keys(agents).length) return '';
     const whole = agentsWhole();
-    const fold = `<button type="button" class="fold" aria-expanded="${whole}" aria-label="${whole ? 'Fold the emergents\' settings to one line' : 'Open the emergents\' settings'}"`
+    const fold = hushInBar() ? '' : `<button type="button" class="fold" aria-expanded="${whole}" aria-label="${whole ? 'Fold the emergents\' settings to one line' : 'Open the emergents\' settings'}"`
         + ` title="${whole ? 'Fold to one line' : 'Open the emergents\' settings'}">${whole ? '▾' : '▸'}</button>`;
-    if (!whole) {
-      return fold + Object.entries(agents).map(([agent, a]) =>
-        `<span class="agent gist${a.listening.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}`
-        + ` title="${esc(agent)}: ${esc(describeListening(a.listening))}; model ${esc(a.model || ctx_runs(a))}; click for its settings">${esc(agentGist(a))}</span>`).join('');
-    }
+    if (!whole) return fold + agentGists(agents);
     const head = '<span class="agent heads">' + AGENT_HEADS.map(([label, what]) =>
       `<span class="cell"${what ? ` title="${esc(what)}"` : ''}>${esc(label)}</span>`).join('') + '</span>';
     return fold + '<div class="agentgrid">' + head + Object.entries(agents).map(([agent, a]) => {
@@ -11696,7 +11802,7 @@
     if (!turnsEl || !viewer) return null;
     const el = document.createElement('article');
     el.className = 'turn human pending';
-    el.innerHTML = `<div class="who"><span class="name">${icon(viewer, true)}${esc(shown(viewer))}</span>`
+    el.innerHTML = `<div class="who">${avatar(viewer, true)}<span class="name">${icon(viewer, true)}${esc(shown(viewer))}</span>`
       + `<span class="sending">sending…</span></div><div class="body"><p>${roughly(text.replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1'))}</p></div>`;
     const empty = turnsEl.querySelector('.empty'); if (empty) empty.remove();
     turnsEl.appendChild(el);
@@ -12132,7 +12238,7 @@
     // the list (Justin, 31 Oct: over a minute to load, the list rebuilding behind a deploy). Without a Mood
     // in the address, the list says which to open, so it's waited for.
     const listed = loadMoods();
-    listed.then(() => { loadTokens(); fetchBadges(); },  // not awaited: badges fill in when they come
+    listed.then(() => { loadTokens(); loadAvatars(); fetchBadges(); },  // not awaited: badges fill in when they come
                 () => setStatus('cannot reach memory-lane', 'stale'));
     // A share opens where you last were (the Mood opened last in this browser), and this browser remembers
     // which that was: it opens straight away rather than waiting on the list, as an address with a Mood in
