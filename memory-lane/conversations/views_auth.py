@@ -2361,8 +2361,9 @@ def api_video_progress(request, slug, draft):
 
 @require_POST
 def api_video_draft(request, slug):
-    """{"draft", "title"}: a video now on delivery-kid gets its ReleaseDraft page, written as its sender
-    once PickiPedia says yes. Answers {"go": PickiPedia's "may magenta edit for you?"}, to be sent to."""
+    """{"draft", "file": {"name", "size"}}: a video's ReleaseDraft page, made by magenta's wiki bot as the
+    upload starts, and brought up to date once it's all on delivery-kid (services/delivery_kid.write_page).
+    Answers {"page", "title", "did"}. Nothing to say yes to: the sender is named as its uploader."""
     from .services import delivery_kid
     from .views_admin import locked_response
     if locked_response():
@@ -2370,36 +2371,32 @@ def api_video_draft(request, slug):
     device = mood_auth.device_for(request)
     if device is None:
         return JsonResponse({'error': 'sign in first'}, status=401)
-    if not _under_limit(f'video:{device.pk}', VIDEOS_PER_MINUTE):
+    if not _under_limit(f'video-draft:{device.pk}', VIDEOS_PER_MINUTE * 2):
         return JsonResponse({'error': 'slow down'}, status=429)
     mood = Mood.by_slug_or_404(slug)
     try:
         body = json.loads(request.body)
     except ValueError:
         return JsonResponse({'error': 'expected JSON'}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({'error': 'expected {"draft"}'}, status=400)
     try:
-        done = delivery_kid.begin(body.get('draft'), body.get('title'), device, mood, _wiki_upload_return(request),
-                                  then_page=body.get('then') == 'page')
+        done = delivery_kid.write_page(body.get('draft'), device, mood, said=body.get('file'))
     except delivery_kid.UploadError as e:
         return JsonResponse({'error': str(e)}, status=e.status)
-    from .services import wiki_upload
-    response = JsonResponse({'go': done['go']})
-    # The same way back as a picture's (the consumer has one callback); the state says which it was.
-    response.set_cookie(wiki_upload.STATE_COOKIE, done['state'], max_age=wiki_upload.PENDING_FOR, httponly=True,
-                        secure=not settings.DEBUG, samesite='Lax')
-    return response
+    return JsonResponse({k: done[k] for k in ('page', 'title', 'did', 'draft')})
 
 
 @require_GET
 def wiki_upload_return(request):
-    """Back from PickiPedia with its yes (or not): upload a picture, or write a video's ReleaseDraft page, as
-    them; then back to where it was sent."""
+    """Back from PickiPedia with its yes (or not): upload a picture as them; then back to where it was sent.
+    (A video's draft page came back this way too until 1 Dec; magenta's wiki bot writes those now:
+    services/delivery_kid.py.)"""
     from .services import wiki_upload
     from .views_admin import locked_response
     if locked_response():
         return locked_response()
     from django.core.cache import cache
-    from .services import delivery_kid
     device = mood_auth.device_for(request)
     # Normally this browser started the round trip, and its cookies say who
     # and which. But magenta installed as an app (a Mac's Dock, a phone's home
@@ -2410,27 +2407,20 @@ def wiki_upload_return(request):
     # account that said yes to be that same person's, so nobody else's yes
     # can complete it.
     expected = request.COOKIES.get(wiki_upload.STATE_COOKIE, '') or request.GET.get('state', '')
-    # A video's ReleaseDraft page (services/delivery_kid.py) comes back this way too.
-    pending = delivery_kid.pending(expected)
-    video = pending is not None
-    if pending is None and expected:
-        pending = cache.get(f'wiki-upload:{expected}')
-    back = delivery_kid.place(expected) if video else wiki_upload.place(expected)
+    pending = cache.get(f'wiki-upload:{expected}') if expected else None
+    back = wiki_upload.place(expected)
     who = device.entity_id if device is not None else (pending or {}).get('by')
     try:
         if who is None:
             raise wiki_upload.UploadError('this browser is signed out of magenta', status=401)
         if request.GET.get('error') == 'access_denied':
-            raise wiki_upload.UploadError("You didn't allow it on PickiPedia, so nothing went up."
-                                          + (' The video did reach delivery-kid, but has no ReleaseDraft page.'
-                                             if video else ''))
+            raise wiki_upload.UploadError("You didn't allow it on PickiPedia, so nothing went up.")
         if request.GET.get('error'):
             raise wiki_upload.UploadError('PickiPedia gave no permission, so nothing went up: '
                                           + (request.GET.get('error_description') or request.GET['error']))
         if not expected or request.GET.get('state') != expected or not request.GET.get('code'):
             raise wiki_upload.UploadError('that went stale; press → PickiPedia again')
-        finish = delivery_kid.finish if video else wiki_upload.finish
-        done = finish(expected, request.GET['code'], who, _wiki_upload_return(request))
+        done = wiki_upload.finish(expected, request.GET['code'], who, _wiki_upload_return(request))
     except wiki_upload.UploadError as e:
         response = render(request, 'conversations/mood_login.html',
                           {'state': 'upload-refused', 'why': str(e), 'back': back}, status=e.status)

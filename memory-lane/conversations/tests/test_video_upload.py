@@ -123,7 +123,7 @@ async function attempt(size, plan = {}, opts = {}) {
 
 
 @override_settings(DELIVERY_KID_UPLOAD_KEY='upload-key', DELIVERY_KID_URL='https://delivery-kid.example',
-                   PICKIPEDIA_UPLOAD_CLIENT_ID='client', PICKIPEDIA_UPLOAD_CLIENT_SECRET='secret')
+                   PICKIPEDIA_TODO_BOT_USER='bot@magenta', PICKIPEDIA_TODO_BOT_PASSWORD='pw')
 class VideoUploadTest(TestCase):
 
     @classmethod
@@ -150,9 +150,16 @@ class VideoUploadTest(TestCase):
         self.assertIn("const VIDEO_STEPS = ['Send', 'Draft page', 'Finalize', 'Encode', 'Release'];", html)
         # On a phone, the block in front takes the bottom fifth of the screen.
         self.assertRegex(html, r'@media \(max-width: 720px\), \(pointer: coarse\) \{\s*#videoPanel \.vp-item\.first \{ min-height: 20vh;')
-        # Its 🎬 line moves the panel on a step, where it used to drop the card; Send still makes the page.
+        # Its 🎬 line moves the panel on a step, where it used to drop the card.
         self.assertIn('videoWaiting.paged(e.draft, e.page, e.title)', html)
-        self.assertIn("document.querySelector('#videoPanel .make:not(:disabled)')", html)
+
+    def test_its_page_is_made_as_it_starts_with_no_title_box(self):
+        # Fire-and-forget (Justin, 1 Dec): the page as soon as delivery-kid has a draft id, not waited for.
+        html = self.rendered()
+        self.assertIn('if (draft) videoPage(sending.mood, draft, file).then(', html)
+        self.assertIn('const paged = await videoPage(sending.mood, answer.draft_id, file)', html)
+        for gone in ('Its title: <input', "'#videoPanel .make:not(:disabled)'", 'then: make.dataset.then'):
+            self.assertNotIn(gone, html)
 
     def test_the_screen_stays_on_while_a_video_goes_up(self):
         html = self.rendered()
