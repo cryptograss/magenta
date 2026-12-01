@@ -5595,7 +5595,7 @@
       if (e.draft && videoWaiting) videoWaiting.paged(e.draft, e.page, e.title);  // its page is made: the panel moves on a step
       el.innerHTML = `🎬 <b>${esc(shown(e.by || 'someone'))}</b> sent a video to delivery-kid: `
         + `<a href="${esc(e.page || '#')}" target="_blank" rel="noopener">${esc(e.title || 'its ReleaseDraft')}</a>`
-        + ` · title it, review it and finalize it there · ${esc(stamp(e.created_at))}`
+        + ` · title it, review it and finalize it there, whenever · ${esc(stamp(e.created_at))}`
         + `<span class="vprogress"></span>`;
       container.appendChild(el);
       if (e.draft) videoProgress.watch(e.draft, el.querySelector('.vprogress'));
@@ -9639,6 +9639,15 @@
     if (!r.ok) throw new Error(ticket.error || r.status);
     return ticket;
   }
+  // Its ReleaseDraft page, made by magenta's wiki bot as the upload starts and brought up to date once it's
+  // all up (services/delivery_kid.write_page): {page, title, did}. No title box, no PickiPedia round trip:
+  // fire-and-forget (Justin, 1 Dec). The sender is named as its uploader.
+  function videoPage(mood, draft, file) {
+    return fetch('/api/moods/' + encodeURIComponent(mood) + '/video/draft/', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+      body: JSON.stringify({ draft, ...(file ? { file: { name: file.name || 'video', size: file.size } } : {}) }) })
+      .then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || r.status); return b; });
+  }
   function dkAsk(method, to, headers) {  // a small request to delivery-kid: {status, body}, or a rejection when it can't be reached
     return fetch(to, { method, headers }).then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
   }
@@ -9699,6 +9708,10 @@
       }
       sending.draft = draft;
       sending.pieces = pieces;
+      // Its page now, while the bytes go up: not waited for, and a failure here doesn't stop the upload
+      // (the call after it's up makes the whole page anyway).
+      if (draft) videoPage(sending.mood, draft, file).then(b => { sending.page = b.page; sending.title = b.title; renderVideoPanel(); })
+        .catch(e => { sending.pageError = e.message; });
       let answer;
       if (pieces) {
         videoLeftOff.set({ draft, name, size: file.size, mood: sending.mood, sent: from, at: Date.now() });
@@ -9713,17 +9726,23 @@
       } else {
         answer = await sendVideoWhole(file, ticket, draft, sending);
       }
-      // In: its title, and PickiPedia only when they ask for it (Sky, 12 Oct: being sent there the
-      // moment it landed was too abrupt). Kept in this browser, so a reload or a send in between doesn't lose it.
+      // In: its page gets what delivery-kid found in the file (or, from a delivery-kid that couldn't make the
+      // draft before its bytes, is made now). Followed in the panel from here, kept in this browser.
       videoSending = null;
       videoLeftOff.set(null);
       syncScreenWake();
-      videoWaiting.add({ draft: answer.draft_id, name, size: file.size, title: name.replace(/\.[^.]+$/, ''), mood: sending.mood, at: Date.now() });
+      const paged = await videoPage(sending.mood, answer.draft_id, file).catch(e => { showError('video: its draft page: ' + e.message); return null; });
+      videoWaiting.add({ draft: answer.draft_id, name, size: file.size, title: paged?.title || sending.title || name.replace(/\.[^.]+$/, ''),
+                         page: paged?.page || sending.page || '', mood: sending.mood, at: Date.now() });
     } catch (e) {
       videoSending = null;
       syncScreenWake();
       // Cancelled: their choice, so what went up is deleted and nothing sits on delivery-kid without a page.
-      if (e.message === 'cancelled' && draft && dk) dkAsk('DELETE', `${dk}/${draft}`, headers()).catch(() => {});
+      // Its page says so, once delivery-kid has let them go.
+      if (e.message === 'cancelled' && draft && dk) {
+        const mood = sending.mood;
+        dkAsk('DELETE', `${dk}/${draft}`, headers()).then(() => videoPage(mood, draft)).catch(() => {});
+      }
       // In pieces, a dropped connection never ends up here (it waits and carries on): this is a refusal, or a
       // cancel, and there is nothing left to carry on with.
       if (mine) videoLeftOff.set(null);
@@ -9824,6 +9843,8 @@
       if (p.status === 'finalize_failed') return ` · <b>finalize failed</b>${msg}`;
       if (p.status === 'gone') return ` · its files are deleted (abandoned)`;
       if (p.status === 'uploaded') return ` · waiting to be finalized`;
+      if (['awaiting_upload', 'uploading'].includes(p.status)) return ` · <b>going up</b>`;
+      if (p.status === 'upload_failed') return ` · its upload stopped`;
       return ` · ${esc(p.status || '')}`;
     },
   };
@@ -9860,10 +9881,6 @@
       try { localStorage.setItem(this.KEY, JSON.stringify(list)); } catch (e) {}
       renderVideoPanel();
     },
-    retitle(draft, title) {  // typed, not yet sent: kept, without redrawing the box being typed in
-      const list = this.all(), mine = list.find(w => w.draft === draft);
-      if (mine) { mine.title = title; try { localStorage.setItem(this.KEY, JSON.stringify(list)); } catch (e) {} }
-    },
   };
   // The five steps a video takes, and which one it's on: 0 sending, 1 its draft page, 2 finalizing (a
   // person's press, on PickiPedia), 3 encoding and pinning, 4 its Release page.
@@ -9877,11 +9894,10 @@
       + (v.size ? `<span class="vp-size">${esc(sizeOf(v.size))}</span>` : '') + extra + `</div>`;
     const x = title => `<button type="button" class="vp-x" title="${esc(title)}" aria-label="${esc(title)}">✕</button>`;
     const page = v.page ? `<a class="vp-go" href="${esc(v.page)}" target="_blank" rel="noopener">Open its draft page</a>` : '';
-    if (!v.page) {
-      return head(x('Forget this one. The video stays on delivery-kid, without a draft page.')) + videoSteps(1)
-        + `<div class="vp-what"><b>It's on delivery-kid.</b> Next: its draft page on PickiPedia.</div>`
-        + `<div class="vp-act"><label>Its title: <input type="text" maxlength="200" value="${esc(v.title || '')}"></label>`
-        + `<button type="button" class="make" title="Or press Send, which then opens the draft page">Make its draft page</button></div>`;
+    if (!v.page) {  // its page didn't get made as it went up: once more, by hand
+      return head(x('Forget this one. The video stays on delivery-kid, without a draft page.')) + videoSteps(1, true)
+        + `<div class="vp-what"><b>It's on delivery-kid,</b> but its draft page didn't get made.</div>`
+        + `<div class="vp-act"><button type="button" class="make">Make its draft page</button></div>`;
     }
     if (p.status === 'finalized') {
       return head(x('Done: take it off this panel')) + videoSteps(5)
@@ -9916,7 +9932,8 @@
       items.push({ cls: 'sending', html: `<div class="vp-head"><span class="vp-name">🎬 ${esc(s.name)}</span><span class="vp-size">${esc(sizeOf(s.size))}</span>`
         + `<button type="button" class="vp-cancel">cancel</button></div>` + videoSteps(0)
         + `<div class="vp-bar${s.state === 'waiting' ? ' wait' : ''}"><span class="fill" style="width:${pct}%"></span></div>`
-        + `<div class="vp-what">${videoSendingSays(s, pct)}</div><div class="vp-note">${esc(videoSendingNote(s))}</div>` });
+        + `<div class="vp-what">${videoSendingSays(s, pct)}</div><div class="vp-note">${esc(videoSendingNote(s))}</div>`
+        + `<div class="vp-act">${s.page ? `<a class="vp-go" href="${esc(s.page)}" target="_blank" rel="noopener">Its draft page</a>` : ''}</div>` });
     }
     const left = !s && videoLeftOff.get();
     if (left && left.mood === current) {
@@ -9929,7 +9946,7 @@
     }
     for (const v of videoWaiting.all().filter(w => w.mood === current)) items.push({ cls: 'waiting', draft: v.draft, html: videoItemHtml(v) });
     // Typing a title isn't to be interrupted by a redraw that changes nothing.
-    const drawn = JSON.stringify(items.map(i => [i.cls, i.draft, i.cls === 'sending' ? '' : i.html]));
+    const drawn = JSON.stringify(items.map(i => [i.cls, i.draft, i.cls === 'sending' ? s.page || '' : i.html]));
     videoPanel.hidden = !items.length;
     if (videoPanel.dataset.drawn === drawn) return;
     videoPanel.dataset.drawn = drawn;
@@ -9943,10 +9960,6 @@
     });
     videoFollow.look();
   }
-  videoPanel.addEventListener('input', e => {
-    const item = e.target.closest('.vp-item.waiting');
-    if (item && e.target.matches('input[type=text]')) videoWaiting.retitle(item.dataset.draft, e.target.value);
-  });
   videoPanel.addEventListener('click', async e => {
     const item = e.target.closest('.vp-item');
     if (!item) return;
@@ -9972,15 +9985,10 @@
     const make = e.target.closest('.make');
     if (make && v) {
       make.disabled = true;
-      make.textContent = 'Off to PickiPedia…';
+      make.textContent = 'Making it…';
       try {
-        const r = await fetch('/api/moods/' + encodeURIComponent(v.mood) + '/video/draft/', { method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
-          body: JSON.stringify({ draft: v.draft, title: item.querySelector('input').value, then: make.dataset.then }) });
-        const body = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(body.error || r.status);
-        saveDraft();
-        location.href = body.go;  // back here once the page is written; its 🎬 line moves this on a step
+        const body = await videoPage(v.mood, v.draft, { name: v.name, size: v.size });
+        videoWaiting.paged(v.draft, body.page, body.title);
       } catch (err) {
         make.disabled = false;
         make.textContent = 'Make its draft page';
@@ -11686,11 +11694,6 @@
       return;
     }
     const text = [words, ...sentTray.map(a => a.markdown)].filter(Boolean).join('\n');
-    // A video waiting for its title in the panel: Send makes its draft page too, as its button does, and then
-    // opens that page (Sky, 15 Oct); after what's typed is sent, since it leaves for PickiPedia.
-    const makeDraft = document.querySelector('#videoPanel .make:not(:disabled)');
-    const sendOn = () => { makeDraft.dataset.then = 'page'; makeDraft.click(); delete makeDraft.dataset.then; };
-    if (!text && makeDraft) { sendOn(); return; }
     if (!text || !current) return;
     sendBtn.disabled = true;
     composer.querySelectorAll('.note.wiki-mention').forEach(el => el.remove());
@@ -11746,7 +11749,6 @@
         setTimeout(() => note && note.remove(), 8000);
       }
       await poll(false);
-      if (makeDraft && makeDraft.isConnected) sendOn();
     } catch (e) {
       voicePending = null; renderVoiceMode();
       if (sent) {
