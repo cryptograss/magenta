@@ -57,7 +57,7 @@
              margin: 10px 0 4px; font-weight: 600; }
   .list ol { margin: 0; padding: 0; list-style: none; font-size: 13px; }
   .list li { display: flex; gap: 8px; justify-content: space-between; padding: 1px 0; }
-  .list li a, .list li span.what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .list li a, .list li span.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .list li b { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
   .list .none { color: var(--muted); font-size: 12.5px; }
   .site .when { color: var(--muted); font-size: 12px; margin-top: 10px; }
@@ -136,8 +136,14 @@
   {% endfor %}
   </div>
 
-  <p class="kept">A visit is someone heard again after half an hour's quiet. People, crawlers and ours are told
-    apart by the name the browser gives itself, so a crawler that lies is counted as a person. Links followed are
+  <p class="kept">A person is a browser that draws one of the site's pages: anything can call itself a browser,
+    but only one that has opened a page asks for its stylesheet, its scripts and pictures, and whatever its
+    own script polls for, each naming that page as where it came from. Until then a visit is counted with the
+    robots, and once it does, the page it opened first is moved across with it. A visit is someone heard
+    again after half an hour's quiet. A robot that draws pages as a browser does is counted as a person all
+    the same &mdash; no log can tell the difference &mdash; and so is anyone who blocks a Referer outright,
+    the other way. The whole dashboard counts every address that asked for anything, robots and all, which
+    is why its visitors run so much higher. Links followed are
     within the site itself: a click out to somewhere else is invisible to a server, and the only way to see one
     would be a script in the reader's browser, which we don't do. Left out on purpose: addresses (a visitor is a
     number made with a salt that changes daily), anything in a query string that isn't the page's name, and what
@@ -166,36 +172,48 @@
   // What each description counts, in words (Justin, 22 Nov: "so it's obvious what the descriptions mean").
   // Shown on hover and on tap, and in the page for a screen reader.
   const TIPS = {
-    visits: 'A reader, counted once until half an hour goes by with nothing asked for. The only thing a log '
-          + 'has to go on is the name a browser gives itself, so a crawler that calls itself Chrome lands here.',
-    asked: 'Requests by people in this window: pages, not the stylesheets, scripts and images a page pulls in '
-         + 'with it, and not the stats pages themselves.',
-    crawlers: "Other people's robots, as a share of everything asked for: search engines, AI crawlers, feed "
-            + 'readers, scanners. Told apart by the name in the user agent.',
-    ours: 'Us, not readers: magenta’s own pollers and every open tab asking for news, each emergent’s '
-        + 'runner, the walks, the wiki’s MCP server, scripts and curl. Counted apart so it can’t '
-        + 'flatter the number of people.',
-    bar: 'Everything asked for in this window, split three ways: people, other people’s crawlers, and our '
-       + 'own machinery.',
-    pages: 'Most asked for, by anyone, people and robots alike. A wiki page keeps its title: '
-         + '/index.php?title=Doc_Watson is that page, not an undifferentiated "index.php".',
+    visits: 'Someone whose browser drew one of this site’s pages — asked for its stylesheet, a script, a '
+          + 'picture, or a poll its own script makes — counted once until half an hour goes by with nothing '
+          + 'asked for. Calling itself a browser isn’t enough: on PickiPedia most things that do never draw a '
+          + 'page at all.',
+    asked: 'Pages people opened in this window, one a page: not the stylesheets, scripts, pictures and polls '
+         + 'a page brings with it, not a section framed inside another page, and not the stats pages.',
+    crawlers: 'Robots, as a share of everything asked for: search engines, AI crawlers, scanners, any program '
+            + 'that isn’t ours — and anything that calls itself a browser but never draws a page here.',
+    ours: 'Us, not readers: each emergent’s runner and poller, the walks, the wiki’s MCP server, scripts '
+        + 'and curl, by the names they give themselves. Counted apart so it can’t flatter the number of '
+        + 'people. A person with magenta open in a tab is a person.',
+    bar: 'Everything asked for in this window, split three ways: people, robots, and our own machinery.',
+    pages: 'The pages people opened, most first. A wiki page keeps its title: /index.php?title=Doc_Watson '
+         + 'is that page, not an undifferentiated "index.php". What robots ask for is under “who asked” and '
+         + '“asked for, not there”.',
     from: 'The site, and the post, a reader followed a link from, as their browser reported it. The host and '
         + 'path are kept and the query string never is, so what someone typed into a search engine isn’t here.',
     followed: 'Links inside the site that people followed, counted where they landed. A click out to another '
             + 'site is invisible to a server: the only way to count one is a script in the reader’s browser, '
             + 'which we don’t do.',
     missing: 'Asked for and not there (404): broken links of ours, URLs that moved, and robots trying their luck.',
+    clients: 'Who is behind the asks, by the name each gives itself: mwclient, Googlebot, curl, a library. '
+           + 'Everything is counted here, the stylesheets and pictures of a page included, since the question '
+           + 'is who is making the box work. A browser is never named one at a time — its user agent beside '
+           + 'what it asked for is most of a fingerprint — so it is “a person’s browser” once it has drawn a '
+           + 'page, and “calls itself a browser” if it never does.',
   };
   const tip = (label, key) =>
     `<span class="tip word" tabindex="0" data-tip="${esc(TIPS[key])}">${esc(label)}`
     + `<i class="sr"> — ${esc(TIPS[key])}</i></span>`;
 
+  // `kind` says what a row is, and so where it links. A client is a program's name rather than somewhere to
+  // go, so it is the one list whose rows are plain text.
   function list(host, title, key, kind, rows, unit, empty) {
     const head = `<h3>${tip(title, key)}</h3>`;
     if (!rows || !rows.length) return `<div class="list">${head}<p class="none">${empty}</p></div>`;
-    return `<div class="list">${head}<ol>` + rows.map(r =>
-      `<li><a href="${esc(linkFor(host, kind, r.what))}" target="_blank" rel="noopener" title="${esc(r.what)}">${esc(r.what)}</a>`
-      + `<b>${fmt(r.n)}${unit ? ' ' + unit : ''}</b></li>`).join('') + '</ol></div>';
+    return `<div class="list">${head}<ol>` + rows.map(r => {
+      const name = kind
+        ? `<a href="${esc(linkFor(host, kind, r.what))}" target="_blank" rel="noopener" title="${esc(r.what)}">${esc(r.what)}</a>`
+        : `<span class="name" title="${esc(r.what)}">${esc(r.what)}</span>`;
+      return `<li>${name}<b>${fmt(r.n)}${unit ? ' ' + unit : ''}</b></li>`;
+    }).join('') + '</ol></div>';
   }
 
   // How far back this box's own count reaches. Until it reaches past the window, a longer window holds the
@@ -226,7 +244,7 @@
       body.innerHTML =
         `<div class="nums">
            <div class="num people"><b>${fmt(vis.people)}</b><span>${tip('visits by people', 'visits')}</span></div>
-           <div class="num"><b>${fmt(req.people)}</b><span>${tip('pages they asked for', 'asked')}</span></div>
+           <div class="num"><b>${fmt(w.views == null ? req.people : w.views)}</b><span>${tip('pages they opened', 'asked')}</span></div>
            <div class="num"><b>${share('crawlers')}%</b><span>${tip('of it crawlers', 'crawlers')}</span></div>
            <div class="num"><b>${share('ours')}%</b><span>${tip('our own machinery', 'ours')}</span></div>
          </div>
@@ -239,10 +257,11 @@
            </div>
          </div>`
         + since(site, w)
-        + list(site.host, 'Most read', 'pages', 'page', w.pages, 'asks', 'nothing read yet')
+        + list(site.host, 'Most read', 'pages', 'page', w.pages, w.views == null ? 'asks' : 'reads', 'nothing read yet')
         + list(site.host, 'They came from', 'from', 'from', w.from, 'visits', 'nobody arrived from another site')
         + list(site.host, 'Links they followed here', 'followed', 'followed', w.followed, 'times', 'no links followed yet')
-        + list(site.host, 'Asked for, not there', 'missing', 'page', w.missing, 'asks', 'nothing missing');
+        + list(site.host, 'Asked for, not there', 'missing', 'page', w.missing, 'asks', 'nothing missing')
+        + list(site.host, 'Who asked', 'clients', null, w.clients, 'asks', 'nobody yet');
       when.textContent = site.updated ? `counted up to ${new Date(site.updated).toLocaleTimeString()}` : '';
     }
   }
