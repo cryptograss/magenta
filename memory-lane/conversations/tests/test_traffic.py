@@ -16,7 +16,7 @@ def window(people=120, crawlers=300, ours=40, pages=(('/wiki/Doc_Watson', 90),),
     return {
         'since': since, 'hours': hours, 'full': full,
         'requests': {'people': people, 'crawlers': crawlers, 'ours': ours},
-        'visits': {'people': 31, 'crawlers': 4, 'ours': 2},
+        'visits': {'people': 31, 'crawlers': 4, 'ours': 2}, 'views': 77,
         'bytes': 12345, 'status': {'2xx': 450, '4xx': 10},
         'pages': [{'what': what, 'n': n} for what, n in pages],
         'from': [{'what': 'www.reddit.com/r/bluegrass/comments/1abcd/the_connectome/', 'n': 24}],
@@ -161,15 +161,27 @@ class TrafficSectionTest(TestCase):
         """Justin, 22 Nov: "add some tooltips, so it's obvious what the descriptions mean (eg 'our own
         machinery')". The words are in the page, for a screen reader as well as a pointer."""
         html = self.client.get('/traffic/', {'embed': '1'}).content.decode()
-        for described in ('visits by people', 'pages they asked for', 'of it crawlers',
+        for described in ('visits by people', 'pages they opened', 'of it crawlers',
                           'our own machinery', 'Most read', 'They came from',
                           'Links they followed here', 'Asked for, not there', 'Who asked'):
             self.assertIn(described, html)
         self.assertIn('TIPS = {', html)
-        for words in ('half an hour goes by', 'any other program that isn’t ours', 'each emergent’s',
+        for words in ('half an hour goes by', 'never draws a page here', 'each emergent’s',
                       'invisible to a server', 'keeps its title',
                       'by the name each gives itself'):      # who asked: the programs, named
             self.assertIn(words, html)
+
+    def test_a_person_is_a_browser_that_drew_a_page(self):
+        """Justin, #performance, 2 Dec: "almost 25k visitors in the past 24 hours -- is that accurate?" No:
+        a browser was a person on its word, and on PickiPedia most things that say so never draw a page.
+        The rollup now counts a person only once their browser does, and the page says so -- and draws the
+        pages they opened (`views`), not every ask they made, under "pages they opened"."""
+        html = self.client.get('/traffic/', {'embed': '1'}).content.decode()
+        self.assertIn('A person is a browser that draws one of the site', html)
+        self.assertIn('why its visitors run so much higher', html)       # the whole dashboard's count
+        self.assertIn('w.views == null ? req.people : w.views', html)     # an older rollup still draws
+        self.assertIn('"views": 77', html)
+        self.assertNotIn('every open tab asking for news', html)         # a person with a tab open is one
         self.assertIn('class="tip word"', html)                     # the underlined descriptions
         self.assertEqual(html.count('button type="button" class="tip"'), 3)   # and the three windows
 
@@ -181,7 +193,7 @@ class TrafficSectionTest(TestCase):
         self.assertIn("list(site.host, 'Who asked', 'clients', null, w.clients", html)
         self.assertIn('"what": "mwclient"', html)
         self.assertIn('"what": "a browser"', html)
-        self.assertIn('<span class="what" title=', html)      # named, not linked
+        self.assertIn('<span class="name" title=', html)      # named, not linked
 
     def test_the_page_can_say_how_far_back_a_box_has_counted(self):
         html = self.client.get('/traffic/', {'embed': '1'}).content.decode()
