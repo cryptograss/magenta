@@ -722,6 +722,21 @@ def yarn_clip(url):
     return match.group(2) if match and match.group(1) in YARN_HOSTS else None
 
 
+# An Instagram post or reel (Justin, 1 Dec: "we need some kind of way to show instagram vids here. I hate to
+# say it, but it's true"): a card that becomes Instagram's own embed when pressed, as a Yarn clip does. Nothing
+# is asked of Instagram, by this server or a reader's browser, until someone presses it.
+_INSTAGRAM = re.compile(r'https://(?:www\.)?instagram\.com/(?:[A-Za-z0-9_.]{1,30}/)?(p|reels?|tv)/([A-Za-z0-9_-]{5,40})/?'
+                        r'(?:\?[^#\s]*)?(?:#\S*)?$')
+
+
+def instagram_post(url):
+    """'reel/<code>', 'p/<code>' or 'tv/<code>' when url is an Instagram post's page, else None."""
+    match = _INSTAGRAM.match(url)
+    if not match:
+        return None
+    return f'{"reel" if match.group(1).startswith("reel") else match.group(1)}/{match.group(2)}'
+
+
 # A clip of our own (`magenta.sh clips save`, models.YarnClip with made_by): /clips/<id> here.
 _OWN_CLIP = re.compile(r'https?://[a-z0-9.-]+(?::\d+)?/clips/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?$')
 
@@ -846,6 +861,10 @@ def _link_url(match):
     own = own_clip(url)
     if own and (card := own_clip_card(own, url)):
         return card + tail
+    post = instagram_post(url)
+    if post:
+        what = 'Instagram reel' if post.startswith('reel/') else 'Instagram video' if post.startswith('tv/') else 'Instagram post'
+        return f'<a class="insta" href="{url}" data-insta="{post}"{_OUT}>▶ {what}</a>{tail}'
     clip = yarn_clip(url)
     if clip:
         # Kept here already (services/yarn_kept.py): ▶ plays our copy, never asking Yarn.
@@ -863,7 +882,7 @@ def _link_url(match):
 
 def plain_links(text):
     """The web links in what was said that show as plain links -- not a picture, a release, a page
-    of PickiPedia, a Yarn clip or a message here -- in order, each once: the ones a card is for
+    of PickiPedia, a Yarn clip, an Instagram post or a message here -- in order, each once: the ones a card is for
     (services/unfurl.py)."""
     text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
     text = _INLINE_CODE.sub(' ', text)

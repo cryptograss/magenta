@@ -826,6 +826,12 @@
   .turn .body a.yarn .yarnplay { position: absolute; inset: 0; margin: auto; width: 56px; height: 56px; border-radius: 50%;
     background: rgba(0,0,0,.55); color: #fff; font-size: 24px; line-height: 56px; text-align: center; padding-left: 4px; }
   .turn .body a.yarn.thumb:hover .yarnplay { background: var(--accent); }
+  /* An Instagram post or reel: a card until pressed, then Instagram's own embed in its place (Justin, 1 Dec). */
+  .turn .body a.insta { display: inline-block; margin: 4px 0; padding: 6px 12px; border: 1px solid var(--line);
+    border-radius: 8px; background: var(--panel); color: var(--ink); text-decoration: none; font-size: .95em; }
+  .turn .body a.insta:hover { border-color: var(--accent); }
+  .turn .body iframe.instabox { display: block; width: min(400px, 100%); height: min(760px, 85vh); margin: 4px 0;
+    border: 0; border-radius: 8px; background: #fff; }
   .mention { background: var(--code); border-radius: 4px; padding: 0 4px; font-weight: 600; }
   a.mention { color: inherit; text-decoration: none; }  /* to their PickiPedia page (mood_view.mention_page) */
   a.mention:hover { text-decoration: underline; }
@@ -4600,6 +4606,23 @@
     });
     box.appendChild(video);
     a.replaceWith(box);
+  });
+
+  // An Instagram post or reel (mood_view.instagram_post): pressed, Instagram's own embed takes the card's place.
+  // Only then does this browser ask Instagram for anything. Ctrl-click opens it there instead.
+  const INSTA_POST = /^(p|reel|tv)\/[A-Za-z0-9_-]{5,40}$/;
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a.insta[data-insta]');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0 || !INSTA_POST.test(a.dataset.insta)) return;
+    e.preventDefault();
+    const frame = document.createElement('iframe');
+    frame.className = 'instabox';
+    frame.src = `https://www.instagram.com/${a.dataset.insta}/embed/`;
+    frame.title = a.textContent.replace('▶', '').trim();
+    frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    frame.allowFullscreen = true;
+    frame.referrerPolicy = 'no-referrer';
+    a.replaceWith(frame);
   });
 
   // A person's voice memo: its player stands out, the first ~200 characters of what was said stay in view, and a
