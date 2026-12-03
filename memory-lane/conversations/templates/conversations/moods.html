@@ -9050,7 +9050,11 @@
         if (!same || same.kind !== 'clips' || same.prefix !== prefix) return;  // they've typed on
         // The clip's own frame, not what it's for (Justin, 25 Nov): as the names are whittled down you see
         // which clip each one is. What it's for is still there to hover (Magenta:Clips has it in full).
-        choices = clips.filter(c => c.name.startsWith(prefix)).slice(0, 8)
+        // Any part of a name finds it (Justin, 3 Dec): 'meat' finds bird-meat. Those that begin with it
+        // first, then those with a word that does (after a '-'), then the rest; by name within each.
+        const rank = n => n.startsWith(prefix) ? 0 : n.split(/[-_']/).some(w => w.startsWith(prefix)) ? 1 : 2;
+        choices = clips.filter(c => c.name.includes(prefix))
+          .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name)).slice(0, 8)
           .map(c => ({ insert: c.name, cls: 'clip', title: c.for || '',
             html: (c.still ? `<img class="shot" src="${esc(c.still)}" data-clip="${esc(c.clip)}" alt="">`
                            : `<span class="emo">🎬</span>`) + `<b>${esc(c.name)}</b>` }));
