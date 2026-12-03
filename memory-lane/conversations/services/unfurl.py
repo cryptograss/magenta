@@ -21,6 +21,13 @@ Fetching a page someone named is the part to be careful with:
 The picture is the page's own, shown from where it is (https only, no
 referrer). Links that already show in place -- PickiPedia, Commons,
 delivery-kid, Yarn, a message here -- get no card (mood_view._link_url).
+
+But a PickiPedia page's address on a line of its own is shared, not mentioned:
+it gets a card too (mood_view.wiki_alone; Justin, #interfaces, 3 Dec 2026),
+made from the wiki's own card of the page (api.php?action=pagecard, as
+Tidings reads a post's masthead), not its OpenGraph tags, which call a post
+"User:Name/Title" under the site's logo. A post's card says who wrote it and
+how long it takes to read, with their picture if the post has none.
 """
 
 import html
@@ -145,10 +152,40 @@ def _oembed(url, http):
             'image': image if image.startswith('https://') else '', 'site': str(data.get('provider_name') or '')[:80]}
 
 
+def wiki_card(url, title, http):
+    """A PickiPedia page's card from the wiki's own (pagecard): {'url', 'title', 'description', 'image',
+    'site'}, or {} if the wiki has no such page or doesn't answer."""
+    from .mood_view import pickipedia_url
+    from .wiki_lead import post_of
+    base = pickipedia_url()
+    try:
+        got = http.get(f'{base}/api.php', timeout=TIMEOUT, headers={'User-Agent': 'memory-lane (magenta; link previews)'},
+                       params={'action': 'pagecard', 'titles': title, 'format': 'json', 'formatversion': 2}).json()
+        page = (got.get('pagecard') or [{}])[0] if isinstance(got, dict) else {}
+    except Exception:  # noqa: BLE001 -- no answer: no card
+        return {}
+    if not isinstance(page, dict) or page.get('kind') in (None, 'missing') or not page.get('title'):
+        return {}
+    post = post_of(page, base)
+    image = page.get('image') or (post['author']['avatar'] if post else '') or ''
+    site = ['PickiPedia']
+    if post:
+        site += [f"by {post['author']['name']}" if post['author']['name'] else '', post['reads']]
+    return {'url': url, 'title': ' '.join(str(post['headline'] if post else page['title']).split())[:200],
+            'description': ' '.join(str((post and post['dek']) or page.get('text') or '').split())[:300],
+            'image': image if isinstance(image, str) and image.startswith('https://') else '',
+            'site': ' · '.join(s for s in site if s)[:80]}
+
+
 def card(url, http=None):
     """A link's card, kept a day; None if there isn't one to show."""
+    from .mood_view import pickipedia_page
     key = 'unfurl:' + url[:400]
     found = cache.get(key)
+    if found is None and (page := pickipedia_page(url)):
+        import requests
+        found = wiki_card(url, page[0], http or requests)
+        cache.set(key, found, FOUND_FOR if found else MISSED_FOR)
     if found is None:
         import requests
         try:
@@ -165,6 +202,7 @@ def card(url, http=None):
 
 
 def links_in(text):
-    """The links in what was said that show as plain links, so get a card: at most PER_MESSAGE."""
-    from .mood_view import plain_links
-    return plain_links(text)[:PER_MESSAGE]
+    """The links in what was said that show as plain links, then PickiPedia pages on lines of their own: each
+    gets a card, at most PER_MESSAGE."""
+    from .mood_view import plain_links, wiki_alone
+    return (plain_links(text) + wiki_alone(text))[:PER_MESSAGE]
