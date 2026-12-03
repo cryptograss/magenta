@@ -899,6 +899,22 @@ def plain_links(text):
 OWN_HOSTS = {'magenta.cryptograss.live', 'memory-lane.maybelle.cryptograss.live'}
 
 
+def wiki_alone(text):
+    """PickiPedia pages whose address is a line of its own in what was said, in order, each once: pasted to
+    be shared, each gets a card (services/unfurl.py) as any other site's link does (Justin, #interfaces, 3 Dec
+    2026). A page's address amid words stays the link it shows as, its title, with no card."""
+    text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
+    found = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not _URL.fullmatch(line):
+            continue
+        url, _ = _trim_url(line)
+        if url == line and url not in found and pickipedia_page(url):
+            found.append(url)
+    return found
+
+
 def _inline(text, mentionable=()):
     # Each linker's output is lifted out, so no later pass ever reads
     # markup: a URL inside an href, say, must not be linked again -- that
