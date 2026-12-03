@@ -12,15 +12,19 @@ as that license allows: under it, unchanged -- only its sharer may change it
 -- and its file page saying who shared it, as its author. Pictures an agent
 brought in carry no such license from a person, and don't go.
 
-It goes up from the uploader's own PickiPedia account, so the file's
-history says who put it there. Pressing the button sends them to PickiPedia to let magenta upload
-for them (OAuth 2, the "magenta uploads" consumer: settings.
-PICKIPEDIA_UPLOAD_CLIENT_ID / _SECRET; unset, there is no button). Back here
-(views_auth.wiki_upload_return), the upload is made with that permission and
-the permission dropped: nothing kept here can act as anyone on the wiki. The
-sign-in consumer (wiki_auth) stays identity-only.
+It goes up from magenta's wiki bot (todo_ticks.Bot), the moment the button's
+form is sent: no PickiPedia round trip (Justin, 3 Dec: "magenta bot it is, at
+least for now"). Until then it went up from the presser's own account through
+PickiPedia's "may magenta upload for you?", asked every time, because magenta
+kept no permission to act as anyone. The bot keeps that true: nothing kept
+here can act as a person on the wiki. Who put it there is said instead, the
+way a video's draft says it (services/delivery_kid.py): the file page says
+who shared it (its author) and who sent it up, and the upload's summary names
+them, so the file's history reads "for [[User:Name]]". Whoever sends it up
+needs a PickiPedia name (the names list, or their own PickiPedia sign-in) that
+PickiPedia says is a person's.
 
-Before anyone is sent anywhere, PickiPedia is asked, as anyone may ask,
+First PickiPedia is asked, as anyone may ask,
 whether it has the very same picture already -- then that File: is linked
 to, never uploaded twice -- and whether the name is taken: then they choose
 another, never overwriting. What happened is kept in the Mood (a
@@ -40,8 +44,6 @@ LICENSE_TEXT = {
     'cc-by-sa-4.0': 'Released by its author under [https://creativecommons.org/licenses/by-sa/4.0/ CC BY-SA 4.0].',
     'cc0': 'Dedicated by its author to the public domain ([https://creativecommons.org/publicdomain/zero/1.0/ CC0]).',
 }
-STATE_COOKIE = 'wiki_upload'
-PENDING_FOR = 900  # seconds to say yes on PickiPedia (signing in there first, perhaps)
 _UNSAFE = re.compile(r'[#<>\[\]|{}/:\\\x00-\x1f]+')
 
 
@@ -52,8 +54,8 @@ class UploadError(Exception):
 
 
 def enabled():
-    return bool(getattr(settings, 'PICKIPEDIA_UPLOAD_CLIENT_ID', '')
-                and getattr(settings, 'PICKIPEDIA_UPLOAD_CLIENT_SECRET', ''))
+    from . import todo_ticks
+    return todo_ticks.enabled()
 
 
 def file_name(wanted, mime):
@@ -76,14 +78,16 @@ def already(sha):
     return {'file': row['file'], 'page': row['page']} if row else None
 
 
-def page_text(description, license, link, author=None, depicts=()):
+def page_text(description, license, link, author=None, depicts=(), sent_by=None):
     """A file page: what it is, who's in it (as named in magenta, services/faces.py), who made it
-    (whoever shared it in magenta), where, and its license."""
+    (whoever shared it in magenta), who sent it up (their PickiPedia name), where, and its license."""
     from .wiki_auth import names
     credit = ''
     if author:
         wiki = names().get(author.lower())
         credit = f'Author: {"[[User:" + wiki + "|" + wiki + "]]" if wiki else author}, who shared it in magenta.\n\n'
+    if sent_by:
+        credit += f'Put on PickiPedia from magenta by [[User:{sent_by}|{sent_by}]].\n\n'
     shows = f'{{{{Depicts|{"|".join(depicts)}}}}}\n\n' if depicts else ''
     return (f'== Summary ==\n{description.strip() or "(no description)"}\n\n'
             f'{shows}{credit}Shared in magenta: {link}\n\n'
@@ -98,7 +102,7 @@ def file_page(name):
 
 
 class Wiki:
-    """PickiPedia's action API: as anyone, or with someone's OAuth token."""
+    """PickiPedia's action API: as anyone, as the session it's handed (the bot's), or with an OAuth token."""
 
     def __init__(self, http=None, token=None):
         import requests
@@ -137,18 +141,17 @@ class Wiki:
                          text=text, comment=comment, token=token)['upload']
 
 
-def begin(media, wanted, description, license, entity, mood, message_id, redirect_uri, http=None):
-    """The first half, before PickiPedia's yes.
-
-    {'file', 'page', 'new': False} if the picture is there already; else
-    {'go': where to ask, 'state': to know them by when they're back}.
-    UploadError if it can't go at all.
-    """
+def send(media, wanted, description, license, device, mood, message_id, http=None, bot=None):
+    """Put a picture on PickiPedia now, by magenta's wiki bot, for whoever pressed the button:
+    {'file', 'page', 'new'}. UploadError if it can't go."""
+    from . import delivery_kid, faces, todo_ticks
     from . import media as media_service
-    from .wiki_auth import new_state
     if not enabled():
         raise UploadError("putting pictures on PickiPedia isn't set up here", status=503)
-    name_here = getattr(entity, 'pk', entity)
+    entity = getattr(device, 'entity', None)
+    name_here = getattr(device, 'entity_id', None)
+    if not getattr(entity, 'is_biological_human', False):
+        raise UploadError('pictures go to PickiPedia from people; agents bring them in through a person', status=403)
     author = media.added_by_id
     if not author or not getattr(media.added_by, 'is_biological_human', False):
         raise UploadError("this picture wasn't shared by a person here, so it carries no license from one to "
@@ -161,7 +164,15 @@ def begin(media, wanted, description, license, entity, mood, message_id, redirec
     if gone:
         return {**gone, 'new': False}
     name = file_name(wanted, media.mime)
-    wiki = Wiki(http)
+    wiki_name = delivery_kid.wiki_name_for(device)
+    if not wiki_name:
+        raise UploadError("magenta doesn't know your PickiPedia name, which the picture goes up for: sign in with "
+                          "PickiPedia, or ask an admin to map your account", status=403)
+    bot = bot or todo_ticks.Bot(http, purpose='pictures')
+    if not bot.login():
+        raise UploadError("magenta's wiki bot couldn't sign in to PickiPedia", status=502)
+    wiki_name = delivery_kid._a_person(bot, wiki_name)
+    wiki = Wiki(bot.http)
     there = wiki.holding(hashlib.sha1(bytes(media.data)).hexdigest())
     if there:
         _record(mood, name_here, file=there, page=file_page(there), sha=media.sha256,
@@ -171,65 +182,13 @@ def begin(media, wanted, description, license, entity, mood, message_id, redirec
         raise UploadError(f'PickiPedia already has a File:{name}: choose another name', status=409)
     if author == name_here:
         media_service.relicense(media, license, name_here)
-    state = new_state()
-    cache.set(f'wiki-upload:{state}', {'sha': media.sha256, 'name': name, 'description': description,
-                                       'license': license, 'by': name_here, 'author': author, 'mood': mood.slug,
-                                       'message': str(message_id or '')}, PENDING_FOR)
-    from urllib.parse import urlencode
-    from .mood_view import pickipedia_url
-    query = urlencode({'response_type': 'code', 'client_id': settings.PICKIPEDIA_UPLOAD_CLIENT_ID,
-                       'redirect_uri': redirect_uri, 'state': state})
-    return {'go': f'{pickipedia_url()}/rest.php/oauth2/authorize?{query}', 'state': state}
-
-
-def place(state):
-    """Where the picture an upload is for was shown: the way back to it."""
-    pending = cache.get(f'wiki-upload:{state}') if state else None
-    return place_of(pending['mood'], pending['message']) if pending else '/moods/'
-
-
-def place_of(slug, message):
-    return f'/moods/{slug}/' + (f'#m-{message}' if message else '')
-
-
-def finish(state, code, entity, redirect_uri, http=None):
-    """The second half, with PickiPedia's yes: upload as them, then forget the permission.
-
-    {'file', 'page', 'new', 'mood', 'message'}; UploadError if it can't be.
-    """
-    from conversations.models import Media, Mood
-    from . import faces, wiki_auth
-    if not enabled():
-        raise UploadError("putting pictures on PickiPedia isn't set up here", status=503)
-    pending = cache.get(f'wiki-upload:{state}') if state else None
-    cache.delete(f'wiki-upload:{state}')  # once only
-    name_here = getattr(entity, 'pk', entity)
-    if not pending or pending['by'] != name_here:
-        raise UploadError('that went stale; press → PickiPedia again')
-    try:
-        token = wiki_auth.exchange(code, redirect_uri, settings.PICKIPEDIA_UPLOAD_CLIENT_ID,
-                                   settings.PICKIPEDIA_UPLOAD_CLIENT_SECRET, http=http or _requests())
-        profile = wiki_auth.profile_with(token, http=http or _requests())
-    except wiki_auth.SignInRefused as e:
-        raise UploadError(str(e), status=502)
-    if profile.get('blocked'):
-        raise UploadError('that PickiPedia account is blocked', status=403)
-    if wiki_auth.local_name_for(profile['username']) != name_here:
-        raise UploadError(f"you're signed in to PickiPedia as {profile['username']}, which isn't {name_here}'s account "
-                          "here: sign in there as yourself (or ask an admin to map your account), then try again",
-                          status=403)
-    media = Media.objects.filter(sha256=pending['sha']).first()
-    mood = Mood.by_slug(pending['mood'])
-    if media is None or mood is None:
-        raise UploadError('that picture or its Mood is gone', status=404)
-    link = 'https://magenta.cryptograss.live' + place_of(mood.slug, pending['message'])
-    wiki = Wiki(http, token=token)
-    said = wiki.upload(pending['name'], bytes(media.data), media.mime,
-                       page_text(pending['description'], media.license, link, author=pending.get('author'),
-                                 depicts=faces.people_in(media)),
-                       'From magenta')
+    link = 'https://magenta.cryptograss.live' + place_of(mood.slug, str(message_id or ''))
+    said = wiki.upload(name, bytes(media.data), media.mime,
+                       page_text(description, media.license, link, author=author, depicts=faces.people_in(media),
+                                 sent_by=wiki_name),
+                       f'From magenta, for [[User:{wiki_name}]] (#{mood.slug})')
     warnings = said.get('warnings') or {}
-    name, new = pending['name'], True
+    new = True
     if said.get('result') == 'Warning' and warnings.get('duplicate'):
         name, new = warnings['duplicate'][0], False  # the very same picture is there already: that one
     elif said.get('result') == 'Warning' and ('exists' in warnings or 'page-exists' in warnings):
@@ -239,10 +198,14 @@ def finish(state, code, entity, redirect_uri, http=None):
     else:
         name = said.get('filename') or name
     name = name.replace('_', ' ')  # as the wiki titles it; the API answers with underscores
-    details = {'file': name, 'page': file_page(name), 'sha': media.sha256, 'message': pending['message'],
-               'author': pending.get('author') or media.added_by_id}
+    details = {'file': name, 'page': file_page(name), 'sha': media.sha256, 'message': str(message_id or ''),
+               'author': author, 'as': wiki_name}
     _record(mood, name_here, **details, **({} if new else {'already': True}))
-    return {**details, 'new': new, 'back': place_of(mood.slug, pending['message'])}
+    return {'file': name, 'page': details['page'], 'new': new}
+
+
+def place_of(slug, message):
+    return f'/moods/{slug}/' + (f'#m-{message}' if message else '')
 
 
 def _requests():
@@ -255,6 +218,9 @@ def _record(mood, by, **details):
     import time
     import uuid
     from conversations.models import ConversationParticipant, Message
+    from .tiding_links import forget_uploaded
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
-    return Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, source_file=SOURCE,
+    made = Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, source_file=SOURCE,
                                   content={'type': 'wiki-upload', 'by': by, **details}, timestamp=int(time.time() * 1000))
+    forget_uploaded()  # its picture's message can be promoted as its file page now
+    return made

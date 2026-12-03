@@ -41,7 +41,9 @@ KEPT, MISS = 600, 60  # seconds: an edit shows within ten minutes; a wiki that d
 # Bump when lead_of reads a page differently: its key changes, so a deploy shows the new reading at once,
 # not after an opening the old code kept runs out (Justin, 12 Nov: merged and redeployed, "why no refreshed?").
 SHAPE = 3
-NOT_ARTICLES = ('special', 'file', 'image', 'release', 'media')  # a Release has its own page (tiding_links._release_of)
+# A Release has its own page (tiding_links._release_of). A File: is a page too: its picture, whole, over what
+# its page says (Justin, 3 Dec: "allow any pickipedia page to be a tiding").
+NOT_ARTICLES = ('special', 'release', 'media')
 
 VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'}
 KEPT_TAGS = {'b': 'b', 'strong': 'b', 'i': 'i', 'em': 'i'}
@@ -67,6 +69,8 @@ def title_of(url, base):
     title = unquote(rest.split('#')[0]).replace('_', ' ').strip()
     if not title or title.split(':')[0].strip().lower() in NOT_ARTICLES:
         return None
+    if title.split(':')[0].strip().lower() == 'image':
+        title = 'File:' + title.split(':', 1)[1].strip()
     return title
 
 
@@ -402,6 +406,30 @@ def _post(title, base, http):
         return None
 
 
+def _file_lead(title, html, base, http):
+    """A File: page's lead: the picture itself, large (the page's parsed text never holds it), and the
+    first words of its description, without its headings. None if it isn't a picture the wiki has."""
+    from urllib.parse import quote
+    got = http.get(f'{base}/api.php', timeout=4, headers={'User-Agent': 'memory-lane (magenta; tidings)'},
+                   params={'action': 'query', 'titles': title, 'prop': 'imageinfo', 'iiprop': 'url|size|mime',
+                           'iiurlwidth': 1600, 'format': 'json', 'formatversion': 2}).json()
+    pages = (got.get('query') or {}).get('pages') or [{}]
+    info = (pages[0].get('imageinfo') or [{}])[0]
+    if not str(info.get('mime') or '').startswith('image/'):
+        return None
+    src = info.get('thumburl') or info.get('url') or ''
+    if src.startswith('/'):
+        src = base + src
+    if not src.startswith(('https://', 'http://')):
+        return None
+    width, height = info.get('thumbwidth') or info.get('width'), info.get('thumbheight') or info.get('height')
+    lead = lead_of(html, base) if html else {'paragraphs': [], 'more': False, 'picture': None, 'listen': None}
+    lead['picture'] = {'src': src, 'width': width, 'height': height, 'alt': title.split(':', 1)[1].strip(),
+                       'caption': '', 'page': f"{base}/wiki/{quote(title.replace(' ', '_'), safe=':/')}"}
+    lead['file'] = True
+    return lead
+
+
 def _fetch(title, base, http=None):
     import requests
     http = http or requests
@@ -409,6 +437,8 @@ def _fetch(title, base, http=None):
                    params={'action': 'parse', 'page': title, 'prop': 'text', 'redirects': 1, 'format': 'json',
                            'formatversion': 2, 'disableeditsection': 1, 'disablelimitreport': 1}).json()
     html = (got.get('parse') or {}).get('text')
+    if title.lower().startswith('file:'):
+        return _file_lead(title, html or '', base, http)
     if not html:
         return None
     post = _post(title, base, http) if is_post(title) else None

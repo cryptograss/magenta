@@ -411,7 +411,25 @@ class TidingTalkTests(TidingLinksTest):
                          ['https://pickipedia.xyz/wiki/Bill_Monroe', 'https://example.org/x'])
         tiding = tiding_links.promote(said, self.justin)
         self.assertEqual((tiding.url, tiding.title), ('https://pickipedia.xyz/wiki/Bill_Monroe', 'Bill Monroe'))
-        self.assertEqual(tiding_links.links_in('a picture [[File:Fest.jpg]], not a link'), [])
+        # Any PickiPedia page (Justin, 3 Dec): a [[File:]] is promoted as its file page, its options left off.
+        self.assertEqual(tiding_links.links_in('a picture [[File:Fest 2026.jpg|thumb|the porch]]'),
+                         ['https://pickipedia.xyz/wiki/File:Fest_2026.jpg'])
+        self.assertEqual(tiding_links.links_in('[[Image:Fest.jpg]]'), ['https://pickipedia.xyz/wiki/File:Fest.jpg'])
+
+    def test_a_picture_said_here_is_promoted_by_its_page_on_the_wiki(self):
+        from conversations.services import wiki_upload
+        said = self.say(self.skyler, 'the porch ![image](/moods/media/' + 'a' * 64 + '.png)')
+        self.assertEqual(tiding_links.links_of(said.id, said.content), [])
+        with self.assertRaises(tiding_links.Refused):
+            tiding_links.promote(said, self.justin)
+        page = 'https://pickipedia.xyz/wiki/File:The_porch.png'
+        wiki_upload._record(self.mood, 'justin', file='The porch.png', page=page, sha='a' * 64,
+                            message=str(said.id), author='skyler')
+        self.assertEqual(tiding_links.links_of(said.id, said.content), [page])
+        tiding = tiding_links.promote(said, self.justin)
+        self.assertEqual((tiding.url, tiding.title), (page, 'File:The porch.png'))
+        turn = Client().get('/api/moods/jams/turns/').json()['turns']
+        self.assertEqual(next(t for t in turn if t['id'] == str(said.id))['links'], [page])
 
 
 class TidingRoundTwoReviewTests(TidingLinksTest):

@@ -66,7 +66,6 @@ urlpatterns = [
     path('moods/<mood:slug>/', views_moods.moods_page, name='mood'),
     path('moods/auth/wiki/', views_auth.wiki_signin, name='mood_wiki_signin'),
     path('moods/auth/wiki/callback', views_auth.wiki_signin_return, name='mood_wiki_return'),
-    path('moods/auth/wiki/upload', views_auth.wiki_upload_return, name='mood_wiki_upload_return'),
     path('moods/login/<str:code>/', views_auth.login_page, name='mood_login'),
     path('api/auth/challenge/', views_auth.api_challenge, name='auth_challenge'),
     path('api/auth/enroll/', views_auth.api_enroll, name='auth_enroll'),
