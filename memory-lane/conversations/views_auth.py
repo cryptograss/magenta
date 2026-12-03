@@ -2233,9 +2233,9 @@ def api_push_unsubscribe(request):
 
 @require_POST
 def api_media_to_pickipedia(request, sha256):
-    """{"mood", "message", "name", "description", "license"}: put a picture on PickiPedia as whoever
-    shared it (services/wiki_upload.py), from either sign-in. Answers {"go": PickiPedia's "may magenta
-    upload for you?"}, to be sent to; or, if the picture is there already, {"file", "page"}."""
+    """{"mood", "message", "name", "description", "license"}: put a picture on PickiPedia now, by magenta's
+    wiki bot, for whoever pressed (services/wiki_upload.py), from either sign-in. Answers {"file", "page",
+    "new"}; "new" is false if the very same picture was there already."""
     from .models import Media
     from .services import wiki_upload
     from .views_admin import locked_response
@@ -2250,22 +2250,19 @@ def api_media_to_pickipedia(request, sha256):
         body = json.loads(request.body)
     except ValueError:
         return JsonResponse({'error': 'expected JSON'}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({'error': 'expected JSON'}, status=400)
     media = Media.objects.filter(sha256=sha256).first()
     mood = Mood.by_slug(str(body.get('mood') or ''))
     if media is None or mood is None:
         return JsonResponse({'error': 'no such picture, or no such Mood'}, status=404)
     try:
-        done = wiki_upload.begin(media, str(body.get('name') or ''), str(body.get('description') or '')[:2000],
-                                 str(body.get('license') or 'cc-by-sa-4.0'), device.entity_id, mood,
-                                 _uuid_or_none(body.get('message')), _wiki_upload_return(request))
+        done = wiki_upload.send(media, str(body.get('name') or ''), str(body.get('description') or '')[:2000],
+                                str(body.get('license') or 'cc-by-sa-4.0'), device, mood,
+                                _uuid_or_none(body.get('message')))
     except wiki_upload.UploadError as e:
         return JsonResponse({'error': str(e)}, status=e.status)
-    if 'go' not in done:
-        return JsonResponse(done)
-    response = JsonResponse({'go': done['go']})
-    response.set_cookie(wiki_upload.STATE_COOKIE, done['state'], max_age=wiki_upload.PENDING_FOR, httponly=True,
-                        secure=not settings.DEBUG, samesite='Lax')
-    return response
+    return JsonResponse(done)
 
 
 @require_http_methods(['GET', 'POST'])
@@ -2385,53 +2382,6 @@ def api_video_draft(request, slug):
     except delivery_kid.UploadError as e:
         return JsonResponse({'error': str(e)}, status=e.status)
     return JsonResponse({k: done[k] for k in ('page', 'title', 'did', 'draft')})
-
-
-@require_GET
-def wiki_upload_return(request):
-    """Back from PickiPedia with its yes (or not): upload a picture as them; then back to where it was sent.
-    (A video's draft page came back this way too until 1 Dec; magenta's wiki bot writes those now:
-    services/delivery_kid.py.)"""
-    from .services import wiki_upload
-    from .views_admin import locked_response
-    if locked_response():
-        return locked_response()
-    from django.core.cache import cache
-    device = mood_auth.device_for(request)
-    # Normally this browser started the round trip, and its cookies say who
-    # and which. But magenta installed as an app (a Mac's Dock, a phone's home
-    # screen) sends PickiPedia to the default browser, and it comes back
-    # there, with neither cookie (Sky, 10 Oct: a 401 every time). Then the
-    # state PickiPedia hands back says which round trip this is, and whose:
-    # it's unguessable, used once, and finish() still requires the PickiPedia
-    # account that said yes to be that same person's, so nobody else's yes
-    # can complete it.
-    expected = request.COOKIES.get(wiki_upload.STATE_COOKIE, '') or request.GET.get('state', '')
-    pending = cache.get(f'wiki-upload:{expected}') if expected else None
-    back = wiki_upload.place(expected)
-    who = device.entity_id if device is not None else (pending or {}).get('by')
-    try:
-        if who is None:
-            raise wiki_upload.UploadError('this browser is signed out of magenta', status=401)
-        if request.GET.get('error') == 'access_denied':
-            raise wiki_upload.UploadError("You didn't allow it on PickiPedia, so nothing went up.")
-        if request.GET.get('error'):
-            raise wiki_upload.UploadError('PickiPedia gave no permission, so nothing went up: '
-                                          + (request.GET.get('error_description') or request.GET['error']))
-        if not expected or request.GET.get('state') != expected or not request.GET.get('code'):
-            raise wiki_upload.UploadError('that went stale; press → PickiPedia again')
-        done = wiki_upload.finish(expected, request.GET['code'], who, _wiki_upload_return(request))
-    except wiki_upload.UploadError as e:
-        response = render(request, 'conversations/mood_login.html',
-                          {'state': 'upload-refused', 'why': str(e), 'back': back}, status=e.status)
-    else:
-        response = HttpResponseRedirect(done['back'])
-    response.delete_cookie(wiki_upload.STATE_COOKIE)
-    return response
-
-
-def _wiki_upload_return(request):
-    return request.build_absolute_uri('/moods/auth/wiki/upload')
 
 
 @require_http_methods(['GET', 'POST'])

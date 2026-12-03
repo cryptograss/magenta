@@ -34,9 +34,42 @@ class TitleTest(TestCase):
         self.assertEqual(title_of(URL, BASE), "Kuba's Last Merged Commits: the story of arthel159")
         self.assertEqual(title_of(f'{BASE}/wiki/Kuba_Hejhal#Music', BASE), 'Kuba Hejhal')
         self.assertEqual(title_of(f'{BASE}/wiki/Doc%20Watson', BASE), 'Doc Watson')
-        for url in (f'{BASE}/wiki/Special:Search', f'{BASE}/wiki/File:Kuba.jpeg', f'{BASE}/wiki/Release:Qmabc',
+        self.assertEqual(title_of(f'{BASE}/wiki/File:Kuba.jpeg', BASE), 'File:Kuba.jpeg')  # a page too (3 Dec)
+        self.assertEqual(title_of(f'{BASE}/wiki/Image:Kuba.jpeg', BASE), 'File:Kuba.jpeg')
+        for url in (f'{BASE}/wiki/Special:Search', f'{BASE}/wiki/Release:Qmabc',
                     f'{BASE}/wiki/Kuba_Hejhal?action=edit', 'https://example.com/wiki/Kuba_Hejhal', f'{BASE}/wiki/'):
             self.assertIsNone(title_of(url, BASE), url)
+
+
+class FileLeadTest(TestCase):
+    """A File: page on Tidings: its picture, large, then what its page says."""
+
+    def test_the_picture_then_its_words(self):
+        from conversations.services.wiki_lead import _fetch
+
+        class Wiki:
+            def get(self, url, params=None, timeout=None, headers=None):
+                class A:
+                    def __init__(self, body):
+                        self.body = body
+
+                    def json(self):
+                        return self.body
+                if params.get('action') == 'parse':
+                    return A({'parse': {'text': '<div class="mw-parser-output"><h2>Summary</h2><p>Saturday night on '
+                                                'the porch at the Hillberry, everyone in.</p><h2>Licensing</h2>'
+                                                '<p>Released under CC BY-SA 4.0 by its author.</p></div>'}})
+                return A({'query': {'pages': [{'imageinfo': [{
+                    'mime': 'image/jpeg', 'url': f'{BASE}/images/a/ab/Porch.jpg', 'width': 4000, 'height': 3000,
+                    'thumburl': f'{BASE}/images/thumb/a/ab/Porch.jpg/1600px-Porch.jpg', 'thumbwidth': 1600,
+                    'thumbheight': 1200}]}]}})
+
+        lead = _fetch('File:Porch.jpg', BASE, Wiki())
+        self.assertTrue(lead['file'])
+        self.assertEqual((lead['picture']['src'], lead['picture']['width'], lead['picture']['page']),
+                         (f'{BASE}/images/thumb/a/ab/Porch.jpg/1600px-Porch.jpg', 1600, f'{BASE}/wiki/File:Porch.jpg'))
+        self.assertEqual(len(lead['paragraphs']), 1)
+        self.assertIn('the porch at the Hillberry', lead['paragraphs'][0])
 
 
 class LeadTest(TestCase):

@@ -122,6 +122,9 @@
   .wikilead p { margin: 0 0 10px; overflow-wrap: anywhere; }
   .wikilead figure { float: right; margin: 2px 0 10px 18px; max-width: 42%; }
   .wikilead figure.tall { max-width: 34%; }
+  /* A File: page: its picture is the thing, whole and first; what its page says under it. */
+  .wikilead.file figure, .wikilead.file figure.tall { float: none; max-width: 100%; margin: 0 0 14px; }
+  .wikilead.file figure img { width: auto; max-width: 100%; max-height: 75vh; }
   .wikilead figure img { display: block; width: 100%; height: auto; border-radius: 8px; background: var(--code); }
   .wikilead figcaption { margin-top: 4px; font-size: 12px; line-height: 1.35; color: var(--muted); }
   /* Its links as the wiki draws them (Justin, 12 Nov): blue for a page, red for one not written yet. */
@@ -670,7 +673,7 @@
       {% if tiding.wiki %}{% with w=tiding.wiki %}
       <!-- A PickiPedia page, as an article opens (Justin, 11 Nov: "the first couple paragraphs or so ... as well
            as a pic if there is one"): its picture, its first paragraphs (services/wiki_lead), and the way to the rest. -->
-      <article class="wikilead{% if w.post %} broadside{% if w.more %} more{% endif %}{% endif %}">
+      <article class="wikilead{% if w.post %} broadside{% if w.more %} more{% endif %}{% endif %}{% if w.file %} file{% endif %}">
         {% if w.post %}{% with post=w.post %}
         <!-- A post: the masthead its own page has on PickiPedia (wiki_lead.post_of), so that page is this one continued. -->
         <header class="bs-hero">

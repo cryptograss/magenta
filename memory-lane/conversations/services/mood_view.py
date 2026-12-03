@@ -1505,7 +1505,7 @@ def turn_payload(msg, text, mentionable=()):
         # Who linked here, or replied (services/links.py): shown under it.
         'linked_from': linked_from(msg.id),
         # Its links, which can be put on Tidings, and the one that is (services/tiding_links.py).
-        'links': tiding_links.links_in(said),
+        'links': tiding_links.links_of(msg.id, said),
         'tidings': tiding_links.by_message().get(str(msg.id), []),
         # A poll (services/polls.py): drawn as its card, its votes from the Mood's 'polls'.
         'poll': poll_of(said, mentionable),

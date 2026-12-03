@@ -2195,7 +2195,7 @@
     <option value="cc-by-sa-4.0">CC BY-SA 4.0: anyone may reuse it, crediting whoever took it</option>
     <option value="cc0">CC0: public domain, no strings</option>
   </select></label>
-  <span class="hint" id="upHint">It goes up as you, from your PickiPedia account: PickiPedia will ask you to allow it.</span>
+  <span class="hint" id="upHint">magenta's wiki bot puts it up for you, and the file page says you shared it.</span>
   <span class="note" id="upNote"></span>
   <span><button type="submit">Put it on PickiPedia</button> <button type="button" commandfor="uploadBox" command="close">Cancel</button></span>
 </form></dialog>
@@ -4410,9 +4410,9 @@
 
   // --- "→ PickiPedia": a picture sent here goes onto the wiki, by choice ------------
   // (services/wiki_upload.py). Only pictures stored here (/moods/media/) a person
-  // shared, offered to anyone signed in: it goes up from their own PickiPedia
-  // account, after PickiPedia asks them, credited to whoever shared it. Once one
-  // is there, it says so, and its button goes. The lightbox offers it too.
+  // shared, offered to anyone signed in: magenta's wiki bot puts it up at once, for
+  // them, credited to whoever shared it. Once one is there, it says so, and its
+  // button goes. The lightbox offers it too.
   const uploadBox = document.getElementById('uploadBox');
   let uploading = null;  // {sha, message, sharer, mood, tidings?}
   function offerUpload(el, t) {
@@ -4430,6 +4430,13 @@
       if (a.nextElementSibling?.classList.contains('topp')) a.nextElementSibling.remove();
       if (a.nextElementSibling?.classList.contains('onwiki')) continue;
       a.insertAdjacentHTML('afterend', `<a class="caption onwiki" href="${esc(page)}" target="_blank" rel="noopener">on PickiPedia as File:${esc(file)} ↗</a>`);
+      // Its file page is one of the message's links now: ★ Promote to Tidings offers it (tiding_links.links_of).
+      const turn = a.closest('.turn');
+      if (turn && page && Array.isArray(turn._links) && !turn._links.includes(page)) {
+        turn._links.push(page);
+        const more = turn.querySelector('.morebtn[data-more]');
+        if (more && !turn._tidings?.some(x => x.url === page)) more.dataset.promote = '1';
+      }
     }
   }
   // A picture's "→ PickiPedia" in the thread: what it goes up as.
@@ -4452,8 +4459,8 @@
     rights.disabled = !!theirs;
     document.getElementById('upHint').textContent = theirs
       ? `${shown(sharer)}'s picture: it goes up credited to them, under the license they gave it (theirs to change). `
-        + 'It goes up from your PickiPedia account: PickiPedia will ask you to allow it.'
-      : 'It goes up as you, from your PickiPedia account: PickiPedia will ask you to allow it.';
+        + "magenta's wiki bot puts it up for you, and the file page says you sent it."
+      : "magenta's wiki bot puts it up for you, and the file page says you shared it.";
     fetch(`/api/media/${uploading.sha}/license/`).then(r => r.json()).then(l => { if (l.license) rights.value = l.license; })
       .catch(() => {});  // as it was shared: CC BY-SA 4.0 unless they made it CC0
     // Whom people here have named in it goes up with it, as {{Depicts}} (services/faces.py).
@@ -4468,7 +4475,7 @@
     e.preventDefault();
     if (!uploading) return;
     const note = document.getElementById('upNote');
-    note.textContent = 'Asking PickiPedia…';
+    note.textContent = 'Putting it on PickiPedia…';
     try {
       const r = await fetch(`/api/media/${uploading.sha}/pickipedia/`, { method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
@@ -4477,13 +4484,7 @@
                                license: document.getElementById('upRights').value }) });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.error || r.status);
-      if (body.go) {  // to PickiPedia to say yes; back at the picture, uploaded
-        saveDraft();
-        note.textContent = 'Off to PickiPedia…';
-        location.href = body.go;
-        return;
-      }
-      markUploaded(uploading.sha, body.file, body.page);  // it was there already
+      markUploaded(uploading.sha, body.file, body.page);
       // From Tidings: its frame says so at once (its pictures say "on PickiPedia").
       if (uploading.tidings) sectionFrames.querySelector('iframe[data-section="tidings"]')?.contentWindow.location.reload();
       uploadBox.close();

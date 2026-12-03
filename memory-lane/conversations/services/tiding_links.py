@@ -41,8 +41,8 @@ class Refused(Exception):
 
 def links_in(text):
     """The web links in what was said, in order, each once: any page, not a picture kept here or a
-    link back into magenta. A [[wikilink]] is its PickiPedia page's address (a [[File:...]] is a
-    picture shown, not a link)."""
+    link back into magenta. A [[wikilink]] is its PickiPedia page's address, a [[File:...]] its file
+    page's."""
     from .mood_view import OWN_HOSTS, _INLINE_CODE, _URL, _WIKILINK, _trim_url, pickipedia_url
     text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
     text = _INLINE_CODE.sub(' ', text)
@@ -53,13 +53,53 @@ def links_in(text):
             found.append((match.start(), url))
     for match in _WIKILINK.finditer(text):
         target = match.group(1).strip()
-        if target and target.partition(':')[0].lower() not in ('file', 'image', 'release'):
+        space = target.partition(':')[0].strip().lower()
+        if target and space != 'release':  # a Release is promoted as its release, by its CID (promote_release)
+            if space == 'image':
+                target = 'File:' + target.partition(':')[2].strip()
+            # A [[File:...]] shows its picture where it's said, and is promoted as its file page (Justin, 3 Dec:
+            # "it makes sense to allow any pickipedia page to be a tiding"); its |options aren't its title.
+            target = target.split('|')[0].strip() if space in ('file', 'image') else target
             found.append((match.start(), f"{pickipedia_url()}/wiki/{target.replace(' ', '_')}"))
     out = []
     for _, url in sorted(found):
         if url not in out:
             out.append(url)
     return out
+
+
+def links_of(message_id, text):
+    """What a message can be promoted as: its links (links_in), then the PickiPedia file pages its pictures
+    were put up as (services/wiki_upload.py), so a picture said here can be a tiding, with its discussion,
+    by its page on the wiki (Justin, 3 Dec)."""
+    found = links_in(text)
+    for page in uploaded().get(str(message_id), []):
+        if page not in found:
+            found.append(page)
+    return found
+
+
+_UPLOADED = 'tidings:uploaded'
+
+
+def uploaded():
+    """{message id: [file page, ...]}: where each message's pictures went on PickiPedia. Kept until one goes up."""
+    found = cache.get(_UPLOADED)
+    if found is None:
+        from conversations.models import Message
+        from .wiki_upload import SOURCE
+        found = {}
+        for content in Message.objects.filter(source_file=SOURCE).order_by('timestamp').values_list('content', flat=True):
+            if isinstance(content, dict) and content.get('message') and content.get('page'):
+                pages = found.setdefault(str(content['message']), [])
+                if content['page'] not in pages:
+                    pages.append(content['page'])
+        cache.set(_UPLOADED, found, 3600)
+    return found
+
+
+def forget_uploaded():
+    cache.delete(_UPLOADED)
 
 
 def host_of(url):
@@ -394,7 +434,7 @@ def promote(message, by, url=None, title=None, tags=None, http=None, with_news=F
     text = said_of(message) or ''
     if text == DELETED:
         raise Refused('that message was deleted', status=404)
-    found = links_in(text)
+    found = links_of(message.id, text)
     if not found:
         raise Refused('that message has no link to promote')
     url = url or found[0]
