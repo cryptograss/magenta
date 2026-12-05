@@ -79,7 +79,7 @@
   // Drawn from /api/polls/, and again every little while and after each vote: what everyone chose, as it stands.
   const csrf = () => (document.cookie.match(/(?:^|; )csrftoken=([^;]+)/) || [])[1] || '';
   // Each agent in its colour, as moods.html's agentColor has them.
-  const AGENT_COLORS = { magent: 'light-dark(#c100bf, #ff67fd)', re: 'light-dark(#d93300, #ff3c00)', blu: 'light-dark(#1565c0, #2196f3)' };  // as moods.html, and why
+  const AGENT_COLORS = { magent: 'light-dark(#c100bf, #ff67fd)', re: 'light-dark(#c62f00, #ff5a26)', blu: 'light-dark(#1565c0, #2196f3)' };  // as moods.html, and why
   const AGENT_PALETTE = ['#1f8a70', '#c77c02', '#5b5bd6', '#0b7fab', '#8e5a2b', '#6b8e23'];
   let state = { polls: [], wiki_names: {}, humans: [], viewer: '', admin: false };
   const ctx = {
