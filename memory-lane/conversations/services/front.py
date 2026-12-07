@@ -44,8 +44,19 @@ def top_tidings(limit=TOP):
     """The top of Tidings as Tidings has it -- pinned, then by rank (tiding_links.rank): [{'id', 'url',
     'title', 'host', 'score', 'comments', 'pinned'}]."""
     from . import tiding_links
-    return [{k: link[k] for k in ('id', 'url', 'title', 'host', 'score', 'comments', 'pinned')}
+    return [{**{k: link[k] for k in ('id', 'url', 'title', 'host', 'score', 'comments', 'pinned')},
+             'title': post_title(link['title'])}
             for link in tiding_links.listed(limit=limit)]
+
+
+def post_title(title):
+    """A tiding's title as the front page shows it: somebody's post (wiki_lead.is_post) without its "User:Name/",
+    so "User:JMyles/How to Fight Vagueposting" reads "How to Fight Vagueposting" (Justin, #interfaces, 7 Dec 2026).
+    Anything else as it is."""
+    from .wiki_lead import is_post
+    if not is_post(title):
+        return title
+    return title.partition(':')[2].strip().partition('/')[2].strip() or title
 
 
 def name_html(name, wiki_names, looks):
