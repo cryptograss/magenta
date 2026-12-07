@@ -121,6 +121,6 @@ class DeskLayoutTest(SimpleTestCase):
     def test_a_face_beside_each_heading(self):
         html = PAGE.read_text()
         self.assertIn('el.innerHTML = `<div class="who">${avatar(t.sender, t.is_human)}', html)
-        self.assertIn("innerHTML = `${avatar(b._agent, false)}<span class=\"caret\">", html)
+        self.assertIn("+ `${avatar(b._agent, false)}<span class=\"caret\">", html)
         self.assertIn("fetch('/api/avatars/')", html)
         self.assertIn('.av { display: none; }', html)  # none on a phone

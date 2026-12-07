@@ -362,6 +362,7 @@
   #voiceMode .pads button.hot { background: var(--accent); color: #fff; border-color: transparent; }
   #voiceMode .pads button.hot small { color: #fff; }
   #voiceMode .pads button:disabled { opacity: .4; }
+  #voiceMode button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   #voiceMode .leave { font: inherit; font-size: 14px; border: 0; background: none; color: var(--muted); padding: 10px; cursor: pointer; }
   #readBar #voiceModeBtn { font-size: 14px; }
   #readBar .what { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -757,6 +758,9 @@
   /* What was said, at its own size: --text-scale is the reader's choice (the menu's text size), apart from zoom. */
   :root { --text-base: 15px; --text-scale: 1; }
   .turn .body, #composer textarea { font-size: calc(var(--text-base) * var(--text-scale)); }
+  /* Said to a screen reader, not shown: who wrote a message whose name is hidden, and what's new (#announce). */
+  .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+             clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
   .turn { position: relative; padding: 12px 0 12px 10px; margin-left: -10px; border-top: 1px solid var(--line); border-left: 3px solid transparent; }
   /* A message in a run has no heading: its link is a # at its right, on hover (always, faintly, on a touch screen). */
   .turn .permalink.mini { display: none; }
@@ -1103,6 +1107,8 @@
            padding: 6px 10px 2px; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
   .ahead b { color: var(--who, var(--agent)); font-weight: 600; }
   .ahead .caret { width: 10px; flex: none; }
+  .ahead .afold { display: flex; gap: 6px; align-items: baseline; flex: none; border: 0; background: none; padding: 0; margin: 0;
+                  font: inherit; color: inherit; cursor: pointer; text-align: left; }
   .ahead .turnlink { flex: none; font-size: 11.5px; color: var(--muted); cursor: copy; text-decoration: none; }
   .ahead .turnlink:hover { text-decoration: underline; }
   .ahead .turnlink[data-copied]::after { content: ' link copied'; color: var(--accent); font-size: 11px; }
@@ -1127,9 +1133,9 @@
   .ahead { padding-top: 4px; padding-bottom: 0; }
   /* Its own head line is gone, but not its ↩ 🙂 ⋯ (Justin, 3 Nov: "I can't seem to get it at all"): a toolbar on
      its top edge while hovered, as a follow-on message's; on a touch screen, floated at its right. */
-  .abody > article.turn:first-of-type > .who { position: absolute; right: 2px; top: -22px; z-index: 2; margin: 0; gap: 0; visibility: hidden;
+  .abody > article.turn:first-of-type > .who { position: absolute; right: 2px; top: -22px; z-index: 2; margin: 0; gap: 0; opacity: 0; pointer-events: none;
       padding: 1px 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 6px rgba(0,0,0,.08);
-      transition: visibility 0s .4s; }
+      transition: opacity 0s .4s; }
   /* Reachable (Justin, 4 Nov: "when I get to them, they go away"): it sat a pixel above the message, so the pointer
      on its way up left the message and it hid. It now waits 400 ms before hiding, a strip under it reaches the message,
      and it shows from the head line too. */
@@ -1137,10 +1143,10 @@
   .abody > article.turn:first-of-type > .who > :not(.replybtn, .addreact, .morebtn, .speak, .readfrom) { display: none; }
   .abody > article.turn:first-of-type > .who:not(:has(.replybtn, .addreact, .morebtn, .speak)) { display: none; }
   .abody > article.turn:first-of-type:hover > .who, .abody > article.turn:first-of-type > .who:focus-within,
-  .aturn:has(> .ahead:hover) > .abody > article.turn:first-of-type > .who { visibility: visible; transition-delay: 0s; }
+  .aturn:has(> .ahead:hover) > .abody > article.turn:first-of-type > .who { opacity: 1; pointer-events: auto; transition-delay: 0s; }
   .abody > article.turn:first-of-type:hover > .who button,
   .aturn:has(> .ahead:hover) > .abody > article.turn:first-of-type > .who button { opacity: 1; }
-  @media (pointer: coarse) { .abody > article.turn:first-of-type > .who { position: static; float: right; visibility: visible; margin: 0 0 2px 4px; min-width: 0;
+  @media (pointer: coarse) { .abody > article.turn:first-of-type > .who { position: static; float: right; opacity: 1; pointer-events: auto; margin: 0 0 2px 4px; min-width: 0;
       background: none; border: 0; box-shadow: none; padding: 0; } }
   .abody > .turn { padding-top: 2px; padding-bottom: 6px; border-top: 0; }
   .abody > .work:not(.open) { float: right; margin: 0 0 0 8px; position: relative; z-index: 1; }
@@ -2090,12 +2096,12 @@
   <span class="crumb" id="crumb"></span>
   <!-- Not a <nav>: the page's nav rule is the Moods pane's (190 px wide, scrolling, a border), and took these
        too -- "status" cut off, a scrollbar (Justin, 21 Oct). -->
-  <span class="sections" role="navigation" aria-label="Sections"><a href="/tidings/" data-section="tidings" data-tour="nav-tidings">tidings<span class="badge soft" data-badge="tidings" hidden></span><span class="badge" data-badge="comments" hidden></span></a><a href="/polls/" data-section="polls" data-tour="nav-polls" title="Polls & Plebiscites: every Mood's polls">polls</a><a href="/ramp/" data-section="ramp" title="The ramp: every open candidate branch, the last few merged">ramp</a><span class="morewrap"><button id="sectionsMoreBtn" type="button" class="morebtn" popovertarget="sectionsMoreMenu" title="More sections">▾</button><div id="sectionsMoreMenu" class="moremenu" popover><a href="/prompts/" data-section="prompts">prompts</a><a href="/status/" data-section="status">status</a><a href="/todo/" data-section="todo">todo</a><a href="/deploys/" data-section="deploys" title="The deploy queue: one box for each server, and what has merged and waits for it">deploys</a><a href="/tasks/" data-section="tasks" title="Every emergent's tasks: what each page says, when each last ran">tasks</a><a href="/journals/" data-section="journals" title="The emergents' journals, newest entries first">journals</a><a href="https://pickipedia.xyz/wiki/Magenta:Clips" target="_blank" rel="noopener" title="The team's clips, and when each one fits (Magenta:Clips)">clips</a><a href="/verify/" data-section="verify" title="The wiki pages the emergents are told from (the bundle's segments), and which wait for a verify">instructions bundles</a><a href="/hooks/" data-section="hooks" title="What happens here when a page changes on PickiPedia: the hooks, the push and the log">wiki hooks</a><a href="/traffic/" data-section="traffic" title="Traffic: who comes to magenta and PickiPedia, and from where (public dashboards, no addresses)">stats</a></div></span></span>
+  <span class="sections" role="navigation" aria-label="Sections"><a href="/tidings/" data-section="tidings" data-tour="nav-tidings">tidings<span class="badge soft" data-badge="tidings" hidden></span><span class="badge" data-badge="comments" hidden></span></a><a href="/polls/" data-section="polls" data-tour="nav-polls" title="Polls & Plebiscites: every Mood's polls">polls</a><a href="/ramp/" data-section="ramp" title="The ramp: every open candidate branch, the last few merged">ramp</a><span class="morewrap"><button id="sectionsMoreBtn" type="button" class="morebtn" popovertarget="sectionsMoreMenu" title="More sections" aria-label="More sections">▾</button><div id="sectionsMoreMenu" class="moremenu" popover><a href="/prompts/" data-section="prompts">prompts</a><a href="/status/" data-section="status">status</a><a href="/todo/" data-section="todo">todo</a><a href="/deploys/" data-section="deploys" title="The deploy queue: one box for each server, and what has merged and waits for it">deploys</a><a href="/tasks/" data-section="tasks" title="Every emergent's tasks: what each page says, when each last ran">tasks</a><a href="/journals/" data-section="journals" title="The emergents' journals, newest entries first">journals</a><a href="https://pickipedia.xyz/wiki/Magenta:Clips" target="_blank" rel="noopener" title="The team's clips, and when each one fits (Magenta:Clips)">clips</a><a href="/verify/" data-section="verify" title="The wiki pages the emergents are told from (the bundle's segments), and which wait for a verify">instructions bundles</a><a href="/hooks/" data-section="hooks" title="What happens here when a page changes on PickiPedia: the hooks, the push and the log">wiki hooks</a><a href="/traffic/" data-section="traffic" title="Traffic: who comes to magenta and PickiPedia, and from where (public dashboards, no addresses)">stats</a></div></span></span>
   {% if preview_label %}<span class="preview" title="A branch's code, not production; see the label for which record">{{ preview_label }}</span>{% endif %}
   <span class="grow"></span>
   <!-- The block, the servers and the bloom, in one drop-down (Justin, 3 Nov): folded, a dot for how the servers are. -->
   <span class="statewrap">
-    <button type="button" id="stateBtn" popovertarget="stateMenu" title="The block, the servers and the bloom"><span class="servers" id="servers"></span><span class="caret">▾</span></button>
+    <button type="button" id="stateBtn" popovertarget="stateMenu" title="The block, the servers and the bloom"><span class="sr-only">The block, the servers and the bloom</span><span class="servers" id="servers"></span><span class="caret" aria-hidden="true">▾</span></button>
     <div id="stateMenu" popover>
       <div class="block" id="block" title="Ethereum mainnet's block height"></div>
       <div class="bloom" id="bloomLine" hidden></div>
@@ -2116,7 +2122,7 @@
     </div>
   </span>
   <button id="reloadNudge" type="button" title="This page changed since you opened it: reload for the new one" hidden>↻ new version</button>
-  <button id="searchBtn" data-tour="search" type="button" title="Search what was said (/)">⌕</button>
+  <button id="searchBtn" data-tour="search" type="button" title="Search what was said (/)" aria-label="Search what was said">⌕</button>
   <button id="goBtn" type="button" hidden title="Go to a Mood by voice: tap, then say “go to” and its name" aria-label="Go to a Mood by voice">🧭</button>
   <span class="statuswrap">
     <button type="button" class="status" id="status" popovertarget="statusPop" title="connecting…" aria-label="Status: online. Click for version"></button>
@@ -2126,7 +2132,7 @@
   </span>
   <!-- The bell, out front with what's waiting for you (Justin, 29 Oct): mentions of you and answers to you, by Mood. -->
   <span class="bellwrap" id="bellWrap" hidden>
-    <button id="bellBtn" data-tour="bell" type="button" popovertarget="bellMenu" title="For you: mentions and answers"><span class="ring">🔔</span><span class="badge" id="bellCount" hidden></span><span class="badge bot" id="bellCountBot" hidden></span></button>
+    <button id="bellBtn" data-tour="bell" type="button" popovertarget="bellMenu" title="For you: mentions and answers"><span class="sr-only">For you: mentions and answers</span><span class="ring" aria-hidden="true">🔔</span><span class="badge" id="bellCount" hidden></span><span class="badge bot" id="bellCountBot" hidden></span></button>
     <div id="bellMenu" popover>
       <div class="belltabs" role="tablist"><button type="button" role="tab" data-tab="for" aria-selected="true">For you</button><button type="button" role="tab" data-tab="set" aria-selected="false">Settings</button></div>
       <div class="bellpane" data-pane="for"><label class="replies"><input type="checkbox" id="bellReplies"> include replies</label><div id="bellList"></div></div>
@@ -2293,6 +2299,8 @@
   <nav id="nav" data-tour="moods" data-tour-open="menu"><button type="button" id="leaveVoice">🎧 leave voice mode</button><a id="navHome" href="/" title="magenta's front page: what it is, and its QR code to scan"><span class="logo" aria-hidden="true"></span><span><b>magenta</b><small>the front page · its QR code</small></span></a><div id="moodList"><div class="label">Moods</div></div></nav>
   <div id="grip" title="Drag to resize; double-click to reset"><button type="button" class="navfold" id="navFold" title="Fold the Moods away" aria-label="Fold the Moods list away" aria-expanded="true">‹</button></div>
   <div id="voiceMode" role="region" aria-label="Voice mode"></div>
+  <!-- What a screen reader says as it happens: a new message here, voice mode on and off (Justin, #interfaces, 4 Dec 2026). -->
+  <div id="announce" class="sr-only" aria-live="polite"></div>
   <main id="main"><div id="topbar"><div id="moodbar" data-tour="mood-bar"></div><div id="pins" data-tour="pins" hidden></div></div><div class="inner" id="inner"><div class="empty">Loading…</div></div>
     <div id="footer">
     <div id="jump" data-tour="jump"><button type="button" class="human" id="jumpHumanUp" title="previous message from a person" aria-label="previous message from a person">↑</button><button type="button" id="jumpUp" title="previous message" aria-label="previous message">↑</button><button type="button" class="forme" id="jumpMeUp" title="previous message for you: a mention, or an answer" aria-label="previous message for you">@↑</button><button type="button" class="human" id="jumpHumanDown" title="next message from a person" aria-label="next message from a person">↓</button><button type="button" id="jumpDown" title="next message" aria-label="next message">↓</button><button type="button" class="forme" id="jumpMeDown" title="next message for you: a mention, or an answer" aria-label="next message for you">@↓</button></div>
@@ -2300,7 +2308,7 @@
     <div id="toolsOpen"></div>
     <div id="typing"></div>
     <div id="tasks"></div>
-    <div id="readBar" hidden><span class="what"></span><button type="button" id="readSpeedBtn" title="Reading speed: press for the next">1×</button><button type="button" id="readPause" title="Pause or go on">⏸</button><button type="button" id="readSkip" title="Skip to the next message">⏭</button><button type="button" id="readStop" title="Stop reading as they come">■</button><button type="button" id="voiceModeBtn" hidden title="Voice mode: what's read and what's next, big, and big buttons -- for driving, biking, walking">🎧</button></div>
+    <div id="readBar" hidden><span class="what"></span><button type="button" id="readSpeedBtn" title="Reading speed: press for the next" aria-label="Reading speed: press for the next">1×</button><button type="button" id="readPause" title="Pause or go on" aria-label="Pause reading">⏸</button><button type="button" id="readSkip" title="Skip to the next message">⏭</button><button type="button" id="readStop" title="Stop reading as they come" aria-label="Stop reading aloud">■</button><button type="button" id="voiceModeBtn" hidden title="Voice mode: what's read and what's next, big, and big buttons -- for driving, biking, walking" aria-label="Voice mode">🎧</button></div>
     <div id="readQueue" hidden></div>
     <div id="catchup" hidden><span class="spin"></span><span>catching up on what's new…</span></div>
     <div id="activity"><span id="activityText"></span><button type="button" id="stopBtn" title="Stop it, as Esc does in a terminal (Esc in the message box does the same). What was said stays; add to it and it reads both." hidden>■ stop</button></div>
@@ -2322,7 +2330,7 @@
       <!-- One field, as Signal and WhatsApp have it: ＋ and 🎙 inside it, the words between. -->
       <div class="field">
         <button type="button" id="attach" data-tour="attach" title="Add a picture or a recording (or paste or drop one). Your pictures are shared under CC BY-SA 4.0, or CC0 if you choose; a recording can have its words written in once it's in the box." aria-label="Add a picture or a recording">＋</button>
-        <textarea id="say" placeholder="Say something…" rows="1" aria-describedby="sayHelp"></textarea>
+        <textarea id="say" placeholder="Say something…" rows="1" aria-label="Your message" aria-describedby="sayHelp"></textarea>
         <!-- What the box takes, out of it (Justin, 25 Oct: "the instructions in it are too verbose"): hover, or tap for it under the box. -->
         <button type="button" id="sayHelp" title="@name addresses someone (@core, @humans, @emergents: a group); [[Page]] links PickiPedia; repo: or re/ names a mergeable (repo:branch); / starts a command (/poll, /clips); :name an emoji. Enter sends; Ctrl+Enter for a new line. Paste or drop a picture or a recording to add it." aria-label="How to write here">?</button>
         <button type="button" id="emojiBtn" popovertarget="emojiPicker" title="Every emoji: search them by name, or type :name in the box" aria-label="Add an emoji">🙂</button>
@@ -4819,6 +4827,9 @@
                    : t.poll ? '<div class="body poll"></div>' : `<div class="body">${t.html}</div>`)
       + (cont ? edited : '');
     if (t.deleted) el.classList.add('deleted');
+    // A follow-on message shows no name, nor does an emergent's (its turn's head says who, outside it): a screen
+    // reader going from message to message is told who wrote each, and when (Justin, #interfaces, 4 Dec 2026).
+    if (cont || !t.is_human) el.insertAdjacentHTML('afterbegin', `<span class="sr-only">${esc(shown(t.sender))}, ${esc(stamp(t.created_at))}:</span>`);
     markEmoji(el.querySelector('.body'));
     galleryise(el);
     el._text = t.text; el._at = t.created_at;
@@ -6399,7 +6410,9 @@
     const asked = by && by <= at && at - by < 6 * 3600 ? by : at;
     Object.assign(b, { _agent: agent, _start: asked, _end: at, _out: 0, _ctx: 0, _read: 0, _cached: 0, _calls: 0, _seen: new Set(),
                        _usd: 0, _priced: false, _first: null, _firstCached: 0, _lastOut: 0, _how: {}, _ended: false, _final: '' });
-    b.innerHTML = '<button type="button" class="ahead"></button><div class="aspent"></div><div class="abody"></div>';
+    // Its head holds links (the turn's, its bundle's), so it is not itself a button: the fold is the button in it,
+    // and a click anywhere else on the head folds it too.
+    b.innerHTML = '<div class="ahead"></div><div class="aspent"></div><div class="abody"></div>';
     container.appendChild(b);
     held.forEach(t => { addThought(t, b.querySelector('.abody')); tally(b, t); });
     return b;
@@ -6520,14 +6533,18 @@
     // When it began, as the block it began in (with commas; the time on hover), and the turn's link (to its
     // first step, which opens the turn): click to copy.
     const began = blockText(b._firstBlock, b._firstAt);
-    b.querySelector('.ahead').innerHTML = `${avatar(b._agent, false)}<span class="caret">${open ? '▾' : '▸'}</span>`
-      + `${icon(b._agent, false)}<b>${esc(b._agent)}</b>${wakeMark(b._tools)}${whyMark(b._why)}${cacheMark(b)}${open ? bundleMark(b) : ''}`
+    const head = b.querySelector('.ahead');
+    const wasFocused = head.contains(document.activeElement) && document.activeElement.classList.contains('afold');
+    head.innerHTML = `<button type="button" class="afold" aria-expanded="${open}" aria-label="${esc(shown(b._agent))}'s turn${b._ended ? '' : ', under way'}">`
+      + `${avatar(b._agent, false)}<span class="caret">${open ? '▾' : '▸'}</span>`
+      + `${icon(b._agent, false)}<b>${esc(b._agent)}</b></button>${wakeMark(b._tools)}${whyMark(b._why)}${cacheMark(b)}${open ? bundleMark(b) : ''}`
       + (b._firstId ? ` <a class="turnlink" href="/messages/${esc(b._firstId)}" data-href="#m-${esc(b._firstId)}" title="${esc(stamp(b._firstAt))}${began.est ? ' (about this block: its own is stamped a few minutes on)' : ''} · this turn's link: click to copy">${esc(began.text)}</a>` : '')
       + [took ? elapsed(Date.now() / 1000 - took) : '', how].filter(Boolean).map(x => `<span class="how"> · ${esc(x)}</span>`).join('')
       + (open && added !== null ? `<span class="spent extra" title="${esc(addedTitle)}"> · +${esc(kTokens(added))} context</span>` : '')
       + (b._priced ? `<span class="spent" title="${esc(costTitle)}"> · ${esc(usdText(b._usd))}</span>` : '')
       + (!b._ended && isWorking(b) ? ' · working…' : '')
       + `<span class="preview">${esc(b._final)}</span>`;
+    if (wasFocused) head.querySelector('.afold').focus();
     // The tokens themselves, on a line of their own while the turn is open.
     const spent = b._out || b._ctx ? `This turn: ${b._calls} call${b._calls === 1 ? '' : 's'} to the model. Wrote ${b._out.toLocaleString()} tokens; `
       + `read ${b._read.toLocaleString()} in all (${b._cached.toLocaleString()} from the cache, ${(b._read - b._cached).toLocaleString()} not), `
@@ -6665,6 +6682,23 @@
     drawRunHead(head);
   });
 
+  // --- said to a screen reader (#announce, a polite live region): a new message here as it comes, unless it is
+  // one's own, or magenta is reading this Mood aloud already (its voice and the screen reader's would talk over
+  // each other). The last few stay in the region; older ones go.
+  const announcer = document.getElementById('announce');
+  function announce(text) {
+    const line = document.createElement('p');
+    line.textContent = text;
+    announcer.appendChild(line);
+    while (announcer.childElementCount > 3) announcer.firstElementChild.remove();
+  }
+  function announceTurn(t) {
+    if (!t || t.sender === viewer || t.deleted) return;
+    try { if (voiceOn && viewer && readMode !== 'off') return; } catch (e) {}  // before the reader is set up: not reading
+    const words = (t.text || '').replace(/\s+/g, ' ').trim();
+    announce(`${shown(t.sender)}: ${words.length > 400 ? words.slice(0, 400) + '…' : words || 'a picture or a recording'}`);
+  }
+
   function renderItems(items, container, isNew) {
     // What's still on its way is set aside while the record's own are drawn, and put back last, in the
     // order it was sent: never below a message sent after it (Justin, 20 Oct: two sending, out of order,
@@ -6689,6 +6723,7 @@
           if (it.v.stop === 'tool_use') addLeadIn(it.v, body, isNew);
           else {
             body.appendChild(turnEl(it.v, isNew));
+            if (isNew) announceTurn(it.v);
             // A wait, or a take, is answered by a turn that ended, not a line on the way (as the poller has it).
             resolveWaits(container, agent, it.v.created_at, b);
             resolveTakes(container, agent);
@@ -6709,6 +6744,7 @@
         const waiting = sending.findIndex(el => el.dataset.pendingId === it.v.id);
         if (waiting >= 0) sending.splice(waiting, 1);  // sent from here: the record's own now stands in its place
         container.appendChild(turnEl(it.v, isNew));
+        if (isNew && waiting < 0) announceTurn(it.v);
         container._askedAt = new Date(it.v.created_at).getTime() / 1000;
       }
       else if (it.kind === 'quiet') addQuiet(it.v, container);
@@ -10610,6 +10646,7 @@
     readSpeedPeople.value = String(pace.person);
     readSpeedBtn.textContent = String(pace.agent);
     readSpeedBtn.title = `Emergents read at ${pace.agent} words a minute, people at ${pace.person}: press for emergents' next`;
+    readSpeedBtn.setAttribute('aria-label', readSpeedBtn.title);
     for (const a of [reader, speaking && speaking.audio]) if (a) atSpeed(a);  // what's playing changes at once
   }
   setPace('agent', pace.agent);
@@ -11117,6 +11154,10 @@
       : item ? `🔊 ${shown(item.who)}${readMode === 'everywhere' ? ' · ' + where : ''}${more}`
       : `🔊 reading ${readMode === 'everywhere' ? 'every Mood' : 'this Mood'} as it comes`);
     readPause.textContent = readHeld || readBlocked ? '▶' : '⏸';
+    readPause.setAttribute('aria-label', readHeld || readBlocked ? 'Go on reading' : 'Pause reading');
+    // The browser wouldn't play until it's pressed: said once, as a screen reader hears nothing else of it.
+    if (readBlocked && !renderReadBar.saidBlocked) announce(`${readQueue.length} to read aloud: press Go on reading to hear them.`);
+    renderReadBar.saidBlocked = readBlocked;
     if (typeof renderVoiceMode === 'function') renderVoiceMode();
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = item && readMode !== 'off' ? new MediaMetadata({
@@ -12510,13 +12551,42 @@
   const voiceModeBtn = document.getElementById('voiceModeBtn');
   const voiceModeOpen = document.getElementById('voiceModeOpen');
   if (voiceOn && viewer) { voiceModeBtn.hidden = false; voiceModeOpen.hidden = false; }
-  voiceModeOpen.addEventListener('click', () => setVoiceMode(true));
-  function setVoiceMode(on) {
+  voiceModeOpen.addEventListener('click', () => { voiceModeOpen.closest('[popover]')?.hidePopover?.(); setVoiceMode(true); });
+  // Into it and out of it by keyboard and screen reader (Justin, #interfaces, 4 Dec 2026): going in, it says so and
+  // its first button has the focus, and the Mood under it can't be reached until one leaves (inert); Esc leaves, and
+  // the focus goes back where it was, or to the message box.
+  const mainEl = document.getElementById('main');
+  let voiceCameFrom = null;
+  function setVoiceMode(on, quiet) {
+    const was = document.body.classList.contains('voice-mode');
     document.body.classList.toggle('voice-mode', on);
     store.set('voiceMode', on);
+    mainEl.inert = on;
     syncScreenWake();
     if (on && readMode === 'off') setReadMode('here');  // voice mode is for listening: it starts listening here
     renderVoiceMode();
+    if (on === was || quiet) return;
+    if (on) {
+      voiceCameFrom = document.activeElement !== document.body ? document.activeElement : null;
+      announce('Voice mode. Escape, or the last button, leaves it.');
+      voiceMode.querySelector('.pads button:not(:disabled)')?.focus();
+    } else {
+      announce('Voice mode off.');
+      const back = voiceCameFrom && voiceCameFrom.isConnected && voiceCameFrom.offsetParent !== null ? voiceCameFrom : sayBox;
+      voiceCameFrom = null;
+      back.focus();
+    }
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented || !document.body.classList.contains('voice-mode')) return;
+    if (document.querySelector(':popover-open')) return;  // Esc closes the menu first, as it does anywhere
+    e.preventDefault();
+    setVoiceMode(false);
+  });
+  // Its buttons press the page's own, under it: those are inert while it's up, so they're let go for the press.
+  function pressUnder(fn) {
+    mainEl.inert = false;
+    try { fn(); } finally { mainEl.inert = document.body.classList.contains('voice-mode'); }
   }
   function workBars() {  // the agents at work where one listens: here, or every Mood
     const out = [];
@@ -12582,31 +12652,59 @@
       + readQueue.slice(0, 6).map((item, i) => bar('', i === 0 && !now ? 'next' : 'then', readLabel(item), i)).join('')
       + (readQueue.length > 6 ? `<div class="where">+ ${readQueue.length - 6} more</div>` : '');
     const recording = memoBtn.classList.contains('recording'), saving = memoBtn.classList.contains('busy');
-    const html = `<div class="where">#<b>${esc(here)}</b> · ${readMode === 'everywhere' ? 'hearing every Mood' : readMode === 'here' ? 'hearing this Mood' : 'not reading aloud'}</div>`
-      + `<div class="bars">${bars || '<div class="none">Nothing to hear yet. It comes as it’s said.</div>'}</div>`
-      + '<div class="pads">'
-      + `<button type="button" data-v="pause">${readHeld || readBlocked ? '▶' : '⏸'}<small>${readHeld || readBlocked ? 'go on' : 'pause'}</small></button>`
-      + `<button type="button" data-v="skip">⏭<small>skip</small></button>`
-      + `<button type="button" data-v="go"${goBtn.classList.contains('listening') ? ' class="hot"' : ''}>🧭<small>go to…</small></button>`
-      + `<button type="button" data-v="memo"${recording ? ' class="hot"' : ''}${saving ? ' disabled' : ''}>🎙<small>${recording ? 'stop' : saving ? 'saving' : 'record'}</small></button>`
+    const held = readHeld || readBlocked, every = readMode === 'everywhere', going = goBtn.classList.contains('listening');
+    // Each pad: [what it shows, its small word, what a screen reader says, hot, disabled].
+    const pads = {
+      pause: [held ? '▶' : '⏸', held ? 'go on' : 'pause', held ? 'Go on reading' : 'Pause reading', false, false],
+      skip: ['⏭', 'skip', 'Skip to the next', false, false],
+      go: ['🧭', 'go to…', going ? 'Listening for a Mood to go to' : 'Go to a Mood by voice', going, false],
+      memo: ['🎙', recording ? 'stop' : saving ? 'saving' : 'record', recording ? 'Stop recording' : saving ? 'Saving the memo' : 'Record a voice memo',
+             recording, saving],
       // Send while recording or saving sends the memo once it's in (say: memoThenSend), as the composer's does
       // (Justin, 28 Oct: greyed out while recording, so a memo could only be sent from outside voice mode).
-      + `<button type="button" data-v="send"${sayBox.value.trim() || recording || saving ? '' : ' disabled'}>➤<small>${recording || saving ? 'send it' : 'send'}</small></button>`
-      + `<button type="button" data-v="where">${readMode === 'everywhere' ? '🌐' : '📍'}<small>${readMode === 'everywhere' ? 'every Mood' : 'this Mood'}</small></button>`
-      + '</div><button type="button" class="leave" data-v="leave">leave voice mode</button>';
-    if (voiceMode.innerHTML !== html) voiceMode.innerHTML = html;
+      send: ['➤', recording || saving ? 'send it' : 'send', recording || saving ? 'Send the memo' : 'Send', false,
+             !(sayBox.value.trim() || recording || saving)],
+      where: [every ? '🌐' : '📍', every ? 'every Mood' : 'this Mood', every ? 'Hearing every Mood: press to hear only this one'
+             : 'Hearing this Mood: press to hear every Mood', false, false],
+    };
+    // Built once and then patched: redrawn whole every second (an agent's clock), the button one was on was
+    // thrown away, and the focus with it.
+    if (!voiceMode.querySelector('.pads')) {
+      voiceMode.innerHTML = '<h2 class="sr-only">Voice mode</h2><div class="where" aria-live="polite"></div><div class="bars"></div><div class="pads">'
+        + Object.keys(pads).map(v => `<button type="button" data-v="${v}"></button>`).join('')
+        + '</div><button type="button" class="leave" data-v="leave">leave voice mode</button>';
+    }
+    const whereHtml = `#<b>${esc(here)}</b> · ${every ? 'hearing every Mood' : readMode === 'here' ? 'hearing this Mood' : 'not reading aloud'}`;
+    const whereEl = voiceMode.querySelector('.where');
+    if (whereEl.innerHTML !== whereHtml) whereEl.innerHTML = whereHtml;
+    const barsEl = voiceMode.querySelector('.bars');
+    const barsHtml = bars || '<div class="none">Nothing to hear yet. It comes as it’s said.</div>';
+    if (barsEl.innerHTML !== barsHtml) {
+      const on = barsEl.contains(document.activeElement) ? document.activeElement : null;
+      const key = on && (on.dataset.i != null ? `[data-i="${on.dataset.i}"]` : on.dataset.v ? `[data-v="${on.dataset.v}"]` : null);
+      barsEl.innerHTML = barsHtml;
+      if (on) (key && barsEl.querySelector(key) || voiceMode.querySelector('.pads button:not(:disabled)'))?.focus();
+    }
+    for (const [v, [glyph, word, label, hot, disabled]] of Object.entries(pads)) {
+      const btn = voiceMode.querySelector(`.pads [data-v="${v}"]`);
+      const inner = `${glyph}<small>${word}</small>`;
+      if (btn.innerHTML !== inner) btn.innerHTML = inner;
+      if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+      btn.classList.toggle('hot', hot);
+      if (btn.disabled !== disabled) btn.disabled = disabled;
+    }
   }
   voiceMode.addEventListener('click', e => {
     const drop = e.target.closest('.drop[data-i]');
     if (drop) { readQueue.splice(+drop.dataset.i, 1); saveReadPlace(); renderReadBar(); return; }
     const v = e.target.closest('[data-v]')?.dataset.v;
-    if (v === 'pause') readPause.click();
+    if (v === 'pause') pressUnder(() => readPause.click());
     else if (v === 'skip') skipClip();
-    else if (v === 'go') goBtn.click();
-    else if (v === 'memo') memoBtn.click();
-    else if (v === 'again') { const link = voicePending?.memoLink; memoClearDraft(link); memoBtn.click(); }
+    else if (v === 'go') pressUnder(() => goBtn.click());
+    else if (v === 'memo') pressUnder(() => memoBtn.click());
+    else if (v === 'again') { const link = voicePending?.memoLink; memoClearDraft(link); pressUnder(() => memoBtn.click()); }
     else if (v === 'drop-memo') memoClearDraft(voicePending?.memoLink);
-    else if (v === 'send') composer.requestSubmit();
+    else if (v === 'send') pressUnder(() => composer.requestSubmit());
     else if (v === 'where') { setReadMode(readMode === 'everywhere' ? 'here' : 'everywhere'); readPoll(); }
     else if (v === 'leave') setVoiceMode(false);
     setTimeout(renderVoiceMode, 50);
