@@ -131,6 +131,13 @@ class RecallTest(TestCase):
         self.assertEqual([m['message'].id for m in named], [self.named.id])  # 'there' and 'review' aren't re
         self.assertIsNone(named[0]['answer'])
 
+    def test_a_contraction_does_not_name_it(self):
+        contracted = say('justin', "@blu we're prioritizing studio work, and you’re right about the rabbit.",
+                         RE_ARRIVES + timedelta(days=5), mood=self.mood)
+        self.assertNotIn(contracted.id, [m['message'].id for m in recall.mentions('re', named=True)])
+        self.assertIsNone(recall.naming('re').search("we're, you’re, they're"))
+        self.assertIsNotNone(recall.naming('re').search("ask re's view"))
+
     def test_a_handoff_for_it_is_a_mention(self):
         handed = say('system', {'type': 'handoff', 'for': 're', 'by': 'magent', 'from_mood': 'magenta-interface',
                                 'about': 'the strings page', 'context': 'settled: mediums'},
