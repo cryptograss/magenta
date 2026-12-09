@@ -1782,7 +1782,7 @@ def api_voices(request):
 
 
 # paused: stopped by something else (another app's sound) mid-clip; resumed: going on again after it.
-HEARD_OUTCOMES = ('ended', 'failed', 'blocked', 'skipped', 'paused', 'resumed')
+HEARD_OUTCOMES = ('ended', 'failed', 'blocked', 'skipped', 'paused', 'resumed', 'yielded')
 
 
 @require_POST
@@ -1994,7 +1994,9 @@ GO_MAX_BYTES = 600_000  # a few seconds said: "go to jams"
 def api_voice_go(request):
     """The audio of someone saying where they want to be ("go to jams"), ?mood= where they are: heard, matched
     against the Moods' names (services/mood_switch.py), and the narrator saying where they'll be, or that it
-    didn't catch it. {"slug" (or null), "heard", "url"}. Nothing is posted (Justin, 22 Oct)."""
+    didn't catch it. {"slug" (or null), "heard", "url"}. Nothing is posted (Justin, 22 Oct).
+    Or where to read aloud from ("read back two messages ago in general", "...only in general"): with
+    "read": {"from" (that message's time), "id", "back", "everywhere"}; the page reads from there."""
     from .services import mood_switch, settings as knobs, voice
     from .views_admin import locked_response
     if locked_response():
@@ -2014,7 +2016,20 @@ def api_voice_go(request):
     archived = knobs.archived_slugs()
     try:
         heard = voice.hear(data, mime, here, device.entity_id, budget_minutes=1)['text']
-        slug = mood_switch.match(heard, [m for m in Mood.objects.all() if m.slug not in archived])
+        moods = [m for m in Mood.objects.all() if m.slug not in archived]
+        # "Start read back two messages ago in general": where reading aloud starts, and whether only there
+        # (Justin, #interfaces, 9 Dec 2026). Otherwise, as ever, a Mood to go to.
+        asked = mood_switch.read_request(heard)
+        if asked is not None:
+            slug = mood_switch.match(asked['where'], moods) if asked['where'] else here.slug
+            there = Mood.by_slug(slug) if slug else here
+            start = mood_switch.nth_back(there, asked['back']) if slug else None
+            url = voice.narrate_read(there, device.entity_id, asked['back'], asked['only'], found=bool(slug))
+            return JsonResponse({'slug': slug, 'heard': heard, 'url': url,
+                                 'read': {'from': start.created_at.isoformat() if start else None,
+                                          'id': str(start.id) if start else None,
+                                          'back': asked['back'], 'everywhere': not asked['only']} if slug else None})
+        slug = mood_switch.match(heard, moods)
         there = Mood.by_slug(slug) if slug else here
         from .services import listening
         others = [who['name'] for who in listening.in_mood(there.slug) if who['name'] != device.entity_id]

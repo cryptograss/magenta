@@ -137,3 +137,105 @@ def go_by_voice(client, heard, mood):
     with override_settings(ELEVENLABS_API_KEY='test-eleven-key'), \
             mock.patch('requests.get', fake.get), mock.patch('requests.post', fake.post):
         return client.post(f'/api/voice/go/?mood={mood}', b'\x1aE\xdf\xa3 a few seconds', content_type='audio/webm')
+
+
+class ReadRequestTest(SimpleTestCase):
+    """The 🧭 heard asking to read back (Justin, #interfaces, 9 Dec 2026): from where, and whether only there."""
+
+    def asked(self, heard):
+        return mood_switch.read_request(heard)
+
+    def test_from_how_far_back_and_where(self):
+        self.assertEqual(self.asked('Start read back two messages ago in general.'), {'back': 2, 'only': False, 'where': 'general'})
+        self.assertEqual(self.asked('read back the last five messages in pound jams'), {'back': 5, 'only': False, 'where': 'jams'})
+        self.assertEqual(self.asked('Start read back ten messages ago in #general.')['back'], 10)
+        self.assertEqual(self.asked('read back a couple of messages in the summer festival'),
+                         {'back': 2, 'only': False, 'where': 'summer festival'})
+
+    def test_only_one_mood_when_they_say_so(self):
+        self.assertEqual(self.asked('Start read back 2 messages ago only in general'), {'back': 2, 'only': True, 'where': 'general'})
+        self.assertEqual(self.asked('Read aloud from three messages back, just general.'), {'back': 3, 'only': True, 'where': 'general'})
+        self.assertFalse(self.asked('readback in magenta interface, every mood')['only'])
+
+    def test_unsaid_is_the_last_message_where_they_are(self):
+        self.assertEqual(self.asked('start reading'), {'back': 1, 'only': False, 'where': ''})
+        self.assertEqual(self.asked('read back two messages ago here')['where'], '')
+        self.assertEqual(self.asked('Start read back n number of messages ago only in general'),
+                         {'back': 1, 'only': True, 'where': 'general'})
+
+    def test_a_name_keeps_its_and_and_is_found(self):
+        asked = self.asked('Okay, start read back in the gospels and project thirty M mood')
+        self.assertEqual(mood_switch.match(asked['where'], MOODS), 'gospels-and-project-30m')
+
+    def test_going_somewhere_is_not_reading(self):
+        self.assertIsNone(self.asked('Go to jams.'))
+        self.assertIsNone(self.asked('switch to magenta interface'))
+        self.assertIsNone(self.asked('go to the thread mood'))  # "thread" isn't "read"
+
+    def test_far_back_is_capped(self):
+        self.assertEqual(self.asked('read back 900 messages in general')['back'], mood_switch.MOST_BACK)
+
+
+class ReadBackByVoiceTest(TestCase):
+    """POST /api/voice/go/ asked to read back: the message to start from, and the narrator saying so."""
+
+    def setUp(self):
+        import uuid
+        from datetime import timedelta
+        from django.core.cache import cache
+        from django.utils import timezone
+        cache.clear()
+        self.justin = ThinkingEntity.objects.create(name='justin', is_biological_human=True)
+        self.skyler = ThinkingEntity.objects.create(name='skyler', is_biological_human=True)
+        self.agent = ThinkingEntity.objects.create(name='violet', is_biological_human=False)
+        self.general = Mood.objects.create(slug='general', title='general')
+        Mood.objects.create(slug='jams', title='jams')
+        self.said = []
+        for i, (who, text, stop) in enumerate([(self.skyler, 'one', None), (self.justin, 'two', None),
+                                               (self.agent, 'working on it', 'tool_use'), (self.agent, 'three', 'end_turn'),
+                                               (self.skyler, 'four', None)]):
+            row = Message.objects.create(id=uuid.uuid4(), sender=who, mood=self.general, timestamp=i,
+                                         content=text if who.is_biological_human else [{'type': 'text', 'text': text}],
+                                         stop_reason=stop)
+            Message.objects.filter(id=row.id).update(created_at=timezone.now() - timedelta(minutes=10 - i))
+            self.said.append(Message.objects.get(id=row.id))
+        _, token = mood_auth.enrol_device(self.justin, 'phone', tier='key')
+        self.client.cookies[mood_auth.COOKIE] = token
+
+    def test_nth_back_counts_what_reading_aloud_reads(self):
+        self.assertEqual(mood_switch.nth_back(self.general, 1).id, self.said[4].id)
+        self.assertEqual(mood_switch.nth_back(self.general, 2).id, self.said[3].id)  # the answer, not its working
+        self.assertEqual(mood_switch.nth_back(self.general, 3).id, self.said[1].id)
+        self.assertEqual(mood_switch.nth_back(self.general, 50).id, self.said[0].id)  # fewer: the oldest
+        self.assertIsNone(mood_switch.nth_back(Mood.by_slug('jams'), 1))
+
+    def ask(self, heard, mood='jams'):
+        said = []
+        with mock.patch.object(voice_mod(), '_spoken', lambda mood, by, vid, body, script, http, **kw: said.append(script) or 'u'), \
+                mock.patch.object(voice_mod(), 'voice_of', lambda *a, **k: 'v'):
+            answer = go_by_voice(self.client, heard, mood)
+        return answer.json(), said
+
+    def test_read_back_starts_there_in_every_mood(self):
+        answer, said = self.ask('start read back two messages ago in general')
+        self.assertEqual(answer['slug'], 'general')
+        self.assertEqual(answer['read'], {'from': self.said[3].created_at.isoformat(), 'id': str(self.said[3].id),
+                                          'back': 2, 'everywhere': True})
+        self.assertEqual(said, ['Reading from two messages back in pound general, then every Mood.'])
+
+    def test_only_there_and_where_they_are(self):
+        answer, said = self.ask('read back the last message only', mood='general')
+        self.assertEqual((answer['slug'], answer['read']['everywhere'], answer['read']['id']),
+                         ('general', False, str(self.said[4].id)))
+        self.assertEqual(said, ['Reading from the last message in pound general, only there.'])
+
+    def test_a_mood_not_caught_reads_nothing(self):
+        answer, said = self.ask('read back two messages in lunch')
+        self.assertIsNone(answer['slug'])
+        self.assertIsNone(answer['read'])
+        self.assertEqual(said, ["I didn't catch which Mood to read. Still in pound jams."])
+
+    def test_go_to_still_goes(self):
+        answer, _ = self.ask('go to general')
+        self.assertEqual(answer['slug'], 'general')
+        self.assertNotIn('read', answer)

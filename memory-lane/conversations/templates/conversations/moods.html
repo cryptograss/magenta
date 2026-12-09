@@ -964,7 +964,7 @@
      which side of that button to sit on. With no room there the browser tries the other sides, then the screen's
      whole width, 8px in from its edge: no script measures anything, or listens for a click elsewhere.
      position-visibility: a message's buttons hide when the pointer leaves it for the menu; the menu stays. */
-  #msgMenu, #reactPicker, #emojiPicker, #readFromMenu {
+  #msgMenu, #reactPicker, #emojiPicker {
     inset: auto; margin: 4px 0; overflow: visible; color: inherit; position-visibility: always;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --inside, --inside flip-block; }
   @position-try --inside { position-area: top span-all; justify-self: end; margin-inline: 8px; }
@@ -1122,11 +1122,6 @@
   .aturn.folded .abody { display: none; }
   .aspent { font-size: 11.5px; color: var(--muted); padding: 0 0 2px 26px; }
   .aspent:empty, .aturn.folded > .aspent { display: none; }
-  /* An answer folded away still plays: its ▶ beside the fold (drawBlockHead). */
-  .aturn > .speak.block { display: none; }
-  .aturn.folded:has(> .speak.block) { display: flex; align-items: center; gap: 6px; }
-  .aturn.folded > .ahead { flex: 1; min-width: 0; }
-  .aturn.folded > .speak.block { display: inline-block; flex: none; }
   .abody { padding-left: 10px; }
   /* A turn's first words straight under its head: the head already says who, when and on what model, and links it.
      Its thinking and steps, folded, ride at the right of the words rather than on a line above them. */
@@ -1140,8 +1135,8 @@
      on its way up left the message and it hid. It now waits 400 ms before hiding, a strip under it reaches the message,
      and it shows from the head line too. */
   .abody > article.turn:first-of-type > .who::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 6px; }
-  .abody > article.turn:first-of-type > .who > :not(.replybtn, .addreact, .morebtn, .speak, .readfrom) { display: none; }
-  .abody > article.turn:first-of-type > .who:not(:has(.replybtn, .addreact, .morebtn, .speak)) { display: none; }
+  .abody > article.turn:first-of-type > .who > :not(.replybtn, .addreact, .morebtn) { display: none; }
+  .abody > article.turn:first-of-type > .who:not(:has(.replybtn, .addreact, .morebtn)) { display: none; }
   .abody > article.turn:first-of-type:hover > .who, .abody > article.turn:first-of-type > .who:focus-within,
   .aturn:has(> .ahead:hover) > .abody > article.turn:first-of-type > .who { opacity: 1; pointer-events: auto; transition-delay: 0s; }
   .abody > article.turn:first-of-type:hover > .who button,
@@ -1663,62 +1658,18 @@
   #composer #memoBtn[hidden] { display: none; }
   #composer #memoBtn.recording { color: #fff; background: var(--err, #c0392b); border-color: transparent; font-size: 13px; }
   #composer #memoBtn.busy { opacity: .6; cursor: progress; font-size: 13px; }
-  .turn .speak, .aturn > .speak { font: inherit; font-size: 11px; line-height: 1; border: 1px solid var(--line); border-radius: 9px; background: none;
-                 color: var(--muted); cursor: pointer; padding: 2px 7px; }
-  .turn .speak:hover, .turn .speak.playing, .aturn > .speak:hover, .aturn > .speak.playing { color: var(--accent); border-color: var(--accent); }
-  .turn .speak.directed::after { content: ' ✦'; }
-  /* ⏩ beside ▶: read from this message on (readFrom). Where ▶ is, it is: on a message that
-     follows on, at its right under the small ▶; on a touch screen, floating beside ▶. */
-  .turn .readfrom { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 0 3px; opacity: .55; }
-  .turn .readfrom:hover, .turn .readfrom:focus { opacity: 1; }
-  .turn .readfrom.mini { display: none; }
-  .turn.cont .readfrom.mini { display: inline-block; position: absolute; right: -21px; top: 38px; opacity: 0; }
-  .turn.cont:hover .readfrom.mini { opacity: .9; }
-  @media (hover: none) { .turn.cont .readfrom.mini { opacity: .45; } }
-  @media (pointer: coarse) {
-    .turn .readfrom { font-size: 15px; padding: 6px 10px; opacity: 1; color: var(--accent); }
-    .turn > .readfrom.dock, .turn.cont .readfrom.mini { position: sticky; top: 8px; z-index: 3; float: right; opacity: 1;
-      margin: 2px 0 4px 6px; border: 1px solid var(--line); border-radius: 18px; background: var(--bg);
-      box-shadow: 0 1px 6px rgba(0,0,0,.12); }
-  }
-  #readFromMenu { position-area: bottom span-left; background: var(--bg, #fff); border: 1px solid var(--line); border-radius: 8px;
-                  box-shadow: 0 4px 16px rgba(0,0,0,.15); padding: 4px; display: flex; flex-direction: column; min-width: 150px; }
-  #readFromMenu:not(:popover-open) { display: none; }
-  #readFromMenu .head { font-size: 11px; color: var(--muted); padding: 2px 8px; }
-  #readFromMenu button { font: inherit; font-size: 14px; text-align: left; border: 0; background: none; color: var(--ink); padding: 6px 8px; border-radius: 6px; cursor: pointer; }
-  #readFromMenu button:hover { background: var(--code); }
-  #readFromMenu button.on { color: var(--accent); }
-  #readFromMenu button.on::after { content: ' ✓'; }
-  /* A browser that can't hang one thing from another (no position-area: Safari before 26, Firefox before 147)
-     opens every menu mid-screen, where a popover goes when nothing places it; without this, the four above
-     opened at the foot of the page, out of sight. After all their rules, so that it wins. */
+  /* A menu on a browser that can't hang one thing from another (no position-area: Safari before 26, Firefox before
+     147) opens mid-screen, where a popover goes when nothing places it; without this, they opened at the foot of the
+     page, out of sight. After all their rules, so that it wins. */
   @supports not (position-area: top) {
-    header [popover], #msgMenu, #reactPicker, #emojiPicker, #readFromMenu { inset: 0; margin: auto; }
+    header [popover], #msgMenu, #reactPicker, #emojiPicker { inset: 0; margin: auto; }
   }
-  .turn .voices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .turn .voices .speak { font-size: 12px; padding: 3px 9px; }
-  .turn .speak.busy { cursor: progress; opacity: .6; }
-  .turn .speak.mini { display: none; }
-  .turn.cont .speak.mini { display: inline-block; position: absolute; right: -19px; top: 20px; opacity: 0; padding: 1px 4px; border: 0; }
-  .turn.cont:hover .speak.mini, .turn.cont .speak.mini.playing, .turn.cont .speak.mini.busy { opacity: .9; }
-  @media (hover: none) { .turn.cont .speak.mini { opacity: .45; } }
-  /* On a touch screen ▶ is found without looking: big, in the accent, at the end of the
-     line -- and on a message that follows on, at its right, the words around it. */
   @media (pointer: coarse) {
-    .turn .speak, .aturn > .speak { font-size: 16px; padding: 6px 15px; border-radius: 18px; color: var(--accent);
-                                    border-color: var(--accent); }
-    .turn .who .speak { margin-left: auto; }
-    /* Kept in sight while any of its message is: it sticks at the top as a long one scrolls by. */
-    .turn > .speak.dock, .turn.cont .speak.mini { position: sticky; top: 8px; z-index: 3; float: right; opacity: 1;
-                                                   margin: 2px 0 4px 10px; padding: 6px 15px; border: 1px solid var(--accent);
-                                                   background: var(--bg); box-shadow: 0 1px 6px rgba(0,0,0,.12); }
-    .turn.cont { display: flow-root; }
-    /* A message's heading line (time, model, ↩ 🙂 ⋯) beside the floated ▶ ⏩ and its folded steps: with only a sliver
-       left between them it was squeezed to a column a word wide, under ⏩ (Skyler, 8 Nov). Each part keeps its words
-       on one line, the line wraps between parts, and with less than 60% of the width beside the floats it drops below. */
-    .turn .who { flex-wrap: wrap; row-gap: 2px; min-width: 60%; }
+    .turn.cont { display: flow-root; }  /* its ↩ 🙂 ⋯, floated right, stay inside it */
+    /* A message's heading line (time, model, ↩ 🙂 ⋯): each part keeps its words on one line, and the line wraps
+       between parts (Skyler, 8 Nov). */
+    .turn .who { flex-wrap: wrap; row-gap: 2px; }
     .turn .who > * { white-space: nowrap; }
-    .turn .voices .speak { font-size: 15px; padding: 6px 12px; }
   }
   .turn .body audio { display: block; width: 100%; max-width: 420px; height: 36px; margin: 4px 0; }
   .turn .body .memo { font-size: 12.5px; color: var(--muted); }
@@ -2123,7 +2074,7 @@
   </span>
   <button id="reloadNudge" type="button" title="This page changed since you opened it: reload for the new one" hidden>↻ new version</button>
   <button id="searchBtn" data-tour="search" type="button" title="Search what was said (/)" aria-label="Search what was said">⌕</button>
-  <button id="goBtn" type="button" hidden title="Go to a Mood by voice: tap, then say “go to” and its name" aria-label="Go to a Mood by voice">🧭</button>
+  <button id="goBtn" type="button" hidden title="By voice: tap, then say “go to jams”, or “read back two messages ago in general” (add “only” for that Mood alone)" aria-label="Go to a Mood, or read back, by voice">🧭</button>
   <span class="statuswrap">
     <button type="button" class="status" id="status" popovertarget="statusPop" title="connecting…" aria-label="Status: online. Click for version"></button>
     <div id="statusPop" class="statuspop" popover>
@@ -3595,14 +3546,6 @@
   // directed (✦), if they wrote a ```voice block. (A memo's recording is a
   // player already: the server renders it so.)
   const voiceOn = {{ voice_enabled|yesno:"true,false" }};
-  function speakButton(t, mini) {
-    const memo = /<audio /.test(t.html);  // a voice memo: ▶ plays the recording itself
-    const title = memo ? 'Play the voice memo' : t.voiced ? 'Read aloud, as its writer directed' : 'Read aloud';
-    return `<button type="button" class="speak${mini ? ' mini' : ''}${t.voiced && !memo ? ' directed' : ''}" data-id="${esc(t.id)}"`
-      + ` title="${title}" aria-label="${title}">▶</button>`
-      + `<button type="button" class="readfrom${mini ? ' mini' : ''}" popovertarget="readFromMenu" data-id="${esc(t.id)}" title="Read from here on: this and everything after it"`
-      + ` aria-label="Read from here on" aria-haspopup="menu">⏩</button>`;
-  }
   let speaking = null;  // {audio, button}
   // How fast it's read, for this listener: in words a minute, one pace for agents (and the narrator) and
   // one for people (Justin, 22 Oct: a person's articulation is harder to follow fast, and at one multiplier
@@ -3699,7 +3642,7 @@
     if (speakHeld && !another) { speakHeld = false; holdRead(false); }
   }
   // Chimes, for listening without looking (Justin, 22 Oct): a quick rising one as a message is about to
-  // be read -- by ▶, ⏩, or reading as they come -- and a falling one when reading aloud has read all
+  // be read -- from a message's ⋯, the 🧭, or reading as they come -- and a falling one when reading aloud has read all
   // there is and is still listening for more. Made here as WAV, and played through the reader itself,
   // so they sound wherever reading does, a locked phone too.
   const CHIME_NOTES = { in: [[880, .07], [1318.5, .12]], end: [[1318.5, .1], [987.8, .1], [659.3, .22]],
@@ -3728,77 +3671,6 @@
     word(36, 'data'); head.setUint32(40, pcm.byteLength, true);
     return (chimeUrls[kind] = URL.createObjectURL(new Blob([head, pcm], { type: 'audio/wav' })));
   }
-  let speakAsk = 0;  // the newest ▶ pressed: only it may play, when its audio arrives
-  document.addEventListener('click', async e => {
-    const b = e.target.closest('.turn .speak, .aturn > .speak.block');
-    if (!b) return;
-    if (b.classList.contains('busy')) return;  // already on its way: a second press would play it twice
-    if (speaking && speaking.button === b) { stopSpeaking(); return; }
-    stopSpeaking(true);
-    if (readMode !== 'off' && !readHeld) { holdRead(true); speakHeld = true; }  // one voice at a time: reading waits while this plays
-    const ask = ++speakAsk;
-    atSpeed(new Audio(chimeUrl('in'))).play().catch(() => {});  // something's coming: heard, not looked for
-    // The narrator first, saying where and who ("Pound jams. Skyler says:"): ▶ is pressed by someone not
-    // looking, as reading aloud is (Justin, 22 Oct). Not before a second voice block of the same message.
-    const introFirst = !Number(b.dataset.part || 0);
-    // A voice memo is heard as it was spoken: ▶ plays the recording, never a voice reading its transcript.
-    const memo = b.closest('.turn')?.querySelector('.body audio');
-    if (memo) {
-      b.classList.add('busy'); b.textContent = '…';
-      const intro = introFirst ? await fetch(`/api/moods/${encodeURIComponent(current)}/speak/${encodeURIComponent(b.dataset.id)}/?only=intro&intro=where`,
-                                             { method: 'POST', headers: { 'X-CSRFToken': csrf() } })
-        .then(r => r.ok ? r.json() : {}).then(d => d.intro).catch(() => null) : null;
-      b.classList.remove('busy');
-      if (ask !== speakAsk) { b.textContent = '▶'; return; }  // another ▶ meanwhile
-      if (intro) {
-        const said = atSpeed(new Audio(intro));
-        speaking = { audio: said, button: b };
-        b.classList.add('playing'); b.textContent = '■';
-        await new Promise(done => { said.onended = done; said.onerror = done; said.play().catch(done); });
-        if (speaking?.audio !== said) return;  // stopped while it was said
-      }
-      speaking = { audio: memo, button: b };
-      memo.addEventListener('ended', stopSpeaking, { once: true });
-      b.classList.add('playing'); b.textContent = '■';
-      atSpeed(memo).play().catch(err => { showError('play: ' + err.message); stopSpeaking(); });
-      return;
-    }
-    b.classList.add('busy'); b.textContent = '…';
-    try {
-      const r = await fetch(`/api/moods/${encodeURIComponent(current)}/speak/${encodeURIComponent(b.dataset.id)}/?part=${encodeURIComponent(b.dataset.part || 0)}${introFirst ? '&intro=where' : ''}`, {
-        method: 'POST', headers: { 'X-CSRFToken': csrf() } });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(body.error || r.status);
-      if (ask !== speakAsk) { b.textContent = b.dataset.label || '▶'; return; }  // another ▶ was pressed meanwhile: that one plays
-      const audio = atSpeed(new Audio(body.intro || body.url));
-      const more = laterPieces(current, b.dataset.id, b.dataset.part, body.pieces || 1);
-      let at = 0, introSaid = !body.intro;
-      speaking = { audio, button: b };
-      audio.addEventListener('ended', async () => {
-        if (!introSaid) {  // the narrator's done: now the message
-          introSaid = true;
-          if (speaking?.audio !== audio) return;
-          try { audio.src = body.url; await audio.play(); more(1); } catch (err) { showError('read aloud: ' + err.message); stopSpeaking(); }
-          return;
-        }
-        const next = more(++at);
-        if (!next || speaking?.audio !== audio) { stopSpeaking(); return; }
-        try {
-          const src = await next;
-          if (speaking?.audio !== audio) return;  // stopped while it was being made
-          audio.src = src;
-          await audio.play();
-          more(at + 1);
-        } catch (err) { showError('read aloud: ' + err.message); stopSpeaking(); }
-      });
-      b.classList.add('playing'); b.textContent = b.dataset.label ? b.dataset.label.replace(/^▶/, '■') : '■';
-      await audio.play();
-      if (introSaid) more(1);
-    } catch (err) {
-      showError('read aloud: ' + err.message);
-      b.textContent = b.dataset.label || '▶';
-    } finally { b.classList.remove('busy'); }
-  });
 
   // A picture in what was said -- or a screenshot in an agent's work -- opens large, here;
   // from there, its page (PickiPedia, Commons) or, for one sent here, the file itself.
@@ -4803,9 +4675,11 @@
     const mayNote = viewer && human[viewer] !== false && !t.deleted;
     // 📌 to the Mood's top (services/pins.py): anyone signed in with a key.
     const mayPin = keyHolder && !t.deleted;
-    const moreBtn = mayEdit || mayDelete || mayPromote || mayNote || mayPin
+    // 🔊 from here on, into voice mode: where ⏩ was (Justin, #interfaces, 9 Dec 2026).
+    const mayRead = voiceOn && viewer && !t.deleted;
+    const moreBtn = mayEdit || mayDelete || mayPromote || mayNote || mayPin || mayRead
       ? `<button type="button" class="morebtn" popovertarget="msgMenu" data-more="${esc(t.id)}" data-edit="${mayEdit ? 1 : ''}" data-delete="${mayDelete ? 1 : ''}" `
-        + `data-promote="${mayPromote ? 1 : ''}" data-note="${mayNote ? 1 : ''}" data-pin="${mayPin ? 1 : ''}" data-tour="more-menu" title="More" aria-label="More" aria-haspopup="menu">⋯</button>` : '';
+        + `data-promote="${mayPromote ? 1 : ''}" data-note="${mayNote ? 1 : ''}" data-pin="${mayPin ? 1 : ''}" data-read="${mayRead ? 1 : ''}" data-tour="more-menu" title="More" aria-label="More" aria-haspopup="menu">⋯</button>` : '';
     const onTidings = onTidingsMark(t.tidings || []);
     const reactBtn = viewer && !t.deleted ? '<button type="button" class="addreact" popovertarget="reactPicker" title="React" aria-label="React">🙂</button>' : '';
     // For an admin, each mark opens what it said before (the recovery key, in this tab only, below).
@@ -4819,8 +4693,9 @@
     el.innerHTML = `<div class="who">${avatar(t.sender, t.is_human)}<span class="name">${icon(t.sender, t.is_human)}${named}${tokenBadges(t.sender)}</span>${t.is_human ? '' : wakeMark(t.tools)}${tier}${phone}<a class="permalink" href="#m-${esc(t.id)}" title="This message's link: click to copy (paste it with an @mention to have an emergent read from here)"><time datetime="${t.created_at}">${stamp(t.created_at)}</time></a>${cont ? '' : edited}${how(t)}${signed}${onTidings}${cont ? '' : replyBtn + reactBtn + moreBtn}</div>`
       + answers
       + `<a class="permalink mini" href="#m-${esc(t.id)}" title="${esc(stamp(t.created_at))} · this message's link: click to copy">#</a>`
-      + (voiceOn && viewer && !t.deleted ? speakButton(t, true) : '')
-      // After ▶: on a touch screen both float right, ▶ at the edge where it always is, 🙂 ⋯ beside it.
+      // No ▶ or ⏩ on a message any more: reading aloud starts from its ⋯ (🔊 Read aloud from here), or from the
+      // 🧭, and goes into voice mode, where its buttons are (Justin, #interfaces, 9 Dec 2026: "get rid of all the
+      // play buttons and only have a play button if you're in voice mode").
       // A follow-on message: ↩ 🙂 ⋯ as a toolbar on hover; its (edited) under its words, always in view.
       + (cont && (replyBtn || reactBtn || moreBtn) ? `<span class="acts">${replyBtn}${reactBtn}${moreBtn}</span>` : '')
       + (t.deleted ? `<div class="body gone"${versions}${seeThem ? ` title="${esc(seeThem.slice(2))}"` : ''}>message deleted by ${esc(shown(t.deleted.by))} · ${esc(stamp(t.deleted.at))}</div>`
@@ -4835,14 +4710,6 @@
     el._text = t.text; el._at = t.created_at;
     el._links = t.links || []; el._tidings = t.tidings || [];
     el.dataset.sender = t.sender;
-    // On a touch screen ▶ floats at the message's right, kept in sight while any of it is (.dock).
-    // (A follow-on message has its own, the mini, kept in sight the same way.)
-    if (voiceOn && viewer && !t.deleted && !COARSE) el.querySelector('.who').insertAdjacentHTML('beforeend', speakButton(t, false));
-    else if (voiceOn && viewer && !t.deleted && !cont) el.insertAdjacentHTML('afterbegin', speakButton(t, false).replace('class="speak', 'class="speak dock').replace('class="readfrom', 'class="readfrom dock'));
-    if (voiceOn && viewer && (t.voices || []).length) {  // several voice blocks: a ▶ for each, by its voice
-      el.insertAdjacentHTML('beforeend', '<div class="voices">' + t.voices.map((v, i) =>
-        `<button type="button" class="speak part" data-id="${esc(t.id)}" data-part="${i}" data-label="▶ ${esc(v)}" title="Read aloud: part ${i + 1}">▶ ${esc(v)}</button>`).join('') + '</div>');
-    }
     // Who linked here, or replied (services/links.py); and, as this one links or
     // replies to something on the page, that one says so at once.
     for (const from of t.linked_from || []) noteLink(el, from);
@@ -6555,11 +6422,6 @@
     if (spent && open) cost.insertAdjacentHTML('beforebegin', `<span class="spent extra" title="${esc(spent)}"> · ${esc(kTokens(b._out))} out`
       + ` · ${b._calls} call${b._calls === 1 ? '' : 's'}</span>`);
     b.querySelector('.aspent').innerHTML = '';
-    // Its answer, read aloud without unfolding it (shown only while folded).
-    if (voiceOn && viewer && b._ended && b._finalId && !b.querySelector(':scope > .speak.block')) {
-      b.querySelector('.ahead').insertAdjacentHTML('afterend',
-        `<button type="button" class="speak block" data-id="${esc(b._finalId)}" title="Read its answer aloud" aria-label="Read its answer aloud">▶</button>`);
-    }
   }
   // Working only if it's the newest thing here and the agent is at work now.
   function isWorking(b) {
@@ -7852,7 +7714,10 @@
     const more = e.target.closest('.turn .morebtn[data-more]');
     if (more) {  // its popovertarget shows the menu, and closes it when pressed again
       if (msgMenu._for !== more) unhang(msgMenu);
-      msgMenu.innerHTML = (more.dataset.pin ? `<button type="button" role="menuitem" data-act="pin">${pinsNow.some(p => p.id === more.dataset.more) ? '📌 Unpin' : '📌 Pin to the top'}</button>` : '')
+      msgMenu.innerHTML = (more.dataset.read ? '<button type="button" role="menuitem" data-act="read">🔊 Read aloud from here</button>'
+          + '<button type="button" role="menuitem" data-act="read-here">🔊 Read aloud from here, this Mood only</button>'
+          + (more.dataset.pin || more.dataset.promote || more.dataset.note || more.dataset.edit || more.dataset.delete ? '<hr>' : '') : '')
+        + (more.dataset.pin ? `<button type="button" role="menuitem" data-act="pin">${pinsNow.some(p => p.id === more.dataset.more) ? '📌 Unpin' : '📌 Pin to the top'}</button>` : '')
         + (more.dataset.promote ? '<button type="button" role="menuitem" data-act="promote">★ Promote to Tidings</button>' : '')
         + (more.dataset.note ? '<button type="button" role="menuitem" data-act="note">📝 Add to my bloom notes</button>'
           + '<button type="button" role="menuitem" data-act="wiki">⧉ Copy for PickiPedia</button>'
@@ -7870,7 +7735,8 @@
     if (!act || !from) return;
     msgMenu.hidePopover();
     const el = from.closest('.turn');
-    if (act.dataset.act === 'edit') editMessage(el, from.dataset.more);
+    if (act.dataset.act === 'read' || act.dataset.act === 'read-here') readAloudFrom(from.dataset.more, el._at, act.dataset.act === 'read');
+    else if (act.dataset.act === 'edit') editMessage(el, from.dataset.more);
     else if (act.dataset.act === 'promote') promoteMessage(el, from);
     else if (act.dataset.act === 'note') noteMessage(from.dataset.more);
     else if (act.dataset.act === 'pin') pinMessage(from.dataset.more);
@@ -10764,8 +10630,8 @@
   // Read from a message on: it, and everything said after it, people's and agents' -- here, or
   // in every Mood -- then on as they come (Justin, 19 Oct: "start here and read everything forward").
   // What was queued goes and what's playing stops; nothing's skipped for having been heard before.
-  function readFrom(id, everywhere) {
-    const at = document.querySelector(`#m-${CSS.escape(id)} time`)?.getAttribute('datetime');
+  function readFrom(id, everywhere, when) {
+    const at = when || document.querySelector(`#m-${CSS.escape(id)} time`)?.getAttribute('datetime');
     if (!at) return;
     if (speaking) { speakHeld = false; stopSpeaking(); }
     readQueue.length = 0; readHeard.clear();
@@ -10776,32 +10642,12 @@
     renderReadBar(everywhere ? '🔊 reading every Mood from there…' : '🔊 reading from there…');
     readPoll();
   }
-  const readFromMenu = document.createElement('div');
-  readFromMenu.id = 'readFromMenu'; readFromMenu.popover = 'auto'; readFromMenu.setAttribute('role', 'menu');
-  readFromMenu.innerHTML = '<div class="head">Reading from here on</div>'
-    + '<button type="button" role="menuitem" data-where="here">in this Mood</button>'
-    + '<button type="button" role="menuitem" data-where="everywhere">in every Mood</button>';
-  let readFromMenuFor = 0;
-  document.body.appendChild(readFromMenu);
-  document.addEventListener('click', e => {
-    const open = e.target.closest('.turn .readfrom');
-    const pick = e.target.closest('#readFromMenu button');
-    if (pick) {
-      readFromMenu.hidePopover();
-      if (!pick.classList.contains('on')) readFrom(readFromMenu.dataset.id, pick.dataset.where === 'everywhere');  // the other way
-      return;
-    }
-    if (!open) return;
-    // One tap reads, at once (Justin, 22 Oct: pressed without looking, it has to do something): here, or
-    // everywhere if that's how they're listening already. The menu, a moment, to read the other way instead.
-    const everywhere = readMode === 'everywhere';
-    readFrom(open.dataset.id, everywhere);
-    readFromMenu.querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.where === 'everywhere') === everywhere));
-    if (readFromMenu.dataset.id !== open.dataset.id) unhang(readFromMenu);
-    readFromMenu.dataset.id = open.dataset.id;  // its popovertarget shows the menu
-    const shown = ++readFromMenuFor;
-    setTimeout(() => { if (readFromMenuFor === shown) readFromMenu.hidePopover(); }, 6000);
-  });
+  // From a message's ⋯, or the 🧭 ("read back two messages ago in general"): read from there on, in every Mood
+  // unless only this one was asked for, in voice mode, whose buttons pause, skip and stop it.
+  function readAloudFrom(id, at, everywhere) {
+    readFrom(id, everywhere, at);
+    if (!document.body.classList.contains('voice-mode')) setVoiceMode(true);
+  }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) readPoll(); });  // looked at: anything new, now
 
   let clipError = '';  // why the last clip didn't play, for the bar and the report
@@ -10826,17 +10672,32 @@
   // seconds later, once the directions have had their say, tried for a minute; and again when the page is
   // looked at. Told to the server as clips are, so the record says when it happens. (Their own pause, on the
   // page, a headset or the lock screen, holds the reading first, so it's never taken for this.)
-  let pausedAt = 0;
+  //
+  // But another player wants the sound for good -- an audiobook, music -- it takes it straight back, and this
+  // tug of war went on: Auntrhonda's question, 9 Dec, was paused 13 times and taken back 12 in three minutes,
+  // heard in pieces over Justin's audiobook. So: taken from it again within a short while of its going on, twice
+  // running, it stops taking it back. Reading holds where it is, with what comes meanwhile queued, until ▶ (on
+  // the page, in voice mode, or wherever the phone shows what's playing), and says why.
+  const TAKEN_BACK_WITHIN_MS = 30000;  // paused again this soon after going on: something else is playing
+  let pausedAt = 0, resumedAt = 0, takenBack = 0, readHeldWhy = '';
   reader.addEventListener('pause', () => {
     if (reader.ended || !clipDone || !readNow || readNow.skipped || readHeld || readRecording || readMode === 'off') return;
     pausedAt = Date.now();
     readReport(readNow.item, 'message', 'paused');
+    takenBack = resumedAt && pausedAt - resumedAt < TAKEN_BACK_WITHIN_MS ? takenBack + 1 : 0;
+    if (takenBack >= 2) {
+      pausedAt = 0; resumedAt = 0; takenBack = 0;
+      readReport(readNow.item, 'message', 'yielded');
+      readHeldWhy = 'another app is playing';
+      holdRead(true);
+      return;
+    }
     setTimeout(goOn, 3000);
   });
   function goOn() {
     if (!pausedAt || !reader.paused || !clipDone || !readNow || readHeld || readRecording || readMode === 'off') { pausedAt = 0; return; }
     const item = readNow.item;
-    atSpeed(reader).play().then(() => { readReport(item, 'message', 'resumed'); pausedAt = 0; })
+    atSpeed(reader).play().then(() => { readReport(item, 'message', 'resumed'); pausedAt = 0; resumedAt = Date.now(); })
       .catch(() => { if (Date.now() - pausedAt < 60000) setTimeout(goOn, 5000); });
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && pausedAt) goOn(); });
@@ -10852,6 +10713,7 @@
   }
   function holdRead(hold) {
     readHeld = hold;
+    if (!hold) { readHeldWhy = ''; takenBack = 0; resumedAt = 0; }
     keepAwake(!hold);
     if (hold) reader.pause();
     else if (clipDone && reader.paused && !readRecording) atSpeed(reader).play().catch(() => {});
@@ -11047,7 +10909,7 @@
       // Asking for its clip failed -- a phone between networks on a bike, a server busy: never dropped
       // as if it were heard (Justin, 20 Oct: a message that came while another was read was lost).
       // Told to the server, tried again twice, then it waits for ▶ and says why, as a clip that won't play does.
-      if (readNow !== now) return;  // stopped meanwhile (read off, ⏩ from elsewhere)
+      if (readNow !== now) return;  // stopped meanwhile (read off, or read from elsewhere)
       readNow = null;
       if (item.kind === 'thinking') { readNext(); return; }  // "X is thinking" is news only now
       clipError = String(err && err.message || err).slice(0, 200);
@@ -11150,6 +11012,7 @@
     readWhat.textContent = note
       || (readRecording ? `🎙 recording: reading waits${readQueue.length || item ? ` (${readQueue.length + (item ? 1 : 0)} to read)` : ''}`
       : readBlocked ? `🔊 ${readQueue.length} to read: press ▶${readWhy ? ` (it said ${readWhy})` : ''}`
+      : readHeld && readHeldWhy ? `⏸ ${readHeldWhy}: ▶ to go on${readQueue.length ? ` (${readQueue.length} more to read)` : ''}`
       : item && item.kind === 'deploy' ? `🔊 ${item.text}${more}`
       : item ? `🔊 ${shown(item.who)}${readMode === 'everywhere' ? ' · ' + where : ''}${more}`
       : `🔊 reading ${readMode === 'everywhere' ? 'every Mood' : 'this Mood'} as it comes`);
@@ -12492,7 +12355,7 @@
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
     recordingHold(true);
-    goBtn.classList.add('listening'); goBtn.title = 'Listening: say “go to” and a Mood';
+    goBtn.classList.add('listening'); goBtn.title = 'Listening: say “go to” and a Mood, or “read back” and from where';
     await playThrough(chimeUrl('in'));  // before listening: the chime isn't taken for words
     const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
     const chunks = [];
@@ -12533,11 +12396,20 @@
           open(d.slug, true);
           if (!readNow) { readLast = null; orderReadQueue(); renderReadBar(); }
         }
-        showNote(d.slug ? `🧭 Now in #${d.slug}` : `🧭 Didn't catch which Mood${d.heard ? ` (heard “${d.heard}”)` : ''}: still here.`, 6000);
+        if ('read' in d) {
+          // "Read back two messages ago in general": from there on, every Mood unless only that one was asked
+          // for, in voice mode. It waits (recordingHold) until the narrator below has said so.
+          if (d.read && d.read.from) {
+            readAloudFrom(d.read.id, d.read.from, d.read.everywhere);
+            showNote(`🧭 Reading from ${d.read.back === 1 ? 'the last message' : d.read.back + ' messages back'} in #${d.slug}`
+                     + (d.read.everywhere ? ', then every Mood' : ' only'), 6000);
+          } else showNote(d.slug ? `🧭 Nothing to read in #${d.slug} yet`
+                          : `🧭 Didn't catch which Mood to read${d.heard ? ` (heard “${d.heard}”)` : ''}: still here.`, 6000);
+        } else showNote(d.slug ? `🧭 Now in #${d.slug}` : `🧭 Didn't catch which Mood${d.heard ? ` (heard “${d.heard}”)` : ''}: still here.`, 6000);
         if (d.url) await playThrough(d.url);
       } catch (err) { showError('go by voice: ' + err.message); }
       finally {
-        goBtn.classList.remove('busy'); goBtn.title = 'Go to a Mood by voice: tap, then say “go to” and its name';
+        goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general” (add “only” for that Mood alone)';
         recordingHold(false);
       }
     });
@@ -12563,7 +12435,9 @@
     store.set('voiceMode', on);
     mainEl.inert = on;
     syncScreenWake();
-    if (on && readMode === 'off') setReadMode('here');  // voice mode is for listening: it starts listening here
+    // Voice mode is for listening: opened with nothing being read, it reads every Mood as things are said (Justin,
+    // #interfaces, 9 Dec 2026: "default being everything"); 🌐/📍 makes it this Mood only.
+    if (on && readMode === 'off') { setReadMode('everywhere'); readPoll(); }
     renderVoiceMode();
     if (on === was || quiet) return;
     if (on) {
@@ -12657,7 +12531,7 @@
     const pads = {
       pause: [held ? '▶' : '⏸', held ? 'go on' : 'pause', held ? 'Go on reading' : 'Pause reading', false, false],
       skip: ['⏭', 'skip', 'Skip to the next', false, false],
-      go: ['🧭', 'go to…', going ? 'Listening for a Mood to go to' : 'Go to a Mood by voice', going, false],
+      go: ['🧭', 'go / read…', going ? 'Listening: go to a Mood, or read back from where' : 'Go to a Mood, or read back, by voice', going, false],
       memo: ['🎙', recording ? 'stop' : saving ? 'saving' : 'record', recording ? 'Stop recording' : saving ? 'Saving the memo' : 'Record a voice memo',
              recording, saving],
       // Send while recording or saving sends the memo once it's in (say: memoThenSend), as the composer's does
@@ -12674,7 +12548,8 @@
         + Object.keys(pads).map(v => `<button type="button" data-v="${v}"></button>`).join('')
         + '</div><button type="button" class="leave" data-v="leave">leave voice mode</button>';
     }
-    const whereHtml = `#<b>${esc(here)}</b> · ${every ? 'hearing every Mood' : readMode === 'here' ? 'hearing this Mood' : 'not reading aloud'}`;
+    const whereHtml = `#<b>${esc(here)}</b> · ${every ? 'hearing every Mood' : readMode === 'here' ? 'hearing this Mood' : 'not reading aloud'}`
+      + (readHeld && readHeldWhy ? ` · paused: ${esc(readHeldWhy)}` : '');
     const whereEl = voiceMode.querySelector('.where');
     if (whereEl.innerHTML !== whereHtml) whereEl.innerHTML = whereHtml;
     const barsEl = voiceMode.querySelector('.bars');
