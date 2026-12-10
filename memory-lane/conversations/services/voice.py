@@ -463,6 +463,26 @@ def narrate_switch(mood, by, found=True, already=False, listeners=(), http=reque
                    http, narrated='switch')
 
 
+def narrate_read(mood, by, back, only, found=True, http=requests, blocks=None, quiet=False):
+    """The URL of the narrator saying where reading aloud starts, asked by voice ("Reading from two messages
+    back in pound general, then every Mood."; "Reading every Mood from 300 blocks back."), or that the Mood
+    wasn't caught. `quiet`: nothing's been said there since. Made once per wording, and kept."""
+    where = said_mood(mood.slug)
+    if not found:
+        script = f"I didn't catch which Mood to read. Still in {where}."
+    elif blocks:
+        script = (f"Reading {where} from {blocks:,} blocks back, only there." if only
+                  else f"Reading every Mood from {blocks:,} blocks back.")
+        if quiet:
+            script += " Nothing said since; reading as it comes."
+    else:
+        words = {1: 'the last message', 2: 'two messages back', 3: 'three messages back'}
+        start = words.get(back, f'{back} messages back')
+        script = f"Reading from {start} in {where}" + (', only there.' if only else ', then every Mood.')
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='read')
+
+
 DEPLOY_SAID = {'finished': '{server} redeployed{who}.', 'failed': "{server}'s redeploy failed{who}."}
 
 
