@@ -2074,7 +2074,7 @@
   </span>
   <button id="reloadNudge" type="button" title="This page changed since you opened it: reload for the new one" hidden>↻ new version</button>
   <button id="searchBtn" data-tour="search" type="button" title="Search what was said (/)" aria-label="Search what was said">⌕</button>
-  <button id="goBtn" type="button" hidden title="By voice: tap, then say “go to jams”, or “read back two messages ago in general” (add “only” for that Mood alone)" aria-label="Go to a Mood, or read back, by voice">🧭</button>
+  <button id="goBtn" type="button" hidden title="By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone)" aria-label="Go to a Mood, or read back, by voice">🧭</button>
   <span class="statuswrap">
     <button type="button" class="status" id="status" popovertarget="statusPop" title="connecting…" aria-label="Status: online. Click for version"></button>
     <div id="statusPop" class="statuspop" popover>
@@ -12401,15 +12401,18 @@
           // for, in voice mode. It waits (recordingHold) until the narrator below has said so.
           if (d.read && d.read.from) {
             readAloudFrom(d.read.id, d.read.from, d.read.everywhere);
-            showNote(`🧭 Reading from ${d.read.back === 1 ? 'the last message' : d.read.back + ' messages back'} in #${d.slug}`
-                     + (d.read.everywhere ? ', then every Mood' : ' only'), 6000);
+            showNote(d.read.blocks
+                     ? `🧭 Reading ${d.read.everywhere ? 'every Mood' : '#' + d.slug + ' only'} from ${d.read.blocks.toLocaleString()} blocks back`
+                       + (d.read.id ? '' : ': nothing said since, so as it comes')
+                     : `🧭 Reading from ${d.read.back === 1 ? 'the last message' : d.read.back + ' messages back'} in #${d.slug}`
+                       + (d.read.everywhere ? ', then every Mood' : ' only'), 6000);
           } else showNote(d.slug ? `🧭 Nothing to read in #${d.slug} yet`
                           : `🧭 Didn't catch which Mood to read${d.heard ? ` (heard “${d.heard}”)` : ''}: still here.`, 6000);
         } else showNote(d.slug ? `🧭 Now in #${d.slug}` : `🧭 Didn't catch which Mood${d.heard ? ` (heard “${d.heard}”)` : ''}: still here.`, 6000);
         if (d.url) await playThrough(d.url);
       } catch (err) { showError('go by voice: ' + err.message); }
       finally {
-        goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general” (add “only” for that Mood alone)';
+        goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone)';
         recordingHold(false);
       }
     });

@@ -1996,7 +1996,8 @@ def api_voice_go(request):
     against the Moods' names (services/mood_switch.py), and the narrator saying where they'll be, or that it
     didn't catch it. {"slug" (or null), "heard", "url"}. Nothing is posted (Justin, 22 Oct).
     Or where to read aloud from ("read back two messages ago in general", "...only in general"): with
-    "read": {"from" (that message's time), "id", "back", "everywhere"}; the page reads from there."""
+    "read": {"from" (that message's time), "id", "back", "everywhere"}; the page reads from there.
+    Or "read aloud starting three hundred blocks ago": "blocks", and "from" that block's time."""
     from .services import mood_switch, settings as knobs, voice
     from .views_admin import locked_response
     if locked_response():
@@ -2023,12 +2024,21 @@ def api_voice_go(request):
         if asked is not None:
             slug = mood_switch.match(asked['where'], moods) if asked['where'] else here.slug
             there = Mood.by_slug(slug) if slug else here
-            start = mood_switch.nth_back(there, asked['back']) if slug else None
-            url = voice.narrate_read(there, device.entity_id, asked['back'], asked['only'], found=bool(slug))
+            blocks, start, since = asked['blocks'], None, None
+            if slug and blocks:
+                # "...three hundred blocks ago": from that block's time on, whatever was said since (Justin, 9 Dec).
+                since = mood_switch.blocks_ago(blocks)
+                start = mood_switch.first_since(since, there if asked['only'] else None)
+            elif slug:
+                start = mood_switch.nth_back(there, asked['back'])
+                since = start.created_at if start else None
+            url = voice.narrate_read(there, device.entity_id, asked['back'], asked['only'], found=bool(slug),
+                                     blocks=blocks, quiet=bool(slug and blocks and not start))
             return JsonResponse({'slug': slug, 'heard': heard, 'url': url,
-                                 'read': {'from': start.created_at.isoformat() if start else None,
+                                 'read': {'from': since.isoformat() if since else None,
                                           'id': str(start.id) if start else None,
-                                          'back': asked['back'], 'everywhere': not asked['only']} if slug else None})
+                                          'back': asked['back'], 'blocks': blocks,
+                                          'everywhere': not asked['only']} if slug else None})
         slug = mood_switch.match(heard, moods)
         there = Mood.by_slug(slug) if slug else here
         from .services import listening

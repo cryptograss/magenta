@@ -146,22 +146,22 @@ class ReadRequestTest(SimpleTestCase):
         return mood_switch.read_request(heard)
 
     def test_from_how_far_back_and_where(self):
-        self.assertEqual(self.asked('Start read back two messages ago in general.'), {'back': 2, 'only': False, 'where': 'general'})
-        self.assertEqual(self.asked('read back the last five messages in pound jams'), {'back': 5, 'only': False, 'where': 'jams'})
+        self.assertEqual(self.asked('Start read back two messages ago in general.'), {'back': 2, 'blocks': None, 'only': False, 'where': 'general'})
+        self.assertEqual(self.asked('read back the last five messages in pound jams'), {'back': 5, 'blocks': None, 'only': False, 'where': 'jams'})
         self.assertEqual(self.asked('Start read back ten messages ago in #general.')['back'], 10)
         self.assertEqual(self.asked('read back a couple of messages in the summer festival'),
-                         {'back': 2, 'only': False, 'where': 'summer festival'})
+                         {'back': 2, 'blocks': None, 'only': False, 'where': 'summer festival'})
 
     def test_only_one_mood_when_they_say_so(self):
-        self.assertEqual(self.asked('Start read back 2 messages ago only in general'), {'back': 2, 'only': True, 'where': 'general'})
-        self.assertEqual(self.asked('Read aloud from three messages back, just general.'), {'back': 3, 'only': True, 'where': 'general'})
+        self.assertEqual(self.asked('Start read back 2 messages ago only in general'), {'back': 2, 'blocks': None, 'only': True, 'where': 'general'})
+        self.assertEqual(self.asked('Read aloud from three messages back, just general.'), {'back': 3, 'blocks': None, 'only': True, 'where': 'general'})
         self.assertFalse(self.asked('readback in magenta interface, every mood')['only'])
 
     def test_unsaid_is_the_last_message_where_they_are(self):
-        self.assertEqual(self.asked('start reading'), {'back': 1, 'only': False, 'where': ''})
+        self.assertEqual(self.asked('start reading'), {'back': 1, 'blocks': None, 'only': False, 'where': ''})
         self.assertEqual(self.asked('read back two messages ago here')['where'], '')
         self.assertEqual(self.asked('Start read back n number of messages ago only in general'),
-                         {'back': 1, 'only': True, 'where': 'general'})
+                         {'back': 1, 'blocks': None, 'only': True, 'where': 'general'})
 
     def test_a_name_keeps_its_and_and_is_found(self):
         asked = self.asked('Okay, start read back in the gospels and project thirty M mood')
@@ -174,6 +174,22 @@ class ReadRequestTest(SimpleTestCase):
 
     def test_far_back_is_capped(self):
         self.assertEqual(self.asked('read back 900 messages in general')['back'], mood_switch.MOST_BACK)
+        self.assertEqual(self.asked('read back 90000 blocks ago')['blocks'], mood_switch.MOST_BLOCKS)
+
+    def test_blocks_ago(self):
+        # Justin, #interfaces, 9 Dec 2026: "Read aloud starting three hundred blocks ago" -- every Mood,
+        # or "...only in general" for one.
+        self.assertEqual(self.asked('Read aloud starting three hundred blocks ago.'),
+                         {'back': None, 'blocks': 300, 'only': False, 'where': ''})
+        self.assertEqual(self.asked('Read aloud starting three hundred blocks ago, only in general.'),
+                         {'back': None, 'blocks': 300, 'only': True, 'where': 'general'})
+        self.assertEqual(self.asked('start read back 1,200 blocks ago in pound jams')['blocks'], 1200)
+        self.assertEqual(self.asked('read back the last fifty blocks')['blocks'], 50)
+        self.assertEqual(self.asked('read back from a hundred blocks back just jams'),
+                         {'back': None, 'blocks': 100, 'only': True, 'where': 'jams'})
+        self.assertEqual(self.asked('readback fifteen hundred blocks ago')['blocks'], 1500)
+        self.assertEqual(self.asked('read aloud from two thousand three hundred and fifty blocks ago')['blocks'], 2350)
+        self.assertEqual(self.asked('read aloud from twenty five blocks ago')['blocks'], 25)
 
 
 class ReadBackByVoiceTest(TestCase):
@@ -220,7 +236,7 @@ class ReadBackByVoiceTest(TestCase):
         answer, said = self.ask('start read back two messages ago in general')
         self.assertEqual(answer['slug'], 'general')
         self.assertEqual(answer['read'], {'from': self.said[3].created_at.isoformat(), 'id': str(self.said[3].id),
-                                          'back': 2, 'everywhere': True})
+                                          'back': 2, 'blocks': None, 'everywhere': True})
         self.assertEqual(said, ['Reading from two messages back in pound general, then every Mood.'])
 
     def test_only_there_and_where_they_are(self):
@@ -234,6 +250,45 @@ class ReadBackByVoiceTest(TestCase):
         self.assertIsNone(answer['slug'])
         self.assertIsNone(answer['read'])
         self.assertEqual(said, ["I didn't catch which Mood to read. Still in pound jams."])
+
+    def blocks_back(self, blocks):
+        from datetime import timedelta
+        from django.utils import timezone
+        return timezone.now() - timedelta(seconds=blocks * 12)
+
+    def test_blocks_ago_reads_every_mood_from_then(self):
+        # 12 s a block: 32 blocks is 6.4 minutes, and "four", 6 minutes ago, is the first since.
+        with mock.patch.object(mood_switch, 'blocks_ago', lambda n: self.blocks_back(n)):
+            answer, said = self.ask('read aloud starting thirty two blocks ago')
+        self.assertEqual(answer['slug'], 'jams')  # nothing named: they stay where they are
+        self.assertEqual((answer['read']['blocks'], answer['read']['back'], answer['read']['everywhere']), (32, None, True))
+        self.assertEqual(answer['read']['id'], str(self.said[4].id))
+        self.assertEqual(said, ['Reading every Mood from 32 blocks back.'])
+
+    def test_blocks_ago_only_there(self):
+        with mock.patch.object(mood_switch, 'blocks_ago', lambda n: self.blocks_back(n)):
+            answer, said = self.ask('read aloud starting three hundred blocks ago only in general')
+        self.assertEqual((answer['slug'], answer['read']['everywhere'], answer['read']['id']),
+                         ('general', False, str(self.said[0].id)))
+        self.assertEqual(said, ['Reading pound general from 300 blocks back, only there.'])
+
+    def test_blocks_ago_with_nothing_since(self):
+        with mock.patch.object(mood_switch, 'blocks_ago', lambda n: self.blocks_back(n)):
+            answer, said = self.ask('read aloud from five blocks ago, only here')
+        self.assertIsNone(answer['read']['id'])
+        self.assertTrue(answer['read']['from'])  # still read from then: what comes, as it comes
+        self.assertEqual(said, ['Reading pound jams from 5 blocks back, only there. Nothing said since; reading as it comes.'])
+
+    def test_blocks_ago_finds_the_block(self):
+        from datetime import datetime, timezone as tz
+        from conversations.models import ChainHead
+        from django.utils import timezone
+        now = timezone.now()
+        head = int(now.timestamp())
+        for i in range(5):
+            ChainHead.objects.create(number=1000 - i, timestamp=head - 13 * i, seen_at=now, via='socket')
+        self.assertEqual(mood_switch.blocks_ago(3, now=now), datetime.fromtimestamp(head - 39, tz.utc))
+        self.assertEqual(mood_switch.blocks_ago(3000, now=now).timestamp() // 1, now.timestamp() // 1 - 36000)
 
     def test_go_to_still_goes(self):
         answer, _ = self.ask('go to general')

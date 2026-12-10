@@ -78,43 +78,80 @@ _FILLER = set('''start starting begin please now okay ok hey um uh so then ago b
     over go'''.split())
 
 
+# "Read aloud starting three hundred blocks ago", "...only in general" (Justin, #interfaces, 9 Dec 2026): a
+# stretch of time, in blocks, in place of a count of messages. Said in digits or in words.
+_UNITS = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8,
+          'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14, 'fifteen': 15,
+          'sixteen': 16, 'seventeen': 17, 'eighteen': 18, 'nineteen': 19}
+_TENS = {'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90}
+_NUMBER_WORD = '|'.join(sorted([*_UNITS, *_TENS, 'hundred', 'thousand'], key=len, reverse=True))
+_SPOKEN = (r'(\d{1,3}(?:\s\d{3})+|\d+|(?:' + _NUMBER_WORD + r')(?:\s+(?:and\s+)?(?:' + _NUMBER_WORD + r'))*)')
+_BLOCKS = re.compile(r'\b(?:the\s+)?(?:(?:last|past)\s+)?' + _SPOKEN + r'\s+(?:blocks?|blox)\b(?:\s+(?:ago|back|before))?')
+MOST_BLOCKS = 7200  # a day: chain_head keeps a day of blocks, and more is a day's reading, not a catch-up
+
+
+def _number(said):
+    """'three hundred' -> 300, 'fifteen hundred' -> 1500, '1 200' (from "1,200") -> 1200."""
+    words = [w for w in said.split() if w != 'and']
+    if words[0].isdigit():
+        return int(''.join(words))
+    total = part = 0
+    for w in words:
+        if w in _UNITS:
+            part += _UNITS[w]
+        elif w in _TENS:
+            part += _TENS[w]
+        elif w == 'hundred':
+            part = (part or 1) * 100
+        elif w == 'thousand':
+            total, part = total + (part or 1) * 1000, 0
+    return total + part
+
+
 def read_request(heard):
     """What someone asked of reading aloud, or None if they didn't ask to read: {"back": how many messages
-    back to start from (1, the last, if they didn't say), "only": that one Mood and no other, "where": the
+    back to start from (1, the last, if they didn't say; None when they said blocks), "blocks": how many
+    blocks back to start from (None unless they said so), "only": that one Mood and no other, "where": the
     words naming the Mood, '' for where they are}."""
     words = _plain(heard)
     if not _READ.search(words):
         return None
-    back = 1
-    m = _COUNT.search(words)
+    blocks = None
+    m = _BLOCKS.search(words)
     if m:
+        blocks = max(1, min(_number(m.group(1)), MOST_BLOCKS))
+        words = _BLOCKS.sub(' ', words)
+    back = None if blocks else 1
+    m = _COUNT.search(words)
+    if m and not blocks:
         n = m.group(1)
         back = int(n) if n.isdigit() else _NUMBERS.get(n, 1)
-    elif _LAST_ONE.search(words):
-        back = 1
-    back = max(1, min(back, MOST_BACK))
+    if back:
+        back = max(1, min(back, MOST_BACK))
     only = bool(_ONLY.search(words)) and not _EVERYWHERE.search(words)
     rest = words
     for pattern in (_READ, _COUNT, _LAST_ONE, _ONLY, _EVERYWHERE):
         rest = pattern.sub(' ', rest)
     # "and" stays inside a name ("Gospels and Project 30M"), not at its ends ("in general and every Mood").
     where = re.sub(r'^(?:and\s+)+|(?:\s+and)+$', '', ' '.join(w for w in rest.split() if w not in _FILLER))
-    return {'back': back, 'only': only, 'where': where}
+    return {'back': back, 'blocks': blocks, 'only': only, 'where': where}
 
 
-def nth_back(mood, back):
-    """The message `back` from the newest in `mood` that reading aloud would read (said by a person, or an
-    emergent's finished answer: as /api/moods/recent/ lists them), or its oldest if there are fewer."""
-    from conversations.models import Message, ThinkingEntity
-    from conversations.services.mood_view import (MACHINERY_SENDERS, is_summary, is_wrapper, known_names,
-                                                  prose, quiet_reason)
+def _spoken_rows(mood=None):
+    from conversations.models import Message
+    from conversations.services.mood_view import MACHINERY_SENDERS
+    rows = Message.objects.filter(is_sidechain=False, thought__isnull=True, tooluse__isnull=True,
+                                  toolresult__isnull=True).exclude(sender_id__in=MACHINERY_SENDERS)
+    return rows.filter(mood=mood) if mood is not None else rows.filter(mood__isnull=False)
+
+
+def _readable(rows):
+    """Of `rows`, those reading aloud reads: said by a person, or an emergent's finished answer (as
+    /api/moods/recent/ lists them)."""
+    from conversations.models import ThinkingEntity
+    from conversations.services.mood_view import is_summary, is_wrapper, known_names, prose, quiet_reason
     names = known_names()
     agents = set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
-    found = None
-    rows = (Message.objects.filter(mood=mood, is_sidechain=False, thought__isnull=True, tooluse__isnull=True,
-                                   toolresult__isnull=True)
-            .exclude(sender_id__in=MACHINERY_SENDERS).order_by('-created_at')[:400])
-    seen = 0
     for msg in rows:
         if msg.sender_id not in names:
             continue
@@ -123,8 +160,37 @@ def nth_back(mood, back):
             continue
         if msg.sender_id in agents and msg.stop_reason != 'end_turn':
             continue  # an emergent's words mid-turn: its answer is the message
+        yield msg
+
+
+def nth_back(mood, back):
+    """The message `back` from the newest in `mood` that reading aloud would read, or its oldest if there
+    are fewer."""
+    found = None
+    for seen, msg in enumerate(_readable(_spoken_rows(mood).order_by('-created_at')[:400]), 1):
         found = msg
-        seen += 1
         if seen >= back:
             break
     return found
+
+
+def blocks_ago(blocks, now=None):
+    """When the block `blocks` before the head landed: its own time where chain_head has kept it, else
+    12 s a slot back from now (the watcher not feeding us, or further back than the day kept)."""
+    from datetime import datetime, timedelta, timezone as tz
+    from django.utils import timezone
+    from conversations.models import ChainHead
+    from conversations.services import chain_head
+    now = now or timezone.now()
+    height = chain_head.height_at(now)
+    if height is not None:
+        ts = ChainHead.objects.filter(number=height - blocks).values_list('timestamp', flat=True).first()
+        if ts:
+            return datetime.fromtimestamp(ts, tz.utc)
+    return now - timedelta(seconds=blocks * chain_head.SECONDS_PER_SLOT)
+
+
+def first_since(when, mood=None):
+    """The first message since `when` that reading aloud would read, in `mood` or (None) any Mood; None if
+    nothing's been said since."""
+    return next(_readable(_spoken_rows(mood).filter(created_at__gte=when).order_by('created_at')[:400]), None)
