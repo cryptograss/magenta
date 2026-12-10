@@ -107,34 +107,44 @@ def _runs(server, repo):
 
 # --- writing needs -----------------------------------------------------------------------------------------
 
-def _write(server, key, settle=True, **fields):
-    """The need for this server and key, made if it isn't there yet; settled against the server's last deploy,
-    so a need read late (an ask from yesterday, a deploy since) is born cleared rather than standing a day."""
+def _write(server, key, settle=True, reread=False, **fields):
+    """The need for this server and key, made unless one stands already; settled against the server's last
+    deploy, so a need read late (an ask from yesterday, a deploy since) is born cleared rather than standing a day.
+
+    Only a standing need is matched, so the same words asked again after a deploy cleared them are a new need
+    (re, #ramp, 10 Dec). reread is for what's read again on every pass (an ask, a to-do item, a merge): it
+    matches its own row from that same source in any state, or a cleared one would come back each pass."""
     from conversations.models import DeployNeed
-    need, made = DeployNeed.objects.get_or_create(server=server, key=key, defaults=fields)
+    if reread:
+        mine = DeployNeed.objects.filter(server=server, key=key, source=fields.get('source', '')).first()
+        if mine is not None:
+            return mine, False
+    need, made = DeployNeed.objects.get_or_create(server=server, key=key, cleared_at=None, defaults=fields)
     if made and settle:
         _settle([need], server)
     return need, made
 
 
-def add_reason(server, reason, who='', mood='', source='person', at=None, key=None):
+def add_reason(server, reason, who='', mood='', source='person', at=None, key=None, reread=False):
     """A need in words: cleared by the server's first deploy to start after it arose."""
     reason = (reason or '').strip()[:2000]
-    return _write(server, key or _key('reason', source, reason), kind='reason', reason=reason, who=who[:64],
+    return _write(server, key or _key('reason', source, reason), reread=reread, kind='reason', reason=reason,
+                  who=who[:64],
                   mood=mood[:120], source=source[:80], arose_at=at or _now())
 
 
-def add_branch(server, repo, branch, who='', mood='', source='person', at=None, reason=''):
+def add_branch(server, repo, branch, who='', mood='', source='person', at=None, reason='', reread=False):
     """A need for a branch: standing until it has merged and a deploy has carried it."""
-    return _write(server, _key('branch', repo, branch), kind='branch', repo=repo[:64], branch=branch[:200],
+    return _write(server, _key('branch', repo, branch), reread=reread, kind='branch', repo=repo[:64], branch=branch[:200],
                   reason=(reason or '')[:2000], who=who[:64], mood=mood[:120], source=source[:80],
                   arose_at=at or _now())
 
 
-def from_words(text, who='', mood='', source='person', at=None, key='', servers=None):
+def from_words(text, who='', mood='', source='person', at=None, key='', servers=None, reread=False):
     """Needs from one line of writing (an ask, a to-do item, a person on /deploys/): for each server it names (or
     the servers given), each branch it names that the server runs, or else the words themselves as a reason. []
-    if it names no server. key keeps the same words, written again, from being two needs."""
+    if it names no server. key keeps the same words, written again, from being two needs while one stands; reread
+    (an ask, a to-do item: read again on every pass) keeps them from coming back once cleared."""
     from .deploys import servers_named
     servers = list(servers) if servers else servers_named(text)
     if not servers:
@@ -146,10 +156,10 @@ def from_words(text, who='', mood='', source='person', at=None, key='', servers=
         if mine:
             for repo, branch in mine:
                 made.append(add_branch(server, repo, branch, who=who, mood=mood, source=source, at=at,
-                                       reason=text)[0])
+                                       reason=text, reread=reread)[0])
         else:
             made.append(add_reason(server, text, who=who, mood=mood, source=source, at=at,
-                                   key=_key('reason', key or source, text))[0])
+                                   key=_key('reason', key or source, text), reread=reread)[0])
     return made
 
 
@@ -157,7 +167,7 @@ def from_ask(message, purpose):
     """A <deploy to="…"/> ask an emergent made in a Mood (services/tools_ask.py reads them): its needs."""
     mood = getattr(message.mood, 'slug', '') if getattr(message, 'mood', None) else ''
     return from_words(purpose, who=str(message.sender_id or ''), mood=mood, source=f'ask:{message.id}',
-                      at=message.created_at, key=f'ask:{message.id}')
+                      at=message.created_at, key=f'ask:{message.id}', reread=True)
 
 
 def from_todo(items):
@@ -171,7 +181,7 @@ def from_todo(items):
         who = ', '.join(item.get('who') or [])[:64]
         mood = item.get('mood') or ''
         made += from_words(text, who=who, mood=mood, source=f'todo:{mood}'[:80],
-                           key=_key('todo', mood, item.get('task') or ''))
+                           key=_key('todo', mood, item.get('task') or ''), reread=True)
     return made
 
 
@@ -180,7 +190,7 @@ def sync_merged(server, owed):
     so every merge counts however it was made: the merge button, githouse's own, or GitHub's."""
     made = []
     for merge in owed or []:
-        need, new = _write(server, _key('merged', merge['repo'], merge['commit']), settle=False, kind='merged',
+        need, new = _write(server, _key('merged', merge['repo'], merge['commit']), settle=False, reread=True, kind='merged',
                            repo=merge['repo'][:64], branch=(merge.get('branch') or '')[:200],
                            commit=merge['commit'][:40], reason=(merge.get('subject') or '')[:2000],
                            who=(merge.get('who') or '')[:64], source='githouse', arose_at=_at(merge.get('at')))

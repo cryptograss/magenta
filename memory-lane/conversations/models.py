@@ -2036,7 +2036,10 @@ class DeployNeed(models.Model):
     class Meta:
         db_table = 'deploy_needs'
         ordering = ['server', 'arose_at']
-        constraints = [models.UniqueConstraint(fields=['server', 'key'], name='deploy_need_once')]
+        # Once while it stands: the same words asked again after a deploy cleared them are a new need (re, #ramp,
+        # 10 Dec). What's read again on every pass (an ask, a to-do item, a merge) finds its own row in any state.
+        constraints = [models.UniqueConstraint(fields=['server', 'key'], condition=models.Q(cleared_at__isnull=True),
+                                               name='deploy_need_once')]
 
     def __str__(self):
         what = f'{self.repo}:{self.branch}' if self.branch else (self.reason[:60] or self.commit[:12])

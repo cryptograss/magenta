@@ -79,6 +79,14 @@ class ReasonTest(NeedsTest):
         deploy_needs.add_reason('pickipedia', 'rebuild the search cards', source='person')
         self.assertEqual(len(self.standing('pickipedia')), 1)
 
+    def test_the_same_words_after_a_deploy_cleared_them_are_a_new_need(self):
+        # re's, on c86e477 (#ramp, 10 Dec): a cleared row kept its key, so asking again made nothing and said 201.
+        deploy_needs.add_reason('hunter', 'rebuild the image', source='person')
+        self.deploy('hunter')
+        self.assertEqual(self.standing('hunter'), [])
+        deploy_needs.add_reason('hunter', 'rebuild the image', source='person')
+        self.assertEqual(self.standing('hunter'), [('reason', 'rebuild the image')])
+
     def test_a_need_asked_after_a_deploy_already_happened_is_born_cleared(self):
         self.deploy('maybelle')
         before = timezone.now() - timedelta(hours=1)
@@ -184,6 +192,14 @@ class WordsTest(NeedsTest):
         need = DeployNeed.objects.get(server='hunter')
         self.assertEqual((need.who, need.mood), ('magent', 'ramp'))
         self.assertTrue(need.source.startswith('ask:'))
+        DeployNeed.objects.update(arose_at=timezone.now() - timedelta(minutes=1))
+        self.deploy('hunter')
+        self.assertEqual(self.standing('hunter'), [])
+        cache.delete(tools_ask.KEY)
+        cache.delete(tools_ask.SCAN_KEY)
+        tools_ask.open_requests()                                   # the same ask, read after the deploy: not back
+        self.assertEqual(self.standing('hunter'), [])
+        self.assertEqual(DeployNeed.objects.filter(server='hunter').count(), 1)
 
     def test_the_moods_old_deploy_items_fold_in_and_clear_at_a_deploy(self):
         items = [{'type': 'deploy', 'done': False, 'task': 'Redeploy pickipedia (rebuilds the search cards)',

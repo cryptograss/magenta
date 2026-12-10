@@ -31,7 +31,7 @@ class Migration(migrations.Migration):
             options={
                 'db_table': 'deploy_needs',
                 'ordering': ['server', 'arose_at'],
-                'constraints': [models.UniqueConstraint(fields=('server', 'key'), name='deploy_need_once')],
+                'constraints': [models.UniqueConstraint(condition=models.Q(('cleared_at__isnull', True)), fields=('server', 'key'), name='deploy_need_once')],
             },
         ),
     ]
