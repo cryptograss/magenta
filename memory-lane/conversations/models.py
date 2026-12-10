@@ -2002,3 +2002,42 @@ class WorkTiding(models.Model):
 
 # Model types to track during imports (used by import commands and tests)
 TYPES_TO_TRACK = (Message, ContextHeap, ThinkingEntity, CompactingAction, ToolUse, ToolResult, Thought)
+
+
+class DeployNeed(models.Model):
+    """
+    One reason a server wants a deploy: the standing list, a server's rows the values of Justin's dict
+    (#ramp, 10 Dec 2026: "a standing dict, where the keys are server and the values are tuples of branch
+    names or other reasons why a deploy is needed. And then, when a deploy occurs, it systemically clears
+    that list."). services/deploy_needs.py writes and clears them; nothing else does.
+
+    kind is 'merged' (a merge landed on something the server runs), 'branch' (wanted once that branch
+    merges: not yet owed, so a deploy before the merge leaves it standing) or 'reason' (anything else,
+    in words). A row is cleared, never deleted: cleared_by says which deploy, or which person, did it.
+    """
+
+    KINDS = (('merged', 'merged'), ('branch', 'branch'), ('reason', 'reason'))
+
+    server = models.CharField(max_length=32, db_index=True)
+    kind = models.CharField(max_length=8, choices=KINDS)
+    key = models.CharField(max_length=255, help_text='What makes this need itself, with server: written twice, kept once')
+    repo = models.CharField(max_length=64, blank=True, default='')
+    branch = models.CharField(max_length=200, blank=True, default='')
+    commit = models.CharField(max_length=40, blank=True, default='', help_text='A merged need: the merge commit')
+    reason = models.TextField(blank=True, default='')
+    who = models.CharField(max_length=64, blank=True, default='', help_text='Who asked, or whose work merged')
+    mood = models.CharField(max_length=120, blank=True, default='', help_text='Where it was asked')
+    source = models.CharField(max_length=80, blank=True, default='',
+                              help_text="'githouse', 'ask:<message id>', 'todo:<mood>' or 'person'")
+    arose_at = models.DateTimeField(db_index=True, help_text='When the need arose: the merge, or the ask')
+    cleared_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    cleared_by = models.CharField(max_length=200, blank=True, default='')
+
+    class Meta:
+        db_table = 'deploy_needs'
+        ordering = ['server', 'arose_at']
+        constraints = [models.UniqueConstraint(fields=['server', 'key'], name='deploy_need_once')]
+
+    def __str__(self):
+        what = f'{self.repo}:{self.branch}' if self.branch else (self.reason[:60] or self.commit[:12])
+        return f"{self.server} needs a deploy: {what}{' (cleared)' if self.cleared_at else ''}"

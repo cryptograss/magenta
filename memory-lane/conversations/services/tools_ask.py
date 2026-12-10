@@ -63,6 +63,8 @@ def open_requests():
         asks = [said] if said else trailing_asks(text)[1]  # alone, or after words (Justin, 31 Oct)
         for kind, reasons in _by_kind(asks).items():
             key = (m.mood.slug, m.sender_id, kind, str(m.id) if kind == 'merge' else '')
+            if kind == 'deploy' and (key not in latest or latest[key][0] != m.id):
+                _need(m, reasons)   # once, when this scan first meets the ask; the overlap reads it again
             if key not in latest or latest[key][1] <= m.created_at:
                 latest[key] = (m.id, m.created_at, '; '.join(reasons))
     # Older than the look back: no longer shown, so no longer kept.
@@ -89,6 +91,18 @@ def open_requests():
     cache.set(SCAN_KEY, {'to': now, 'latest': latest, 'answered': answered}, 2 * LOOK_BACK.total_seconds())
     cache.set(KEY, found, KEEP)
     return found
+
+
+def _need(message, reasons):
+    """A deploy ask goes on the standing list too (services/deploy_needs.py): the line in the Mood is what was
+    said, the list is what's owed, and the deploy clears it. Read again with every overlapping scan, and kept once."""
+    from . import deploy_needs
+    for reason in reasons:
+        try:
+            deploy_needs.from_ask(message, reason)
+        except Exception as e:  # noqa: BLE001 -- the ask still shows in its Mood
+            import logging
+            logging.getLogger(__name__).warning('asks: deploy need from %s: %s', message.id, e)
 
 
 def _by_kind(asks):

@@ -155,10 +155,10 @@
        server, what has merged and waits for it, and how many of these items are about it. /deploys/ has it all. -->
   <div class="deploystrip" id="deployStrip" hidden>
     {% for box in queue.boxes %}<a class="dbox{% if box.ready %} ready{% endif %}" href="/deploys/#{{ box.name }}"
-      title="{{ box.about }}">{{ box.name }}<span class="n">{% if box.owed %}{{ box.owed|length }} merged, waiting{% else %}current{% endif %}</span>{% if box.coming %}<span class="n soon" title="Open work that will want this box once it merges — no need to write a deploy item for it">+{{ box.coming|length }} coming</span>{% endif %}{% if box.asks %}<span class="n asks">{{ box.asks|length }} here</span>{% endif %}</a>{% endfor %}
+      title="{{ box.about }}">{{ box.name }}<span class="n">{% if box.owed %}{{ box.owed|length }} merged, waiting{% else %}current{% endif %}</span>{% if box.coming %}<span class="n soon" title="Open work that will want this box once it merges — no need to write a deploy item for it">+{{ box.coming|length }} coming</span>{% endif %}{% if box.asked_n %}<span class="n asks" title="On its standing list: asked for, and asked for once a branch merges">{{ box.asked_n }} asked</span>{% endif %}</a>{% endfor %}
     <a class="dbox all" href="/deploys/">the whole queue →</a>
-    <span class="dnote">Don't write a new one: <a href="/deploys/">/deploys/</a> derives both what each box is
-      owed and what will want it when open work merges.</span>
+    <span class="dnote">Don't write a new one: a box's standing list is on <a href="/deploys/">/deploys/</a>,
+      and its next deploy clears it.</span>
   </div>
   <div class="stats" id="todoStats"></div>
   <div id="todoGroups">{% if not todos.items %}<p class="none">No to-do items found on PickiPedia.</p>{% endif %}</div>

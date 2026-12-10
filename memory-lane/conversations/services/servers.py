@@ -240,7 +240,9 @@ def record_deploy(name, state, commit='', by='', note='', commits=None):
     cache.delete(f'server-check:{name}')  # look again: it may be back, or gone
     cache.delete_many([_deploy_key(name), f'server-finished:{name}'])
     if state == 'finished':
-        from . import ramp, todo
+        from . import deploy_needs, ramp, todo
         ramp.changed()  # the ramp's "live on" column, now: not at the next rebuild
         todo.forget_all()  # and a to-do item waiting on this deploy ticks at its next look (todo_types)
+        # The standing list: every need this deploy carried is cleared, by it, now (Justin, #ramp, 10 Dec).
+        deploy_needs.clear_for_deploy(name)
     return len(moods)
