@@ -141,7 +141,10 @@ def deploys_page(request):
     Justin, #ramp, 25 Nov: "deploys separated, and at-most one for each box? Show which PRs are already merged
     and awaiting deploy?\""""
     from .services import deploys
-    return render(request, 'conversations/mood_deploys.html', {'queue': deploys.queue(), 'embed': True})
+    device = mood_auth.device_for(request)
+    can_change = bool(device) and device.entity.is_biological_human   # the standing list is a person's to edit
+    return render(request, 'conversations/mood_deploys.html', {'queue': deploys.queue(), 'embed': True,
+                                                               'can_change': can_change})
 
 
 @require_GET
@@ -149,6 +152,48 @@ def api_deploy_queue(request):
     """The deploy queue: {"boxes", "owed", "ready", "asks"} (services/deploys.py)."""
     from .services import deploys
     return JsonResponse(deploys.queue())
+
+
+@require_http_methods(['GET', 'POST'])
+def api_deploy_needs(request):
+    """The standing list (services/deploy_needs.py; Justin, #ramp, 10 Dec: "a standing dict, where the keys are
+    server and the values are tuples of branch names or other reasons"). GET: {"standing": {server: [need]},
+    "cleared": {server: [need]}}. POST {"server", "reason"} adds a need in words (a branch named in it, as
+    repo:branch, becomes a need for that branch), or {"clear": id} clears one by hand: a signed-in person's."""
+    from .services import deploy_needs, deploys, servers as srv
+    if request.method == 'GET':
+        return JsonResponse({'standing': deploy_needs.standing(),
+                             'cleared': {name: deploy_needs.cleared(name) for name in srv.NAMES}})
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in to change the standing list'}, status=401)
+    if not device.entity.is_biological_human:
+        return JsonResponse({'error': 'an emergent asks with <deploy to="…"/> in a Mood'}, status=403)
+    try:
+        body = json.loads(request.body)
+    except ValueError:
+        return JsonResponse({'error': 'expected JSON'}, status=400)
+    person = device.entity_id
+    if body.get('clear') is not None:
+        try:
+            need = deploy_needs.clear_by_hand(int(body['clear']), person)
+        except (TypeError, ValueError):
+            need = None
+        if need is None:
+            return JsonResponse({'error': 'no standing need by that id'}, status=404)
+        deploys.forget()
+        return JsonResponse({'cleared': need.id, 'by': need.cleared_by})
+    server, reason = str(body.get('server') or ''), str(body.get('reason') or '').strip()
+    if server not in srv.NAMES or not reason:
+        return JsonResponse({'error': f'expected {{"server": one of {", ".join(srv.NAMES)}, "reason"}}'},
+                            status=400)
+    made = deploy_needs.from_words(reason, who=person, source='person', key=f'person:{person}:{reason[:120]}',
+                                   servers=[server])
+    deploys.forget()
+    return JsonResponse({'made': [n.id for n in made]}, status=201)
 
 
 @require_GET

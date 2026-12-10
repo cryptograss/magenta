@@ -120,6 +120,7 @@ urlpatterns = [
     path('api/todo/', views_settings.api_todo, name='api_todo'),
     # /api/deploys/ is the deploy scripts' own (views_runner, below): this is the queue they feed.
     path('api/deploy-queue/', views_settings.api_deploy_queue, name='api_deploy_queue'),
+    path('api/deploy-needs/', views_settings.api_deploy_needs, name='api_deploy_needs'),  # the standing list
     path('api/verify/', views_settings.api_verify, name='api_verify'),
     path('api/usage/', views_settings.api_usage, name='api_usage'),
     path('api/usage/plan/', views_runner.api_plan, name='api_usage_plan'),
