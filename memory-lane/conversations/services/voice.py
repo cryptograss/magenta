@@ -425,25 +425,27 @@ def intro(message, by, where=False, http=requests):
                    http, intro=message.sender_id)
 
 
-def narrate_thinking(mood, agent, by, where=False, still=None, waiting='', waiting_to='', http=requests):
+def narrate_thinking(mood, agent, by, where=False, still=None, waiting='', waiting_to='', http=requests, tools=''):
     """The URL of the narrator saying `agent` has started work ("Magent is
     thinking." -- with `where`, the Mood first: "Pound magenta interface. ..."). With `still`, (blocks, steps):
     that it's still at it, a minute or more on, and how far (Justin, 22 Oct: "are they still thinking?"), in
     blocks since it began (Justin, 17 Nov).
     Made once per wording, and kept."""
+    # With its tools, or only looking (`tools`: 'full' or 'look', as its wake said; Justin, #ramp, 11 Dec 2026).
+    kit = {'full': ', with tools', 'look': ', look-only'}.get(tools, '')
     if still:
         blocks, steps = still
         how = [f"{blocks} block{'s' if blocks != 1 else ''} in"]
         if steps:
             how.append(f"{steps} step{'s' if steps != 1 else ''} so far")
-        script = (_where(mood) if where else '') + f"{spoken_name(agent)} is still thinking: {', '.join(how)}."
+        script = (_where(mood) if where else '') + f"{spoken_name(agent)} is still thinking{kit}: {', '.join(how)}."
     elif waiting:  # waiting for another agent asked too: said as thinking is (Justin, 24 Oct)
         names = [spoken_name(n.strip()) for n in waiting.split(',') if n.strip()]
         who = names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
         script = (_where(mood) if where else '') + f'{spoken_name(agent)} is waiting for {who}' + (
             f' to {waiting_to.rstrip(".")}.' if waiting_to else '.')
     else:
-        script = (_where(mood) if where else '') + f'{spoken_name(agent)} is thinking.'
+        script = (_where(mood) if where else '') + f'{spoken_name(agent)} is thinking{kit}.'
     return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
                    http, narrated='thinking', agent=agent)
 
@@ -481,6 +483,15 @@ def narrate_read(mood, by, back, only, found=True, http=requests, blocks=None, q
         script = f"Reading from {start} in {where}" + (', only there.' if only else ', then every Mood.')
     return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
                    http, narrated='read')
+
+
+def narrate_status(mood, by, http=requests):
+    """The URL of the narrator saying who's at work in every Mood, or that no emergents are awake
+    (services/voice_status.py; voice mode's status pill). Made once per wording, and kept."""
+    from .voice_status import script as status_script
+    script = status_script()
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='status'), script
 
 
 DEPLOY_SAID = {'finished': '{server} redeployed{who}.', 'failed': "{server}'s redeploy failed{who}."}

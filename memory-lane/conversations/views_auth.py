@@ -320,6 +320,29 @@ def api_say(request, slug):
     return JsonResponse({'id': str(message.id), **({'note': note} if note else {})}, status=201)
 
 
+@require_http_methods(['GET', 'POST'])
+def api_wake_pins(request, slug):
+    """Voice mode's pills (services/wake_pins.py): GET {"pinned": [emergents]}, those whose pills this person has
+    pressed in this Mood; POST {"emergent", "on"} presses one, and answers the same."""
+    from .services import wake_pins
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in to pin an emergent'}, status=401)
+    mood = Mood.by_slug_or_404(slug)
+    if request.method == 'POST':
+        if device.tier == 'wiki':  # as when posting: a PickiPedia sign-in's @emergent wakes nobody
+            return JsonResponse({'error': 'signed in with PickiPedia, a pin would wake nobody'}, status=403)
+        try:
+            body = json.loads(request.body or b'{}')
+        except ValueError:
+            return JsonResponse({'error': 'expected {"emergent", "on"}'}, status=400)
+        agent = ThinkingEntity.objects.filter(name=str(body.get('emergent') or ''), is_biological_human=False).first()
+        if agent is None:
+            return JsonResponse({'error': 'no such emergent'}, status=404)
+        wake_pins.pin(device.entity_id, mood.slug, agent.name, bool(body.get('on')))
+    return JsonResponse({'pinned': wake_pins.pinned(device.entity_id, mood.slug)})
+
+
 @require_POST
 def api_message_edit(request, slug, message_id):
     """{"text"}: replace what you said (services/retract.py). Yours, from the web; never a signed statement."""
@@ -1979,12 +2002,38 @@ def api_narrate(request):
     waiting_to = ' '.join(str(body.get('to') or '').split()[:8]) if waiting else ''
     if re.search(r'[<>]', waiting_to):
         return JsonResponse({'error': 'to: a few words'}, status=400)
+    # With its tools, or only looking, as its wake said (Justin, #ramp, 11 Dec 2026).
+    from .services.mood_view import activity
+    tools = (activity(mood, only=agent.name) or {}).get('tools', '')
     try:
         return JsonResponse({'url': voice.narrate_thinking(mood, agent.name, device.entity_id,
                                                            where=bool(body.get('where')), still=still,
-                                                           waiting=waiting, waiting_to=waiting_to)})
+                                                           waiting=waiting, waiting_to=waiting_to, tools=tools)})
     except voice.VoiceError as e:
         return JsonResponse({'error': str(e)}, status=e.status)
+
+
+@require_POST
+def api_voice_status(request):
+    """Voice mode's status (Justin, #ramp, 11 Dec 2026): {"url", "said"}, the narrator saying which emergents are
+    at work in every Mood and for how long, or that no emergents are awake (services/voice_status.py)."""
+    from .services import voice
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in to hear who is at work'}, status=401)
+    if not voice.enabled():
+        return JsonResponse({'error': 'no voice here'}, status=503)
+    if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
+        return JsonResponse({'error': 'slow down'}, status=429)
+    here = Mood.by_slug(request.GET.get('mood') or '') or Mood.by_slug('general')
+    try:
+        url, said = voice.narrate_status(here, device.entity_id)
+    except voice.VoiceError as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+    return JsonResponse({'url': url, 'said': said})
 
 
 GO_MAX_BYTES = 600_000  # a few seconds said: "go to jams"

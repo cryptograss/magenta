@@ -1594,6 +1594,11 @@ def api_mentions(request, name):
     if since:
         messages = messages.filter(created_at__gt=since)
 
+    # Pinned in voice mode (services/wake_pins.py): everything its presser posts in that Mood, as a mention.
+    from .services import wake_pins
+    pins = wake_pins.Pins(name, since) if is_agent else None
+    people = set(ThinkingEntity.objects.filter(is_biological_human=True).values_list('name', flat=True)) if pins else set()
+
     found = []
     for msg in messages.iterator():
         if msg.source_file == handoff.SOURCE:
@@ -1624,15 +1629,22 @@ def api_mentions(request, name):
         text = prose(msg.content)
         if not text or is_wrapper(text) or is_summary(msg):
             continue
-        if name in addressed_in(text, names, by=msg.sender_id):
-            turn = turn_payload(msg, text, names)
-            if not turn['is_human']:
-                # Whether the agent that wrote it was itself woken with full
-                # tools: if so, it may wake this one with them (mood_poller.trusted).
-                turn['full_tools'] = wake_tools(msg)
-            found.append({'mood': msg.mood_slug, 'turn': turn})
-            if len(found) >= limit:
-                break
+        summoned = False
+        if name not in addressed_in(text, names, by=msg.sender_id):
+            summoned = bool(pins) and msg.sender_id in people \
+                and pins.at(msg.sender_id, msg.mood_slug, msg.created_at)
+            if not summoned:
+                continue
+        turn = turn_payload(msg, text, names)
+        if summoned:
+            turn['summoned'] = True  # no @ said: its pill is pressed (the wake says so)
+        if not turn['is_human']:
+            # Whether the agent that wrote it was itself woken with full
+            # tools: if so, it may wake this one with them (mood_poller.trusted).
+            turn['full_tools'] = wake_tools(msg)
+        found.append({'mood': msg.mood_slug, 'turn': turn})
+        if len(found) >= limit:
+            break
 
     return JsonResponse({'name': name, 'mentions': found})
 
