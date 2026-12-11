@@ -2074,7 +2074,7 @@
   </span>
   <button id="reloadNudge" type="button" title="This page changed since you opened it: reload for the new one" hidden>↻ new version</button>
   <button id="searchBtn" data-tour="search" type="button" title="Search what was said (/)" aria-label="Search what was said">⌕</button>
-  <button id="goBtn" type="button" hidden title="By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone)" aria-label="Go to a Mood, or read back, by voice">🧭</button>
+  <button id="goBtn" type="button" hidden title="By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “clip huh”" aria-label="Go to a Mood, or read back, by voice">🧭</button>
   <span class="statuswrap">
     <button type="button" class="status" id="status" popovertarget="statusPop" title="connecting…" aria-label="Status: online. Click for version"></button>
     <div id="statusPop" class="statuspop" popover>
@@ -10904,7 +10904,14 @@
           for (let i = 1; i < body.pieces; i++) clips.push(['message', () => more(i), () => more(i + 1)]);
         } else clips.push(['message', body.url]);
       }
-      if (memo) clips.push(['memo', memo[1]]);
+      if (memo) {
+        clips.push(['memo', memo[1]]);
+        // "Slash clip huh" in a memo: the clip it became (services/clips.spoken_clips), heard after the memo.
+        for (const [, link] of (item.text || '').matchAll(/^\/clips [a-z0-9][a-z0-9_-]* (\S+)$/gm)) {
+          const yarn = link.match(/yarn-clip\/([0-9a-f-]{36})/);
+          clips.push(['clip', yarn ? () => fetch(`/api/yarn/${yarn[1]}/`).then(r => r.json()).then(j => j.url) : link]);
+        }
+      }
     } catch (err) {
       // Asking for its clip failed -- a phone between networks on a bike, a server busy: never dropped
       // as if it were heard (Justin, 20 Oct: a message that came while another was read was lost).
@@ -12338,7 +12345,8 @@
   // 🧭, one tap: a rising chime, and it listens for "go to jams". It stops itself a moment after they stop
   // talking -- or at five seconds, or at a second tap -- with a falling chime; the narrator says where
   // they'll be ("Now in pound jams.") and the page goes there. A name not caught leaves them where they
-  // are, and says so. Nothing is ever posted (views_auth.api_voice_go). Reading aloud waits meanwhile.
+  // are, and says so. Nothing is ever posted (views_auth.api_voice_go) but a clip asked for ("clip huh"). Reading
+  // aloud waits meanwhile.
   const goBtn = document.getElementById('goBtn');
   if (voiceOn && viewer && window.MediaRecorder && navigator.mediaDevices) goBtn.hidden = false;
   let going = null;  // {stop}, while it listens
@@ -12396,7 +12404,13 @@
           open(d.slug, true);
           if (!readNow) { readLast = null; orderReadQueue(); renderReadBar(); }
         }
-        if ('read' in d) {
+        if ('clip' in d) {
+          // "Clip huh": posted here, and its sound played to whoever asked, since their own posts aren't read to
+          // them (Justin, 10 Dec 2026: clips by voice). Not caught, the narrator says so.
+          showNote(d.clip ? `🎬 ${d.clip.name}` : `🧭 Didn't catch which clip${d.heard ? ` (heard “${d.heard}”)` : ''}.`, 6000);
+          if (d.clip) poll(false);
+          if (d.clip && d.clip.sound) await playThrough(d.clip.sound);
+        } else if ('read' in d) {
           // "Read back two messages ago in general": from there on, every Mood unless only that one was asked
           // for, in voice mode. It waits (recordingHold) until the narrator below has said so.
           if (d.read && d.read.from) {
@@ -12412,7 +12426,7 @@
         if (d.url) await playThrough(d.url);
       } catch (err) { showError('go by voice: ' + err.message); }
       finally {
-        goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone)';
+        goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “clip huh”';
         recordingHold(false);
       }
     });
