@@ -1671,33 +1671,24 @@ def wake_tools(message):
     return MoodSession.objects.filter(session_id=message.session_id, full_tools=True).exists()
 
 
-# An agent waking itself in another Mood by handoff (`wake: yes`): soft loop
-# protection. Past this many in an hour, its handoffs to itself still arrive,
-# to ride along in its next wake there, but wake nothing.
-SELF_WAKES_PER_HOUR = 6
-
-
 def handoff_mention(msg, name, names):
     """A handoff brought into this Mood for `name`, as the mention that wakes
     it here, or None. Its writer is the sender, and it carries full tools only
     if the writer's own wake had them. One for another agent always wakes it;
-    one the writer sent itself only with `wake: yes`, and only the first
-    SELF_WAKES_PER_HOUR in any hour."""
-    from datetime import timedelta
-    from .services import handoff
+    one the writer sent itself only with `wake: yes`, and then every time.
 
+    No count of them here (Justin, #ramp, 11 Dec 2026: "Handoffs can happen as often as they need to").
+    Six an hour was the rule until then, and past it a handoff arrived and woke nobody, with nothing said:
+    that day magent sent itself thirteen from #ramp, one for each thing Justin asked by voice, and told him
+    for 45 minutes that work was under way which no turn had been woken for. What stops a loop is the
+    runner's own limit on wakes by emergents in one Mood in an hour (mood_poller.agent_wake_allowed), which
+    holds a wake where the Mood shows it and gives it when the hour ends."""
     c = msg.content if isinstance(msg.content, dict) else {}
     by = c.get('by')
     if c.get('type') != 'handoff' or c.get('for') != name or c.get('pulled') or by not in names:
         return None
-    if by == name:
-        if not c.get('wake'):
-            return None
-        earlier = Message.objects.filter(
-            source_file=handoff.SOURCE, content__type='handoff', content__by=name, content__for=name,
-            content__wake=True, created_at__gt=msg.created_at - timedelta(hours=1), created_at__lt=msg.created_at)
-        if earlier.count() >= SELF_WAKES_PER_HOUR:
-            return None
+    if by == name and not c.get('wake'):
+        return None
     origin = Message.objects.filter(id=c.get('message')).first()
     whose = 'you' if by == name else by
     text = (f"@{name}: {whose} handed this over from #{c.get('from_mood', '')}: {c.get('about', '')}\n\n"

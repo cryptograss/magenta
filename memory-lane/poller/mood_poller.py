@@ -2211,7 +2211,7 @@ class MoodPoller:
             turn = m['turn']
             # Its own words never wake it, but a handoff it sent itself from
             # another Mood does (the server lets those through only with
-            # `wake: yes`, a few an hour).
+            # `wake: yes`).
             if (turn['sender'] == self.agent and turn.get('via') != 'handoff') or turn['id'] in handled:
                 continue
             pending.setdefault(m['mood'], []).append(turn)
@@ -3790,8 +3790,10 @@ class MoodPoller:
         since = self.state['since']
         ordered = sorted((m['turn'] for m in mentions), key=lambda t: t['created_at'])
         seen = {t['id']: t['created_at'] for t in ordered}
+        # A handoff the agent sent itself is owed a turn as anyone's mention is: held behind a turn under
+        # way, it must come back from the API on the next pass (11 Dec 2026: two were held, then gone).
         owed = [parse_time(t['created_at']) for t in ordered
-                if t['sender'] != self.agent and t['id'] not in handled]
+                if (t['sender'] != self.agent or t.get('via') == 'handoff') and t['id'] not in handled]
         for turn in ordered:
             # The API returns created_at > since, so since must stay strictly
             # before anything still owed, even a mention at the same instant.
