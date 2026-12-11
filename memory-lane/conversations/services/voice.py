@@ -425,25 +425,27 @@ def intro(message, by, where=False, http=requests):
                    http, intro=message.sender_id)
 
 
-def narrate_thinking(mood, agent, by, where=False, still=None, waiting='', waiting_to='', http=requests):
+def narrate_thinking(mood, agent, by, where=False, still=None, waiting='', waiting_to='', http=requests, tools=''):
     """The URL of the narrator saying `agent` has started work ("Magent is
     thinking." -- with `where`, the Mood first: "Pound magenta interface. ..."). With `still`, (blocks, steps):
     that it's still at it, a minute or more on, and how far (Justin, 22 Oct: "are they still thinking?"), in
     blocks since it began (Justin, 17 Nov).
     Made once per wording, and kept."""
+    # With its tools, or only looking (`tools`: 'full' or 'look', as its wake said; Justin, #ramp, 11 Dec 2026).
+    kit = {'full': ', with tools', 'look': ', look-only'}.get(tools, '')
     if still:
         blocks, steps = still
         how = [f"{blocks} block{'s' if blocks != 1 else ''} in"]
         if steps:
             how.append(f"{steps} step{'s' if steps != 1 else ''} so far")
-        script = (_where(mood) if where else '') + f"{spoken_name(agent)} is still thinking: {', '.join(how)}."
+        script = (_where(mood) if where else '') + f"{spoken_name(agent)} is still thinking{kit}: {', '.join(how)}."
     elif waiting:  # waiting for another agent asked too: said as thinking is (Justin, 24 Oct)
         names = [spoken_name(n.strip()) for n in waiting.split(',') if n.strip()]
         who = names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
         script = (_where(mood) if where else '') + f'{spoken_name(agent)} is waiting for {who}' + (
             f' to {waiting_to.rstrip(".")}.' if waiting_to else '.')
     else:
-        script = (_where(mood) if where else '') + f'{spoken_name(agent)} is thinking.'
+        script = (_where(mood) if where else '') + f'{spoken_name(agent)} is thinking{kit}.'
     return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
                    http, narrated='thinking', agent=agent)
 
@@ -481,6 +483,23 @@ def narrate_read(mood, by, back, only, found=True, http=requests, blocks=None, q
         script = f"Reading from {start} in {where}" + (', only there.' if only else ', then every Mood.')
     return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
                    http, narrated='read')
+
+
+def narrate_status(mood, by, http=requests):
+    """The URL of the narrator saying who's at work in every Mood, or that no emergents are awake
+    (services/voice_status.py; voice mode's status pill). Made once per wording, and kept."""
+    from .voice_status import script as status_script
+    script = status_script()
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='status'), script
+
+
+def narrate_clip(mood, by, name, http=requests):
+    """The narrator saying a clip was posted ("Posted huh.") -- for when its sound can't be played -- or that
+    no clip was caught. Made once per wording, and kept."""
+    script = f"Posted {name.replace('-', ' ')}." if name else "I didn't catch which clip."
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='clip')
 
 
 DEPLOY_SAID = {'finished': '{server} redeployed{who}.', 'failed': "{server}'s redeploy failed{who}."}
@@ -521,7 +540,31 @@ def script_for(text, part=0):
     for ask in asks:
         reason = re.sub(r'(\w)#(\d+)', r'\1 number \2', ask['reason'])  # magenta#455: "magenta number 455"
         said += f"\n\n{ASIDE_OPEN}{plain(reason)}{ASIDE_CLOSE}"
-    return plain(said, asides=True)[:MAX_SCRIPT_CHARS], '', {}
+    # A clip played in it ('/clips huh <link>' on a line of its own) is heard, not read as "slash clips huh, a link
+    # to yarn.co": a piece of its own that is the clip's sound (speak_piece; Justin, 10 Dec 2026, clips by voice).
+    out = []
+    for i, chunk in enumerate(_CLIP_LINE.split(said)):
+        if i % 3 == 0:
+            out.append(plain(chunk, asides=True))
+        elif i % 3 == 1:
+            name = chunk
+        else:
+            out.append(f'{CLIP_OPEN}{name} {chunk}{CLIP_CLOSE}')
+    return '\n\n'.join(p for p in out if p)[:MAX_SCRIPT_CHARS], '', {}
+
+
+CLIP_OPEN, CLIP_CLOSE = '⟪clip ', '⟫'
+_CLIP_LINE = re.compile(r'^[ \t]*(?:/clips|/yarn|🎬) ([a-z0-9][a-z0-9_-]{0,79}) '
+                        r'(https://www\.yarn\.co/yarn-clip/[0-9a-f-]{36}|https?://[a-z0-9.-]+(?::\d+)?/clips/[0-9a-f-]{36}/?)[ \t]*$',
+                        re.M)
+
+
+def clip_piece(piece):
+    """(name, link) if `piece` is a clip to be heard (script_for), else None."""
+    if piece.startswith(CLIP_OPEN) and piece.endswith(CLIP_CLOSE):
+        name, _, link = piece[len(CLIP_OPEN):-len(CLIP_CLOSE)].partition(' ')
+        return name, link
+    return None
 
 
 def _cut(text, limit):
@@ -549,6 +592,12 @@ def pieces(script):
         return (FIRST_PIECE_CHARS, SECOND_PIECE_CHARS)[len(out)] if len(out) < 2 else PIECE_CHARS
     while paragraphs:
         paragraph = paragraphs.pop(0)
+        if clip_piece(paragraph):  # a clip: heard as itself, between what's read either side
+            if current:
+                out.append(current)
+                current = ''
+            out.append(paragraph)
+            continue
         joined = f'{current}\n\n{paragraph}' if current else paragraph
         if len(joined) <= limit():
             current = joined
@@ -576,6 +625,8 @@ def pieces(script):
 def _with_asides(piece):
     """A piece, its asides each a piece of their own (the narrator's: aside()); what's between them that has no
     words to say -- a comma, a full stop -- goes. Asides side by side are one."""
+    if clip_piece(piece):
+        return [piece]
     out = []
     for i, chunk in enumerate(_ASIDE.split(piece)):
         if i % 2:
@@ -597,6 +648,22 @@ def speak(message, by, http=requests, part=0, piece=0):
     """The URL of `message` (its `part`th voice block) read aloud -- its `piece`th
     piece (speak_piece). VoiceError if it can't be."""
     return speak_piece(message, by, http=http, part=part, piece=piece)['url']
+
+
+def _clip_sound(link):
+    """The URL here of a clip's video (its sound is what's heard), fetched from Yarn now if it isn't kept yet;
+    None if it can't be had."""
+    from .mood_view import own_clip, yarn_clip
+    from . import yarn_kept
+    yarn, own = yarn_clip(link), own_clip(link)
+    try:
+        if yarn:
+            return yarn_kept.kept(yarn) or yarn_kept.keep(yarn)
+        if own:
+            return yarn_kept.kept(own)
+    except Exception:
+        return None
+    return None
 
 
 def _whose(name):
@@ -631,6 +698,15 @@ def speak_piece(message, by, http=requests, part=0, piece=0):
     if not any(AUDIO_TAG.sub('', p).strip() for p in parts):
         raise VoiceError(NOTHING_TO_SAY, status=400)
     piece = min(max(piece, 0), len(parts) - 1)
+    clip = clip_piece(parts[piece])
+    if clip:  # a clip played in it: its own sound, kept here (services/yarn_kept), or else the narrator naming it
+        url = _clip_sound(clip[1])
+        if url:
+            return {'url': url, 'pieces': len(parts)}
+        words = f'a clip: {clip[0].replace("-", " ")}'
+        return {'url': _spoken(message.mood, by, voice_of(NARRATOR, http), {'text': words, 'model_id': TTS_MODEL},
+                               words, http, message=str(message.id), piece=piece, narrated='aside'),
+                'pieces': len(parts)}
     # A voice its writer named; else the writer's own.
     voice_id = voice_id_for(voice_name, http) if voice_name else voice_of(message.sender_id, http)
 
@@ -645,7 +721,7 @@ def speak_piece(message, by, http=requests, part=0, piece=0):
         url = _spoken(message.mood, by, voice_of(NARRATOR, http), {'text': words, 'model_id': TTS_MODEL}, words,
                       http, message=str(message.id), piece=piece, narrated='aside')
         return {'url': url, 'pieces': len(parts)}
-    theirs = [text for text in parts[:piece] if not aside(text)][-3:]  # stitched onto their own voice's pieces
+    theirs = [text for text in parts[:piece] if not aside(text) and not clip_piece(text)][-3:]  # stitched onto their own voice's pieces
     before = [_request_id(_key(voice_id, _said(body_for(text)))) for text in theirs]
     stitch = {'previous_request_ids': [r for r in before if r]} if any(before) else {}
     url = _spoken(message.mood, by, voice_id, body_for(parts[piece]), parts[piece], http, extra=stitch,
@@ -865,6 +941,13 @@ def with_transcript(text, heard_as):
     """`text` with the memo's words after its link (or why there are none)."""
     match = _MEMO.search(text)
     words = (heard_as or {}).get('text') or f"(not transcribed: {(heard_as or {}).get('error') or 'no words heard'})"
+    if (heard_as or {}).get('text'):
+        # "Slash clip huh": the clip, where it was said (services/clips.spoken_clips; Justin, 10 Dec 2026).
+        try:
+            from .clips import spoken_clips
+            words = spoken_clips(words)
+        except Exception:
+            pass
     rest = text[match.end():].lstrip('\n')
     return text[:match.end()] + '\n\n' + words + ('\n\n' + rest if rest else '')
 

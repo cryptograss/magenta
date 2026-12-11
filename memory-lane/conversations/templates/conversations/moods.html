@@ -342,6 +342,13 @@
                     background: var(--panel); border: 1px solid var(--line); font-size: 18px; line-height: 1.3; }
   #voiceMode .bar .when { flex: none; width: 3.4em; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   #voiceMode .bar .say { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #voiceMode .bar.trouble { border-color: var(--err, #c0392b); }
+  #voiceMode .bar.trouble .when { color: var(--err, #c0392b); }
+  #voiceMode .bar.trouble { flex-wrap: wrap; }
+  #voiceMode .bar.trouble .say { -webkit-line-clamp: 6; font-size: 17px; }  /* why, in full: it's what they'd tell us */
+  #voiceMode .bar .report { flex: none; font: inherit; font-size: 15px; border: 1px solid var(--line); border-radius: 10px;
+                            background: var(--panel); color: var(--ink); padding: 8px 10px; cursor: pointer; }
+  #composer #memoBtn.starting { opacity: .6; }
   #voiceMode .bar.past { opacity: 0.8; font-size: 16px; animation: voiceSlideIn 0.25s ease-out; }
   #voiceMode .bar.now { border: 2px solid var(--accent); background: var(--accent-soft, var(--panel)); font-size: 20px; box-shadow: 0 0 0 1px var(--accent); }
   #voiceMode .bar.now .when { color: var(--accent); font-weight: 700; }
@@ -355,13 +362,25 @@
   #voiceMode .bar.still { animation: none; }
   #voiceMode .bar .drop { flex: none; font: inherit; font-size: 20px; border: 0; background: none; color: var(--muted); padding: 8px 12px; cursor: pointer; }
   #voiceMode .none { color: var(--muted); font-size: 18px; text-align: center; padding: 24px 0; }
-  #voiceMode .pads { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #voiceMode .pads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }  /* seven pads: four and three */
   #voiceMode .pads button { font: inherit; font-size: 26px; min-height: 76px; border-radius: 16px; border: 1px solid var(--line);
                             background: var(--panel); color: var(--ink); cursor: pointer; }
   #voiceMode .pads button small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  /* A pill for each emergent here, above the pads (Justin, #ramp, 11 Dec 2026): its name moving as it does in the
+     Moods list while it works, a little bigger, 🔨 or 👀 for a turn with its tools or one only looking. Pressed, it's
+     pinned: everything you post here wakes it, no @ said (services/wake_pins.py). */
+  #voiceMode .pills { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  #voiceMode .pills:empty { display: none; }
+  #voiceMode .pill { font: inherit; font-size: 17px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line);
+                     background: var(--panel); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  #voiceMode .pill.on { border: 2px solid var(--who, var(--accent)); color: var(--ink); background: var(--hover); padding: 5px 13px; }
+  #voiceMode .pill.on::after { content: '📌'; font-size: 13px; }
+  #voiceMode .pill .kit { font-size: 14px; }
+  #voiceMode .pill.status { color: var(--ink); }
   #voiceMode .pads button.hot { background: var(--accent); color: #fff; border-color: transparent; }
   #voiceMode .pads button.hot small { color: #fff; }
   #voiceMode .pads button:disabled { opacity: .4; }
+  #voiceMode .pads button { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #voiceMode button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   #voiceMode .leave { font: inherit; font-size: 14px; border: 0; background: none; color: var(--muted); padding: 10px; cursor: pointer; }
   #readBar #voiceModeBtn { font-size: 14px; }
@@ -556,46 +575,46 @@
   header .block { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
   /* Someone typing or an agent at work: their name pulses where the Mood is listed. */
   nav a.mood .toolsask { font-size: 12px; margin-left: 4px; }
-  nav .nm.live { color: var(--ink); font-weight: 600; animation: pulse 1.2s ease-in-out infinite; }
-  nav .nmf { white-space: nowrap; }
+  :is(nav, #voiceMode .pills) .nm.live { color: var(--ink); font-weight: 600; animation: pulse 1.2s ease-in-out infinite; }
+  :is(nav, #voiceMode .pills) .nmf { white-space: nowrap; }
   /* What an emergent is at, in how its name moves (Justin, 1 Nov); a tool, or anything else, pulses as above.
      Waking: grey, one letter of its colour stepping slowly across, grey left behind. Thinking: the inverse,
      its colour with one grey letter stepping across, quicker (Justin, 1 Nov: a cursor, not a banner).
      PickiPedia: its letters alternating, grey and its colour, swapping. Remembering: its colour closing in
      from both ends, unevenly. */
-  nav .nm.live.a-wake, nav .nm.live.a-think, nav .nm.live.a-remember {
+  :is(nav, #voiceMode .pills) .nm.live.a-wake, :is(nav, #voiceMode .pills) .nm.live.a-think, :is(nav, #voiceMode .pills) .nm.live.a-remember {
     opacity: 1; color: transparent; -webkit-background-clip: text; background-clip: text; background-size: 200% 100%;
   }
   /* The cursor: a band a letter wide (100% / --n), its right edge at --at, which steps a letter at a time. */
   @property --at { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
-  nav .nm.live.a-wake, nav .nm.live.a-think { background-size: 100% 100%; --band: calc(100% / var(--n, 8)); }
-  nav .nm.live.a-wake { animation: cursor 3.2s steps(var(--n, 8), jump-start) infinite;
+  :is(nav, #voiceMode .pills) .nm.live.a-wake, :is(nav, #voiceMode .pills) .nm.live.a-think { background-size: 100% 100%; --band: calc(100% / var(--n, 8)); }
+  :is(nav, #voiceMode .pills) .nm.live.a-wake { animation: cursor 3.2s steps(var(--n, 8), jump-start) infinite;
     background-image: linear-gradient(90deg, var(--muted) calc(var(--at) - var(--band)), var(--who) calc(var(--at) - var(--band)),
                                       var(--who) var(--at), var(--muted) var(--at)); }
-  nav .nm.live.a-think { animation: cursor 1.6s steps(var(--n, 8), jump-start) infinite;
+  :is(nav, #voiceMode .pills) .nm.live.a-think { animation: cursor 1.6s steps(var(--n, 8), jump-start) infinite;
     background-image: linear-gradient(90deg, var(--who) calc(var(--at) - var(--band)), var(--muted) calc(var(--at) - var(--band)),
                                       var(--muted) var(--at), var(--who) var(--at)); }
   @keyframes cursor { from { --at: 0%; } to { --at: 100%; } }
   /* A person typing: thinking's cursor, in their colour (Justin, 1 Nov); recording a memo pulses, as a tool does.
      A name written as art keeps its colours: the cursor is a faded letter instead (a mask), stepping the same. */
-  nav .nm.live.a-think-art { opacity: 1; --band: calc(100% / var(--n, 8)); animation: cursor 1.6s steps(var(--n, 8), jump-start) infinite;
+  :is(nav, #voiceMode .pills) .nm.live.a-think-art { opacity: 1; --band: calc(100% / var(--n, 8)); animation: cursor 1.6s steps(var(--n, 8), jump-start) infinite;
     -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--at) - var(--band)), rgba(0,0,0,.25) calc(var(--at) - var(--band)),
                                         rgba(0,0,0,.25) var(--at), #000 var(--at));
     mask-image: linear-gradient(90deg, #000 calc(var(--at) - var(--band)), rgba(0,0,0,.25) calc(var(--at) - var(--band)),
                                 rgba(0,0,0,.25) var(--at), #000 var(--at)); }
-  nav .nm.live.a-remember { background-size: 100% 100%; animation: closeIn 2.6s ease-in-out infinite;
+  :is(nav, #voiceMode .pills) .nm.live.a-remember { background-size: 100% 100%; animation: closeIn 2.6s ease-in-out infinite;
     background-image: linear-gradient(90deg, var(--who) var(--inset), var(--muted) var(--inset),
                                       var(--muted) calc(100% - var(--inset)), var(--who) calc(100% - var(--inset))); }
   @property --inset { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
   @keyframes closeIn { 0%, 100% { --inset: 0%; } 18% { --inset: 32%; } 27% { --inset: 12%; } 52% { --inset: 50%; }
                        64% { --inset: 22%; } 80% { --inset: 44%; } }
-  nav .nm.live.a-wiki { opacity: 1; animation: none; }
-  nav .nm.live.a-wiki .l0 { animation: flipA 1.1s steps(1) infinite; }
-  nav .nm.live.a-wiki .l1 { animation: flipB 1.1s steps(1) infinite; }
-  nav .nm.live.a-wiki:not(:has(.l0)) { animation: flipA 1.1s steps(1) infinite; }  /* a name written as art: whole */
+  :is(nav, #voiceMode .pills) .nm.live.a-wiki { opacity: 1; animation: none; }
+  :is(nav, #voiceMode .pills) .nm.live.a-wiki .l0 { animation: flipA 1.1s steps(1) infinite; }
+  :is(nav, #voiceMode .pills) .nm.live.a-wiki .l1 { animation: flipB 1.1s steps(1) infinite; }
+  :is(nav, #voiceMode .pills) .nm.live.a-wiki:not(:has(.l0)) { animation: flipA 1.1s steps(1) infinite; }  /* a name written as art: whole */
   @keyframes flipA { 0%, 100% { color: var(--who); } 50% { color: var(--muted); } }
   @keyframes flipB { 0%, 100% { color: var(--muted); } 50% { color: var(--who); } }
-  @media (prefers-reduced-motion: reduce) { nav .nm.live[class*=" a-"], nav .nm.live.a-wiki span { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { :is(nav, #voiceMode .pills) .nm.live[class*=" a-"], :is(nav, #voiceMode .pills) .nm.live.a-wiki span { animation: none; } }
 {% include "conversations/name_art_css.html" %}
   #lookBox .paint { display: flex; flex-wrap: wrap; gap: 2px; margin: 8px 0 4px; user-select: none; touch-action: none; }
   #lookBox .paint > span { min-width: 1.35em; height: 1.7em; display: inline-flex; align-items: center; justify-content: center;
@@ -2074,7 +2093,7 @@
   </span>
   <button id="reloadNudge" type="button" title="This page changed since you opened it: reload for the new one" hidden>↻ new version</button>
   <button id="searchBtn" data-tour="search" type="button" title="Search what was said (/)" aria-label="Search what was said">⌕</button>
-  <button id="goBtn" type="button" hidden title="By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone)" aria-label="Go to a Mood, or read back, by voice">🧭</button>
+  <button id="goBtn" type="button" hidden title="By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “clip huh”" aria-label="Go to a Mood, or read back, by voice">🧭</button>
   <span class="statuswrap">
     <button type="button" class="status" id="status" popovertarget="statusPop" title="connecting…" aria-label="Status: online. Click for version"></button>
     <div id="statusPop" class="statuspop" popover>
@@ -2259,7 +2278,7 @@
     <div id="toolsOpen"></div>
     <div id="typing"></div>
     <div id="tasks"></div>
-    <div id="readBar" hidden><span class="what"></span><button type="button" id="readSpeedBtn" title="Reading speed: press for the next" aria-label="Reading speed: press for the next">1×</button><button type="button" id="readPause" title="Pause or go on" aria-label="Pause reading">⏸</button><button type="button" id="readSkip" title="Skip to the next message">⏭</button><button type="button" id="readStop" title="Stop reading as they come" aria-label="Stop reading aloud">■</button><button type="button" id="voiceModeBtn" hidden title="Voice mode: what's read and what's next, big, and big buttons -- for driving, biking, walking" aria-label="Voice mode">🎧</button></div>
+    <div id="readBar" hidden><span class="what"></span><button type="button" id="readSpeedBtn" title="Reading speed: press for the next" aria-label="Reading speed: press for the next">1×</button><button type="button" id="readPause" title="Pause or go on" aria-label="Pause reading">⏸</button><button type="button" id="readSkip" title="Skip to the next message">⏭</button><button type="button" id="readSkipMood" title="Skip everything left from this Mood" aria-label="Skip everything left from this Mood">⏩</button><button type="button" id="readStop" title="Stop reading as they come" aria-label="Stop reading aloud">■</button><button type="button" id="voiceModeBtn" hidden title="Voice mode: what's read and what's next, big, and big buttons -- for driving, biking, walking" aria-label="Voice mode">🎧</button></div>
     <div id="readQueue" hidden></div>
     <div id="catchup" hidden><span class="spin"></span><span>catching up on what's new…</span></div>
     <div id="activity"><span id="activityText"></span><button type="button" id="stopBtn" title="Stop it, as Esc does in a terminal (Esc in the message box does the same). What was said stays; add to it and it reads both." hidden>■ stop</button></div>
@@ -2834,11 +2853,13 @@
                                ...[...listening].filter(([, everywhere]) => !everywhere).map(([name]) => name)])];
     // A turn with its full tools: 🔨 by the pulsing name (Justin, 29 Oct).
     const tooled = new Set((slug === current ? acts : (d.activities || [])).filter(a => (a.doing !== 'held' || /a turn is under way/i.test(a.why || '')) && a.tools === 'full').map(a => a.emergent));
+    // And one only looking: 👀 (Justin, #ramp, 11 Dec 2026: "whether the turn has tools or only looks", wherever shown).
+    const looking = new Set((slug === current ? acts : (d.activities || [])).filter(a => (a.doing !== 'held' || /a turn is under way/i.test(a.why || '')) && a.tools === 'look').map(a => a.emergent));
     // What each agent is at (mood_view._doing's words), for how its name moves (Justin, 1 Nov).
     const doing = new Map((slug === current ? acts : (d.activities || [])).map(a => [a.emergent, a.doing || '']));
     // Of those typing, who's recording a voice memo (views_moods.recording_in): they pulse, the others type.
     const recording = new Set(slug === current ? recordingNow : (d.recording || []));
-    return { names, active: new Set([...typing, ...busy]), listening, tooled, doing, typing, recording };
+    return { names, active: new Set([...typing, ...busy]), listening, tooled, looking, doing, typing, recording };
   }
   // mood_view._doing's words -> how the name moves; '' pulses, as a tool (or anything else) does.
   function animOf(doing) {
@@ -2860,28 +2881,36 @@
     const right = own ? Array.from(own).reverse().join('').replace(/[()[\]{}<>]/g, c => ({ '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<' })[c]) : left;
     return [left, right];
   }
-  function peopleLine(slug) {
-    const { names, active, listening, tooled, doing, typing, recording } = aroundIn(slug);
+  // One name as the Moods list shows it: moving as what its owner is at says (animOf), framed while at work.
+  function nameSpan(n, around) {
+    const { active, doing, typing, recording } = around;
     // At work, an agent pulses in its own colour (Justin, 21 Oct), or moves as what it's at says (animOf);
     // a person, typing, as written their way.
-    return names.map(n => {
-      const agentAtWork = active.has(n) && human[n] === false;
-      // A person typing (not recording): thinking's cursor in their colour (Justin, 1 Nov).
-      const art = (looks[n] || {}).art, personTyping = human[n] !== false && typing.has(n) && !recording.has(n);
-      const anim = agentAtWork ? animOf(doing.get(n)) : personTyping ? (art ? 'a-think-art' : 'a-think') : '';
-      const own = /^#[0-9a-f]{6}$/.test((looks[n] || {}).colour || '') ? looks[n].colour : 'var(--human)';
-      const [left, right] = active.has(n) ? frameOf(n) : ['', ''];
-      const steps = Array.from(left + (art || shown(n)) + right).length;  // the cursor walks the frame too
-      const style = personTyping ? ` style="--who: ${own}; --n: ${steps}"`
-        : !agentAtWork ? '' : anim && anim !== 'a-wiki' ? ` style="--who: ${agentColor(n)}; --n: ${steps}"`
-        : ` style="color: ${agentColor(n)}; --who: ${agentColor(n)}"`;
-      const inner = anim === 'a-wiki' && !art
-        ? Array.from(left + shown(n) + right).map((ch, i) => `<span class="l${i % 2}">${esc(ch)}</span>`).join('')
-        : esc(left) + nameHtml(n) + esc(right);
-      return `<span class="nm${active.has(n) ? ' live nmf' : ''}${anim ? ' ' + anim : ''}" data-who="${esc(n)}"${style}>${inner}</span>`
-      + (tooled.has(n) ? `<span class="tooled" title="${esc(shown(n))} is at work with its full tools">🔨</span>` : '')
-      + (listening.has(n) ? `<span class="hears" title="${esc(shown(n))} is listening by voice, ${listening.get(n) ? 'to every Mood' : 'to this Mood'}">🎧</span>` : '');
-    }).join(', ')
+    const agentAtWork = active.has(n) && human[n] === false;
+    // A person typing (not recording): thinking's cursor in their colour (Justin, 1 Nov).
+    const art = (looks[n] || {}).art, personTyping = human[n] !== false && typing.has(n) && !recording.has(n);
+    const anim = agentAtWork ? animOf(doing.get(n)) : personTyping ? (art ? 'a-think-art' : 'a-think') : '';
+    const own = /^#[0-9a-f]{6}$/.test((looks[n] || {}).colour || '') ? looks[n].colour : 'var(--human)';
+    const [left, right] = active.has(n) ? frameOf(n) : ['', ''];
+    const steps = Array.from(left + (art || shown(n)) + right).length;  // the cursor walks the frame too
+    const style = personTyping ? ` style="--who: ${own}; --n: ${steps}"`
+      : !agentAtWork ? '' : anim && anim !== 'a-wiki' ? ` style="--who: ${agentColor(n)}; --n: ${steps}"`
+      : ` style="color: ${agentColor(n)}; --who: ${agentColor(n)}"`;
+    const inner = anim === 'a-wiki' && !art
+      ? Array.from(left + shown(n) + right).map((ch, i) => `<span class="l${i % 2}">${esc(ch)}</span>`).join('')
+      : esc(left) + nameHtml(n) + esc(right);
+    return `<span class="nm${active.has(n) ? ' live nmf' : ''}${anim ? ' ' + anim : ''}" data-who="${esc(n)}"${style}>${inner}</span>`;
+  }
+  // 🔨 with its tools, 👀 only looking: by a name at work, wherever it's shown at work.
+  function kitMark(n, around) {
+    return around.tooled.has(n) ? `<span class="tooled kit" title="${esc(shown(n))} is at work with its full tools">🔨</span>`
+      : around.looking.has(n) ? `<span class="tooled kit" title="${esc(shown(n))} is at work look-only: it can read, not change anything">👀</span>` : '';
+  }
+  function peopleLine(slug) {
+    const around = aroundIn(slug), { names, listening } = around;
+    return names.map(n => nameSpan(n, around) + kitMark(n, around)
+      + (listening.has(n) ? `<span class="hears" title="${esc(shown(n))} is listening by voice, ${listening.get(n) ? 'to every Mood' : 'to this Mood'}">🎧</span>` : '')
+    ).join(', ')
       + watchingIn(slug);
   }
   // Who reads without signing in (services/watchers.py): 👁 and how many, on each
@@ -10169,16 +10198,83 @@
     return new Blob([out], { type: 'audio/wav' });
   }
   function alertDrop() { try { new Audio(chimeUrl('drop')).play().catch(() => {}); } catch (e) {} }
+  // A press that took, heard: the soft tick the reader makes while words are fetched (Justin, 11 Dec: "a little
+  // tick sound will help").
+  function playTick() { try { atSpeed(new Audio(chimeUrl('tick'))).play().catch(() => {}); } catch (e) {} }
+  // Something pressed that didn't work, in voice mode where an error under the box can't be seen: a line at the
+  // top of what's heard, the drop chime, and a button to tell magent, with what went wrong (Justin, 11 Dec:
+  // "some way to indicate to the user that their touch didn't work ... a way ... the user can report it").
+  let voiceTrouble = null;  // {what, why, at}
+  function troubleSaid(what, why) {
+    voiceTrouble = { what, why: String(why || 'no reason given').slice(0, 300), at: new Date().toISOString() };
+    // Told to the server at once, with no press (Justin, #ramp, 11 Dec 2026): a "failed" heard row, as a clip
+    // that won't play is, so what went wrong on the road can be read afterwards.
+    fetch('/api/voice/heard/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+      body: JSON.stringify({ mood: current || '', message: '', clip: 'trouble', outcome: 'failed',
+                             error: `${what}: ${voiceTrouble.why}`.slice(0, 300), hidden: document.hidden }) }).catch(() => {});
+    alertDrop();
+    announce(`${what} didn't work: ${voiceTrouble.why}`);
+    renderVoiceMode();
+  }
+  async function reportTrouble() {
+    const t = voiceTrouble;
+    if (!t || !current) return;
+    voiceTrouble = null; renderVoiceMode();
+    const browser = (navigator.userAgent.match(/(iPhone|iPad|Android)[^;)]*|Firefox\/\S+|Chrome\/\S+|Version\/\S+ (?:Mobile\/\S+ )?Safari/) || [''])[0];
+    const text = `🐞 In voice mode, ${t.what.toLowerCase()} didn't work at ${t.at.slice(11, 19)}Z: ${t.why}`
+      + `${browser ? ` (${browser})` : ''}. @magent, can you look?`;
+    try {
+      const r = await fetch('/api/moods/' + encodeURIComponent(current) + '/say/', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() }, body: JSON.stringify({ text }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+      announce('Told magent.'); playTick();
+    } catch (err) { troubleSaid('Telling magent', err.message); }
+  }
+  document.getElementById('voiceMode').addEventListener('click', e => {
+    const b = e.target.closest('[data-trouble]');
+    if (!b) return;
+    if (b.dataset.trouble === 'report') reportTrouble();
+    else { voiceTrouble = null; renderVoiceMode(); }
+  });
   if (voiceOn && viewer && window.MediaRecorder && navigator.mediaDevices) memoBtn.hidden = false;
   const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  // Pressed, the microphone takes a moment to open (getUserMedia: a second or two on a phone, longer while another
+  // app holds the sound), and nothing showed it meanwhile. A press that looked like it hadn't taken was pressed
+  // again: two recordings began, the first was lost track of, and its clock went on writing "■ 0:42" on the button
+  // after the memo was sent, and could stop a later recording (Justin, #interfaces, 11 Dec 2026, driving: "I still
+  // see the record button highlighted, but I've clicked send several times"; "some kind of an intermediate step to
+  // indicate to the user that they have successfully pressed the button"). Now a press ticks and says "opening…"
+  // at once, a second press meanwhile is let go by, and a microphone that won't open in MIC_OPEN_S says so.
+  const MIC_OPEN_S = 8;
+  let memoStarting = false;
+  function micOpen() {
+    return new Promise((resolve, reject) => {
+      let late = false;
+      const timer = setTimeout(() => { late = true; reject(new Error(`it didn't open in ${MIC_OPEN_S} seconds. Is another app using it?`)); }, MIC_OPEN_S * 1000);
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+        clearTimeout(timer);
+        if (late) stream.getTracks().forEach(t => t.stop());  // given up on: closed, not left listening
+        else resolve(stream);
+      }, err => { clearTimeout(timer); if (!late) reject(err); });
+    });
+  }
   memoBtn.addEventListener('click', async () => {
     if (recorder) { recorder.stop(); return; }
+    if (memoStarting) return;  // the first press is opening the microphone: once is enough
+    memoStarting = true;
+    memoBtn.classList.add('starting');
+    if (Date.now() - padActed > 700) playTick();  // a voice-mode pad has ticked for this press already
+    voiceTrouble = null;
+    renderVoiceMode();
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch (e) { showError('microphone: ' + e.message); return; }
+    try { stream = await micOpen(); }
+    catch (e) { showError('microphone: ' + e.message); troubleSaid('The microphone', e.message); return; }
+    finally { memoStarting = false; memoBtn.classList.remove('starting'); renderVoiceMode(); }
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
     recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const rec = recorder;  // this recording's own: its clock and its quiet-watch touch nothing else
+    let timer = null;
     const chunks = [], started = Date.now();
     memoStarted = started;
     const mic = micWatch(stream);
@@ -10186,7 +10282,7 @@
     recorder.addEventListener('dataavailable', e => { if (e.data.size) chunks.push(e.data); });
     recorder.addEventListener('error', () => { if (!alerted) { alerted = true; alertDrop(); } });
     recorder.addEventListener('stop', async () => {
-      clearInterval(memoTimer);
+      clearInterval(timer);
       sendTyping(false);
       recordingHold(false);
       mic.close();
@@ -10263,7 +10359,7 @@
     try { recorder.start(1000); }
     catch (e) {  // a microphone that can't be recorded: nothing under way, nothing for Send to wait on
       recorder = null; stream.getTracks().forEach(t => t.stop());
-      showError('voice memo: ' + e.message); return;
+      showError('voice memo: ' + e.message); troubleSaid('Recording', e.message); return;
     }
     voicePending = { state: 'recording', seconds: 0, pct: 0, who: viewer, mood: current };
     renderVoiceMode();
@@ -10275,14 +10371,15 @@
     showDiscard();
     sendTyping(true, 'recording');  // others see it, as they see typing (Justin, 28 Oct)
     let recordingSaid = Date.now();
-    memoTimer = setInterval(() => {
+    timer = memoTimer = setInterval(() => {
+      if (recorder !== rec) { clearInterval(timer); return; }  // not the one recording now: nothing of its to show
       const s = (Date.now() - started) / 1000;
       if (Date.now() - recordingSaid > 3000) { recordingSaid = Date.now(); sendTyping(true, 'recording'); }
       memoBtn.textContent = '■ ' + clock(s);
       if (voicePending && voicePending.state === 'recording') { voicePending.seconds = s; renderVoiceMode(); }
-      if (s >= MEMO_MAX_S && recorder) { alerted = true; alertDrop(); recorder.stop(); }
-      const since = recorder ? mic.quietSince() : null;
-      if (since !== null && recorder) { wentQuiet = Math.max(0, (since - started) / 1000); alerted = true; alertDrop(); recorder.stop(); }
+      if (s >= MEMO_MAX_S) { alerted = true; alertDrop(); rec.stop(); return; }
+      const since = mic.quietSince();
+      if (since !== null) { wentQuiet = Math.max(0, (since - started) / 1000); alerted = true; alertDrop(); rec.stop(); }
     }, 500);
   });
 
@@ -10616,6 +10713,7 @@
       .sort((a, b) => new Date(a.at) - new Date(b.at));
     for (const e of fresh) { readHeard.add(e.id); readQueue.push(e); }
     if (fresh.length) orderReadQueue();
+    if (fresh.some(said) && readHeld && readHeldWhy === 'another app is playing') waitingChime();
     if (readRecording) prefetchNext();  // came while recording: ready for when it stops
     if (fresh.length) saveReadPlace();
     // Next time from a minute before the newest: a clock a little off misses nothing, and ids keep it once.
@@ -10678,14 +10776,19 @@
   // heard in pieces over Justin's audiobook. So: taken from it again within a short while of its going on, twice
   // running, it stops taking it back. Reading holds where it is, with what comes meanwhile queued, until ▶ (on
   // the page, in voice mode, or wherever the phone shows what's playing), and says why.
-  const TAKEN_BACK_WITHIN_MS = 30000;  // paused again this soon after going on: something else is playing
+  // Maps' directions pause it too, a few seconds each, and in town they come close together: three within 30 s
+  // of going on held the reading for good, and long silences followed that no gap explained (Justin, #ramp, 11
+  // Dec 2026, driving with Maps on). An audiobook takes the sound back within seconds, every time; directions,
+  // seldom that fast. So only quick take-backs count, and it takes four in a row.
+  const TAKEN_BACK_WITHIN_MS = 15000;  // paused again this soon after going on: something else is playing
+  const TAKEN_BACK_TIMES = 3;          // ...this many times running, after the first: it wants the sound for good
   let pausedAt = 0, resumedAt = 0, takenBack = 0, readHeldWhy = '';
   reader.addEventListener('pause', () => {
     if (reader.ended || !clipDone || !readNow || readNow.skipped || readHeld || readRecording || readMode === 'off') return;
     pausedAt = Date.now();
     readReport(readNow.item, 'message', 'paused');
     takenBack = resumedAt && pausedAt - resumedAt < TAKEN_BACK_WITHIN_MS ? takenBack + 1 : 0;
-    if (takenBack >= 2) {
+    if (takenBack >= TAKEN_BACK_TIMES) {
       pausedAt = 0; resumedAt = 0; takenBack = 0;
       readReport(readNow.item, 'message', 'yielded');
       readHeldWhy = 'another app is playing';
@@ -10710,6 +10813,44 @@
       readQueue.shift(); readBlocked = false; readWhy = ''; keepAwake(true); readNext(); return;
     }
     reader.pause(); if (readNow) readNow.skipped = true; endClip('skipped');
+  }
+  // Which Mood is being heard, and how much of it is left: what's playing (or stuck) and what's queued from it.
+  function moodLeft() {
+    const item = (readNow && readNow.item) || readQueue[0];
+    const slug = (item && item.mood) || '';
+    return { slug, left: slug ? readQueue.filter(i => i.mood === slug).length + (readNow && readNow.item.mood === slug ? 1 : 0) : 0 };
+  }
+  // Everything left from the Mood being heard goes at once, and reading carries on with the next Mood's
+  // (Justin, #ramp, 11 Dec 2026, driving with every Mood on while two other Moods answered: "a skip button
+  // that would skip everything remaining in this mood rather than having to click it one message at a time").
+  // Only what's queued now: what's said there afterwards is read as it comes. A line with no Mood (a redeploy)
+  // is just skipped.
+  function skipMood() {
+    const { slug, left } = moodLeft();
+    if (!slug) { skipClip(); return 0; }
+    for (let i = readQueue.length - 1; i >= 0; i--) if (readQueue[i].mood === slug) readQueue.splice(i, 1);
+    saveReadPlace();
+    announce(`Skipped ${left} from ${(moods.find(m => m.slug === slug) || {}).title || slug}.`);
+    if (readBlocked) { readBlocked = false; readWhy = ''; keepAwake(true); readNext(); }
+    else if (readNow && readNow.item.mood === slug) skipClip();
+    else renderReadBar();
+    return left;
+  }
+  // Held beside an audiobook: something new to hear is one short chime, a minute apart at most, played as a
+  // passing sound that lowers the other app's for a moment rather than taking it (Safari's audioSession
+  // 'transient', where the browser has it). ▶ reads what waits, in order, from where it stopped; the falling
+  // chime says when it's all heard (Justin, #ramp, 11 Dec 2026).
+  let waitingChimedAt = 0;
+  function waitingChime() {
+    if (Date.now() - waitingChimedAt < 60000) return;
+    waitingChimedAt = Date.now();
+    const session = navigator.audioSession, was = session && session.type;
+    try { if (session) session.type = 'transient'; } catch (e) {}
+    const a = new Audio(chimeUrl('in'));
+    const back = () => { try { if (session) session.type = was || 'auto'; } catch (e) {} };
+    a.onended = back; a.onerror = back;
+    a.play().catch(back);
+    announce(`Something new waits: ${readQueue.length} to hear. Press play to go on.`);
   }
   function holdRead(hold) {
     readHeld = hold;
@@ -10853,6 +10994,15 @@
     let words = null;
     if (!memo && item.kind !== 'thinking' && item.kind !== 'deploy') {
       words = early ? early.words : speakFetch(item, {});
+      // Ticking from the chime on, the narrator's line included: fetched, it could take fifteen seconds with
+      // nothing heard (Justin, #ramp, 11 Dec 2026, driving: "a chime, then no ticks for about fifteen seconds").
+      // Not over anything playing: only into silence.
+      let ticks = null;
+      const settled = words.finally(() => clearInterval(ticks));
+      ticks = setInterval(() => {
+        if (readNow === now && !readHeld && !readRecording && reader.paused) atSpeed(new Audio(chimeUrl('tick'))).play().catch(() => {});
+      }, 3000);
+      words = settled;
       if (intro) try {
         // check: a message with nothing to say aloud (a picture alone) answers so, and is passed over before
         // its narrator is heard saying "Magent says:" to nothing (Justin, 8 Nov).
@@ -10865,10 +11015,6 @@
         }
       } catch (e) {}
       else if (chimed) await chimed;
-      let ticks = null;
-      const settled = words.finally(() => clearInterval(ticks));
-      ticks = setInterval(() => { if (readNow === now && !readHeld && !readRecording) atSpeed(new Audio(chimeUrl('tick'))).play().catch(() => {}); }, 3000);
-      words = settled;
     }
     try {
       if (item.kind === 'thinking' || item.kind === 'deploy') {
@@ -10904,7 +11050,14 @@
           for (let i = 1; i < body.pieces; i++) clips.push(['message', () => more(i), () => more(i + 1)]);
         } else clips.push(['message', body.url]);
       }
-      if (memo) clips.push(['memo', memo[1]]);
+      if (memo) {
+        clips.push(['memo', memo[1]]);
+        // "Slash clip huh" in a memo: the clip it became (services/clips.spoken_clips), heard after the memo.
+        for (const [, link] of (item.text || '').matchAll(/^\/clips [a-z0-9][a-z0-9_-]* (\S+)$/gm)) {
+          const yarn = link.match(/yarn-clip\/([0-9a-f-]{36})/);
+          clips.push(['clip', yarn ? () => fetch(`/api/yarn/${yarn[1]}/`).then(r => r.json()).then(j => j.url) : link]);
+        }
+      }
     } catch (err) {
       // Asking for its clip failed -- a phone between networks on a bike, a server busy: never dropped
       // as if it were heard (Justin, 20 Oct: a message that came while another was read was lost).
@@ -11006,6 +11159,11 @@
     const skip = document.getElementById('readSkip');
     skip.title = next ? `Skip to the next: ${shown(next.who) || 'a redeploy'}` : 'Skip this one (nothing after it yet)';
     skip.setAttribute('aria-label', skip.title);
+    const skipAll = document.getElementById('readSkipMood'), going = moodLeft();
+    skipAll.title = going.left ? `Skip everything left from ${(moods.find(m => m.slug === going.slug) || {}).title || going.slug}: ${going.left}`
+      : 'Skip everything left from this Mood (nothing to skip)';
+    skipAll.setAttribute('aria-label', skipAll.title);
+    skipAll.disabled = !going.left;
     const item = readNow && readNow.item;
     const where = item ? ((moods.find(m => m.slug === item.mood) || {}).title || item.mood) : '';
     const more = readQueue.length ? ` · ${readQueue.length} more` : '';
@@ -11033,6 +11191,7 @@
     holdRead(!readHeld);
   });
   document.getElementById('readSkip').addEventListener('click', skipClip);
+  document.getElementById('readSkipMood').addEventListener('click', skipMood);
   document.getElementById('readStop').addEventListener('click', () => setReadMode('off'));
   if ('mediaSession' in navigator) {
     const handle = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch (e) {} };
@@ -12338,7 +12497,8 @@
   // 🧭, one tap: a rising chime, and it listens for "go to jams". It stops itself a moment after they stop
   // talking -- or at five seconds, or at a second tap -- with a falling chime; the narrator says where
   // they'll be ("Now in pound jams.") and the page goes there. A name not caught leaves them where they
-  // are, and says so. Nothing is ever posted (views_auth.api_voice_go). Reading aloud waits meanwhile.
+  // are, and says so. Nothing is ever posted (views_auth.api_voice_go) but a clip asked for ("clip huh"). Reading
+  // aloud waits meanwhile.
   const goBtn = document.getElementById('goBtn');
   if (voiceOn && viewer && window.MediaRecorder && navigator.mediaDevices) goBtn.hidden = false;
   let going = null;  // {stop}, while it listens
@@ -12396,7 +12556,13 @@
           open(d.slug, true);
           if (!readNow) { readLast = null; orderReadQueue(); renderReadBar(); }
         }
-        if ('read' in d) {
+        if ('clip' in d) {
+          // "Clip huh": posted here, and its sound played to whoever asked, since their own posts aren't read to
+          // them (Justin, 10 Dec 2026: clips by voice). Not caught, the narrator says so.
+          showNote(d.clip ? `🎬 ${d.clip.name}` : `🧭 Didn't catch which clip${d.heard ? ` (heard “${d.heard}”)` : ''}.`, 6000);
+          if (d.clip) poll(false);
+          if (d.clip && d.clip.sound) await playThrough(d.clip.sound);
+        } else if ('read' in d) {
           // "Read back two messages ago in general": from there on, every Mood unless only that one was asked
           // for, in voice mode. It waits (recordingHold) until the narrator below has said so.
           if (d.read && d.read.from) {
@@ -12412,7 +12578,7 @@
         if (d.url) await playThrough(d.url);
       } catch (err) { showError('go by voice: ' + err.message); }
       finally {
-        goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone)';
+        goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “clip huh”';
         recordingHold(false);
       }
     });
@@ -12465,17 +12631,79 @@
     mainEl.inert = false;
     try { fn(); } finally { mainEl.inert = document.body.classList.contains('voice-mode'); }
   }
+  // The emergents here, each a pill above the pads (Justin, #ramp, 11 Dec 2026): its name moving as it works,
+  // 🔨 or 👀 for how, and 📌 if pinned -- everything you post here wakes it, no @ said (services/wake_pins.py).
+  let pinsHere = { slug: null, pinned: [] }, pinsAsking = null;
+  function loadPins(slug) {
+    if (!viewer || !slug || pinsAsking === slug) return;
+    pinsAsking = slug;
+    fetch(`/api/moods/${encodeURIComponent(slug)}/pins/`).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+      pinsAsking = null;
+      if (d && slug === current) { pinsHere = { slug, pinned: d.pinned || [] }; renderVoiceMode(); }
+    });
+  }
+  // First, 🗣 status: who's at work in every Mood, and how long, said aloud (Justin, #ramp, 11 Dec 2026).
+  const STATUS_PILL = '<button type="button" class="pill status" data-status="1" aria-label="Status: who is at work in every Mood, said aloud">🗣 status</button>';
+  function pillsIn(slug) {
+    const m = moods.find(x => x.slug === slug);
+    if (!m) return STATUS_PILL;
+    if (pinsHere.slug !== slug) { loadPins(slug); }
+    const pinned = pinsHere.slug === slug ? pinsHere.pinned : [];
+    const around = aroundIn(slug);
+    const agents = [...new Set([...(m.participants || []), ...around.names, ...pinned])].filter(n => human[n] === false).sort();
+    return STATUS_PILL + agents.map(n => `<button type="button" class="pill${pinned.includes(n) ? ' on' : ''}" data-pill="${esc(n)}" style="--who: ${agentColor(n)}"`
+      + ` aria-pressed="${pinned.includes(n)}" aria-label="${esc(shown(n))}${pinned.includes(n) ? ': pinned, every post of yours here wakes it; press to unpin' : ': press to pin, so every post of yours here wakes it'}">`
+      + nameSpan(n, around) + kitMark(n, around) + '</button>').join('');
+  }
+  async function togglePin(n) {
+    const slug = current, on = !(pinsHere.slug === slug && pinsHere.pinned.includes(n));
+    try {
+      const r = await fetch(`/api/moods/${encodeURIComponent(slug)}/pins/`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() }, body: JSON.stringify({ emergent: n, on }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || r.status);
+      pinsHere = { slug, pinned: d.pinned || [] };
+      announce(on ? `${shown(n)} pinned: everything you post here wakes it.` : `${shown(n)} unpinned.`);
+    } catch (err) { showError('pin: ' + err.message); }
+    renderVoiceMode();
+  }
+  // Heard over what's being read: reading holds, the narrator says who's at work, and reading goes on.
+  let statusAsking = false;
+  async function sayStatus() {
+    if (statusAsking) return;
+    statusAsking = true;
+    const recording = memoBtn.classList.contains('recording');
+    try {
+      const r = await fetch('/api/voice/status/?mood=' + encodeURIComponent(current || ''), { method: 'POST', headers: { 'X-CSRFToken': csrf() } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || r.status);
+      showNote('🗣 ' + d.said, 8000);
+      if (!recording) recordingHold(true);
+      await playThrough(d.url);
+    } catch (err) { showError('status: ' + err.message); }
+    finally {
+      statusAsking = false;
+      if (!recording && !memoBtn.classList.contains('recording')) recordingHold(false);
+    }
+  }
+  // Its own listener, apart from the pads': a pill is no pad (its data-pill or data-status, not data-v).
+  voiceMode.addEventListener('click', e => {
+    if (e.target.closest('[data-status]')) { sayStatus(); return; }
+    const pill = e.target.closest('[data-pill]');
+    if (pill) togglePin(pill.dataset.pill);
+  });
   function workBars() {  // the agents at work where one listens: here, or every Mood
     const out = [];
     if (readMode === 'everywhere') {
       for (const [slug, d] of Object.entries(liveData)) {
         for (const agent of d.busy_all || (d.busy ? [d.busy] : [])) {
           const m = moods.find(x => x.slug === slug);
-          out.push(`<b>${esc(shown(agent))}</b> at work · ${esc(m ? (m.thread_of ? '#' + m.slug : m.title || slug) : slug)}`);
+          const kit = ((d.activities || []).find(a => a.emergent === agent) || {}).tools;
+          out.push(`<b>${esc(shown(agent))}</b> at work${kit === 'full' ? ' 🔨' : kit === 'look' ? ' 👀' : ''} · ${esc(m ? (m.thread_of ? '#' + m.slug : m.title || slug) : slug)}`);
         }
       }
     } else {
-      for (const a of acts.filter(a => a.doing !== 'held')) out.push(`<b>${esc(shown(a.emergent))}</b> ${esc(a.doing)} · ${esc(elapsed(a.since))}`);
+      for (const a of acts.filter(a => a.doing !== 'held')) out.push(`<b>${esc(shown(a.emergent))}</b> ${esc(a.doing)}${a.tools === 'full' ? ' 🔨' : a.tools === 'look' ? ' 👀' : ''} · ${esc(elapsed(a.since))}`);
     }
     return out;
   }
@@ -12523,20 +12751,27 @@
       : readLastDone ? 'heard:' + (readLastDone.id || readLastDone.whenLabel || '') + ':' + readLabel(readLastDone) : '';
     if (pastBar && pastKey === renderVoiceMode.pastWas) pastBar = pastBar.replace('class="bar ', 'class="bar still ');
     else renderVoiceMode.pastWas = pastKey;
-    const bars = pastBar
+    const troubleBar = voiceTrouble ? `<div class="bar trouble"><span class="when">didn't work</span><span class="say">${esc(voiceTrouble.what)}: ${esc(voiceTrouble.why)}</span>`
+      + '<button type="button" class="report" data-trouble="report">tell magent</button>'
+      + '<button type="button" class="drop" data-trouble="drop" aria-label="Dismiss">✕</button></div>' : '';
+    const bars = troubleBar + pastBar
       + (now ? bar('now', readRecording ? 'held' : readHeld ? 'paused' : 'now', readLabel(now), -1) : '')
       + workBars().map(w => bar('work', 'at work', w, -1)).join('')
       + readQueue.slice(0, 6).map((item, i) => bar('', i === 0 && !now ? 'next' : 'then', readLabel(item), i)).join('')
       + (readQueue.length > 6 ? `<div class="where">+ ${readQueue.length - 6} more</div>` : '');
-    const recording = memoBtn.classList.contains('recording'), saving = memoBtn.classList.contains('busy');
+    const recording = memoBtn.classList.contains('recording'), saving = memoBtn.classList.contains('busy'),
+          opening = memoBtn.classList.contains('starting');
     const held = readHeld || readBlocked, every = readMode === 'everywhere', going = goBtn.classList.contains('listening');
     // Each pad: [what it shows, its small word, what a screen reader says, hot, disabled].
     const pads = {
       pause: [held ? '▶' : '⏸', held ? 'go on' : 'pause', held ? 'Go on reading' : 'Pause reading', false, false],
       skip: ['⏭', 'skip', 'Skip to the next', false, false],
+      skipmood: ['⏩', 'skip Mood', moodLeft().left ? `Skip everything left from this Mood: ${moodLeft().left}` : 'Skip everything left from this Mood', false,
+                 !moodLeft().left],
       go: ['🧭', 'go / read…', going ? 'Listening: go to a Mood, or read back from where' : 'Go to a Mood, or read back, by voice', going, false],
-      memo: ['🎙', recording ? 'stop' : saving ? 'saving' : 'record', recording ? 'Stop recording' : saving ? 'Saving the memo' : 'Record a voice memo',
-             recording, saving],
+      memo: ['🎙', recording ? 'stop' : saving ? 'saving' : opening ? 'opening…' : 'record',
+             recording ? 'Stop recording' : saving ? 'Saving the memo' : opening ? 'Opening the microphone' : 'Record a voice memo',
+             recording || opening, saving],
       // Send while recording or saving sends the memo once it's in (say: memoThenSend), as the composer's does
       // (Justin, 28 Oct: greyed out while recording, so a memo could only be sent from outside voice mode).
       send: ['➤', recording || saving ? 'send it' : 'send', recording || saving ? 'Send the memo' : 'Send', false,
@@ -12547,7 +12782,8 @@
     // Built once and then patched: redrawn whole every second (an agent's clock), the button one was on was
     // thrown away, and the focus with it.
     if (!voiceMode.querySelector('.pads')) {
-      voiceMode.innerHTML = '<h2 class="sr-only">Voice mode</h2><div class="where" aria-live="polite"></div><div class="bars"></div><div class="pads">'
+      voiceMode.innerHTML = '<h2 class="sr-only">Voice mode</h2><div class="where" aria-live="polite"></div><div class="bars"></div>'
+        + '<div class="pills" role="group" aria-label="Emergents here: pin one to wake it on everything you post"></div><div class="pads">'
         + Object.keys(pads).map(v => `<button type="button" data-v="${v}"></button>`).join('')
         + '</div><button type="button" class="leave" data-v="leave">leave voice mode</button>';
     }
@@ -12563,6 +12799,12 @@
       barsEl.innerHTML = barsHtml;
       if (on) (key && barsEl.querySelector(key) || voiceMode.querySelector('.pads button:not(:disabled)'))?.focus();
     }
+    const pillsEl = voiceMode.querySelector('.pills'), pillsHtml = pillsIn(current);
+    if (pillsEl.innerHTML !== pillsHtml) {
+      const on = pillsEl.contains(document.activeElement) ? document.activeElement.dataset.pill : null;
+      pillsEl.innerHTML = pillsHtml;
+      if (on) pillsEl.querySelector(`[data-pill="${CSS.escape(on)}"]`)?.focus();
+    }
     for (const [v, [glyph, word, label, hot, disabled]] of Object.entries(pads)) {
       const btn = voiceMode.querySelector(`.pads [data-v="${v}"]`);
       const inner = `${glyph}<small>${word}</small>`;
@@ -12572,12 +12814,58 @@
       if (btn.disabled !== disabled) btn.disabled = disabled;
     }
   }
+  // A pad acts when a finger comes up on it, however it wandered or lingered on the way (Justin, #ramp, 11 Dec
+  // 2026, driving: "a lot of times I touch them... they turn blue for a moment... but then they don't actually
+  // kick on", the microphone, send and the compass alike). A click is the browser's own judgement of a tap, and
+  // a thumb that slides a few pixels or rests a moment too long is no tap to it: the pad lit, and nothing
+  // happened. So the press is read from the pointer, and the browser's click for the same press, where it does
+  // come, is let go by. A keyboard's press, or a screen reader's, is still a click and nothing else.
+  function onPad(rect, x, y, slack = 12) {
+    return x >= rect.left - slack && x <= rect.right + slack && y >= rect.top - slack && y <= rect.bottom + slack;
+  }
+  // And heard: one short tick, made here as the chimes are, on any phone that will sound at all (Justin, 18:50Z:
+  // "any way I can know that I successfully pressed the button").
+  function padTick() {
+    const ctx = sound();
+    if (!ctx) return false;
+    const at = ctx.currentTime, osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = 'square'; osc.frequency.value = 1400;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.12, at + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.045);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(at); osc.stop(at + 0.06);
+    return true;
+  }
+  let padDown = null, padActed = 0;
+  function padPointer(kind, e, now = Date.now()) {
+    if (kind === 'down') {
+      const btn = e.target.closest('.pads button');
+      padDown = btn && !btn.disabled ? { btn, id: e.pointerId } : null;
+      return false;
+    }
+    const down = padDown;
+    padDown = null;
+    if (kind !== 'up' || !down || down.id !== e.pointerId || down.btn.disabled) return false;
+    if (!onPad(down.btn.getBoundingClientRect(), e.clientX, e.clientY)) return false;  // slid right off it: let go
+    padActed = now;
+    if (navigator.vibrate) navigator.vibrate(25);  // felt, where the phone can: the press took, eyes on the road
+    padTick();
+    down.btn.click();
+    return true;
+  }
+  voiceMode.addEventListener('pointerdown', e => padPointer('down', e));
+  voiceMode.addEventListener('pointerup', e => padPointer('up', e));
+  voiceMode.addEventListener('pointercancel', e => padPointer('cancel', e));
   voiceMode.addEventListener('click', e => {
+    // The browser's own click for a press padPointer has already taken: once is enough.
+    if (e.isTrusted && Date.now() - padActed < 700 && e.target.closest('.pads button')) return;
     const drop = e.target.closest('.drop[data-i]');
     if (drop) { readQueue.splice(+drop.dataset.i, 1); saveReadPlace(); renderReadBar(); return; }
     const v = e.target.closest('[data-v]')?.dataset.v;
     if (v === 'pause') pressUnder(() => readPause.click());
     else if (v === 'skip') skipClip();
+    else if (v === 'skipmood') skipMood();
     else if (v === 'go') pressUnder(() => goBtn.click());
     else if (v === 'memo') pressUnder(() => memoBtn.click());
     else if (v === 'again') { const link = voicePending?.memoLink; memoClearDraft(link); pressUnder(() => memoBtn.click()); }

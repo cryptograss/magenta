@@ -2044,3 +2044,24 @@ class DeployNeed(models.Model):
     def __str__(self):
         what = f'{self.repo}:{self.branch}' if self.branch else (self.reason[:60] or self.commit[:12])
         return f"{self.server} needs a deploy: {what}{' (cleared)' if self.cleared_at else ''}"
+
+
+class WakePin(models.Model):
+    """
+    One press of an emergent's pill in voice mode: from now, everything `person` posts in `mood` wakes
+    `emergent`, as an @mention of it would (with its tools, if their mention would give them), until pressed
+    again or `until` (Justin, #ramp, 11 Dec 2026, driving: memos heard as "at magenta" woke nobody with tools;
+    "leave it on for a whole session"). Rows are only added: the newest for a (person, mood, emergent) is in
+    force, and the rest say when each was on (services/wake_pins.py), so a post is judged by its own moment.
+    """
+
+    person = models.CharField(max_length=64)
+    mood = models.CharField(max_length=120)
+    emergent = models.CharField(max_length=64)
+    on = models.BooleanField()
+    until = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'wake_pins'
+        indexes = [models.Index(fields=['emergent', 'created_at'])]
