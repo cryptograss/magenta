@@ -342,6 +342,13 @@
                     background: var(--panel); border: 1px solid var(--line); font-size: 18px; line-height: 1.3; }
   #voiceMode .bar .when { flex: none; width: 3.4em; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   #voiceMode .bar .say { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #voiceMode .bar.trouble { border-color: var(--err, #c0392b); }
+  #voiceMode .bar.trouble .when { color: var(--err, #c0392b); }
+  #voiceMode .bar.trouble { flex-wrap: wrap; }
+  #voiceMode .bar.trouble .say { -webkit-line-clamp: 6; font-size: 17px; }  /* why, in full: it's what they'd tell us */
+  #voiceMode .bar .report { flex: none; font: inherit; font-size: 15px; border: 1px solid var(--line); border-radius: 10px;
+                            background: var(--panel); color: var(--ink); padding: 8px 10px; cursor: pointer; }
+  #composer #memoBtn.starting { opacity: .6; }
   #voiceMode .bar.past { opacity: 0.8; font-size: 16px; animation: voiceSlideIn 0.25s ease-out; }
   #voiceMode .bar.now { border: 2px solid var(--accent); background: var(--accent-soft, var(--panel)); font-size: 20px; box-shadow: 0 0 0 1px var(--accent); }
   #voiceMode .bar.now .when { color: var(--accent); font-weight: 700; }
@@ -10191,16 +10198,78 @@
     return new Blob([out], { type: 'audio/wav' });
   }
   function alertDrop() { try { new Audio(chimeUrl('drop')).play().catch(() => {}); } catch (e) {} }
+  // A press that took, heard: the soft tick the reader makes while words are fetched (Justin, 11 Dec: "a little
+  // tick sound will help").
+  function playTick() { try { atSpeed(new Audio(chimeUrl('tick'))).play().catch(() => {}); } catch (e) {} }
+  // Something pressed that didn't work, in voice mode where an error under the box can't be seen: a line at the
+  // top of what's heard, the drop chime, and a button to tell magent, with what went wrong (Justin, 11 Dec:
+  // "some way to indicate to the user that their touch didn't work ... a way ... the user can report it").
+  let voiceTrouble = null;  // {what, why, at}
+  function troubleSaid(what, why) {
+    voiceTrouble = { what, why: String(why || 'no reason given').slice(0, 300), at: new Date().toISOString() };
+    alertDrop();
+    announce(`${what} didn't work: ${voiceTrouble.why}`);
+    renderVoiceMode();
+  }
+  async function reportTrouble() {
+    const t = voiceTrouble;
+    if (!t || !current) return;
+    voiceTrouble = null; renderVoiceMode();
+    const browser = (navigator.userAgent.match(/(iPhone|iPad|Android)[^;)]*|Firefox\/\S+|Chrome\/\S+|Version\/\S+ (?:Mobile\/\S+ )?Safari/) || [''])[0];
+    const text = `🐞 In voice mode, ${t.what.toLowerCase()} didn't work at ${t.at.slice(11, 19)}Z: ${t.why}`
+      + `${browser ? ` (${browser})` : ''}. @magent, can you look?`;
+    try {
+      const r = await fetch('/api/moods/' + encodeURIComponent(current) + '/say/', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() }, body: JSON.stringify({ text }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+      announce('Told magent.'); playTick();
+    } catch (err) { troubleSaid('Telling magent', err.message); }
+  }
+  document.getElementById('voiceMode').addEventListener('click', e => {
+    const b = e.target.closest('[data-trouble]');
+    if (!b) return;
+    if (b.dataset.trouble === 'report') reportTrouble();
+    else { voiceTrouble = null; renderVoiceMode(); }
+  });
   if (voiceOn && viewer && window.MediaRecorder && navigator.mediaDevices) memoBtn.hidden = false;
   const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  // Pressed, the microphone takes a moment to open (getUserMedia: a second or two on a phone, longer while another
+  // app holds the sound), and nothing showed it meanwhile. A press that looked like it hadn't taken was pressed
+  // again: two recordings began, the first was lost track of, and its clock went on writing "■ 0:42" on the button
+  // after the memo was sent, and could stop a later recording (Justin, #interfaces, 11 Dec 2026, driving: "I still
+  // see the record button highlighted, but I've clicked send several times"; "some kind of an intermediate step to
+  // indicate to the user that they have successfully pressed the button"). Now a press ticks and says "opening…"
+  // at once, a second press meanwhile is let go by, and a microphone that won't open in MIC_OPEN_S says so.
+  const MIC_OPEN_S = 8;
+  let memoStarting = false;
+  function micOpen() {
+    return new Promise((resolve, reject) => {
+      let late = false;
+      const timer = setTimeout(() => { late = true; reject(new Error(`it didn't open in ${MIC_OPEN_S} seconds. Is another app using it?`)); }, MIC_OPEN_S * 1000);
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+        clearTimeout(timer);
+        if (late) stream.getTracks().forEach(t => t.stop());  // given up on: closed, not left listening
+        else resolve(stream);
+      }, err => { clearTimeout(timer); if (!late) reject(err); });
+    });
+  }
   memoBtn.addEventListener('click', async () => {
     if (recorder) { recorder.stop(); return; }
+    if (memoStarting) return;  // the first press is opening the microphone: once is enough
+    memoStarting = true;
+    memoBtn.classList.add('starting');
+    playTick();
+    voiceTrouble = null;
+    renderVoiceMode();
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch (e) { showError('microphone: ' + e.message); return; }
+    try { stream = await micOpen(); }
+    catch (e) { showError('microphone: ' + e.message); troubleSaid('The microphone', e.message); return; }
+    finally { memoStarting = false; memoBtn.classList.remove('starting'); renderVoiceMode(); }
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
     recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const rec = recorder;  // this recording's own: its clock and its quiet-watch touch nothing else
+    let timer = null;
     const chunks = [], started = Date.now();
     memoStarted = started;
     const mic = micWatch(stream);
@@ -10208,7 +10277,7 @@
     recorder.addEventListener('dataavailable', e => { if (e.data.size) chunks.push(e.data); });
     recorder.addEventListener('error', () => { if (!alerted) { alerted = true; alertDrop(); } });
     recorder.addEventListener('stop', async () => {
-      clearInterval(memoTimer);
+      clearInterval(timer);
       sendTyping(false);
       recordingHold(false);
       mic.close();
@@ -10285,7 +10354,7 @@
     try { recorder.start(1000); }
     catch (e) {  // a microphone that can't be recorded: nothing under way, nothing for Send to wait on
       recorder = null; stream.getTracks().forEach(t => t.stop());
-      showError('voice memo: ' + e.message); return;
+      showError('voice memo: ' + e.message); troubleSaid('Recording', e.message); return;
     }
     voicePending = { state: 'recording', seconds: 0, pct: 0, who: viewer, mood: current };
     renderVoiceMode();
@@ -10297,14 +10366,15 @@
     showDiscard();
     sendTyping(true, 'recording');  // others see it, as they see typing (Justin, 28 Oct)
     let recordingSaid = Date.now();
-    memoTimer = setInterval(() => {
+    timer = memoTimer = setInterval(() => {
+      if (recorder !== rec) { clearInterval(timer); return; }  // not the one recording now: nothing of its to show
       const s = (Date.now() - started) / 1000;
       if (Date.now() - recordingSaid > 3000) { recordingSaid = Date.now(); sendTyping(true, 'recording'); }
       memoBtn.textContent = '■ ' + clock(s);
       if (voicePending && voicePending.state === 'recording') { voicePending.seconds = s; renderVoiceMode(); }
-      if (s >= MEMO_MAX_S && recorder) { alerted = true; alertDrop(); recorder.stop(); }
-      const since = recorder ? mic.quietSince() : null;
-      if (since !== null && recorder) { wentQuiet = Math.max(0, (since - started) / 1000); alerted = true; alertDrop(); recorder.stop(); }
+      if (s >= MEMO_MAX_S) { alerted = true; alertDrop(); rec.stop(); return; }
+      const since = mic.quietSince();
+      if (since !== null) { wentQuiet = Math.max(0, (since - started) / 1000); alerted = true; alertDrop(); rec.stop(); }
     }, 500);
   });
 
@@ -12635,12 +12705,16 @@
       : readLastDone ? 'heard:' + (readLastDone.id || readLastDone.whenLabel || '') + ':' + readLabel(readLastDone) : '';
     if (pastBar && pastKey === renderVoiceMode.pastWas) pastBar = pastBar.replace('class="bar ', 'class="bar still ');
     else renderVoiceMode.pastWas = pastKey;
-    const bars = pastBar
+    const troubleBar = voiceTrouble ? `<div class="bar trouble"><span class="when">didn't work</span><span class="say">${esc(voiceTrouble.what)}: ${esc(voiceTrouble.why)}</span>`
+      + '<button type="button" class="report" data-trouble="report">tell magent</button>'
+      + '<button type="button" class="drop" data-trouble="drop" aria-label="Dismiss">✕</button></div>' : '';
+    const bars = troubleBar + pastBar
       + (now ? bar('now', readRecording ? 'held' : readHeld ? 'paused' : 'now', readLabel(now), -1) : '')
       + workBars().map(w => bar('work', 'at work', w, -1)).join('')
       + readQueue.slice(0, 6).map((item, i) => bar('', i === 0 && !now ? 'next' : 'then', readLabel(item), i)).join('')
       + (readQueue.length > 6 ? `<div class="where">+ ${readQueue.length - 6} more</div>` : '');
-    const recording = memoBtn.classList.contains('recording'), saving = memoBtn.classList.contains('busy');
+    const recording = memoBtn.classList.contains('recording'), saving = memoBtn.classList.contains('busy'),
+          opening = memoBtn.classList.contains('starting');
     const held = readHeld || readBlocked, every = readMode === 'everywhere', going = goBtn.classList.contains('listening');
     // Each pad: [what it shows, its small word, what a screen reader says, hot, disabled].
     const pads = {
@@ -12649,8 +12723,9 @@
       skipmood: ['⏩', 'skip Mood', moodLeft().left ? `Skip everything left from this Mood: ${moodLeft().left}` : 'Skip everything left from this Mood', false,
                  !moodLeft().left],
       go: ['🧭', 'go / read…', going ? 'Listening: go to a Mood, or read back from where' : 'Go to a Mood, or read back, by voice', going, false],
-      memo: ['🎙', recording ? 'stop' : saving ? 'saving' : 'record', recording ? 'Stop recording' : saving ? 'Saving the memo' : 'Record a voice memo',
-             recording, saving],
+      memo: ['🎙', recording ? 'stop' : saving ? 'saving' : opening ? 'opening…' : 'record',
+             recording ? 'Stop recording' : saving ? 'Saving the memo' : opening ? 'Opening the microphone' : 'Record a voice memo',
+             recording || opening, saving],
       // Send while recording or saving sends the memo once it's in (say: memoThenSend), as the composer's does
       // (Justin, 28 Oct: greyed out while recording, so a memo could only be sent from outside voice mode).
       send: ['➤', recording || saving ? 'send it' : 'send', recording || saving ? 'Send the memo' : 'Send', false,
