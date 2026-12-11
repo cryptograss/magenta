@@ -10207,6 +10207,11 @@
   let voiceTrouble = null;  // {what, why, at}
   function troubleSaid(what, why) {
     voiceTrouble = { what, why: String(why || 'no reason given').slice(0, 300), at: new Date().toISOString() };
+    // Told to the server at once, with no press (Justin, #ramp, 11 Dec 2026): a "failed" heard row, as a clip
+    // that won't play is, so what went wrong on the road can be read afterwards.
+    fetch('/api/voice/heard/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+      body: JSON.stringify({ mood: current || '', message: '', clip: 'trouble', outcome: 'failed',
+                             error: `${what}: ${voiceTrouble.why}`.slice(0, 300), hidden: document.hidden }) }).catch(() => {});
     alertDrop();
     announce(`${what} didn't work: ${voiceTrouble.why}`);
     renderVoiceMode();
@@ -10258,7 +10263,7 @@
     if (memoStarting) return;  // the first press is opening the microphone: once is enough
     memoStarting = true;
     memoBtn.classList.add('starting');
-    playTick();
+    if (Date.now() - padActed > 700) playTick();  // a voice-mode pad has ticked for this press already
     voiceTrouble = null;
     renderVoiceMode();
     let stream;
@@ -10708,6 +10713,7 @@
       .sort((a, b) => new Date(a.at) - new Date(b.at));
     for (const e of fresh) { readHeard.add(e.id); readQueue.push(e); }
     if (fresh.length) orderReadQueue();
+    if (fresh.some(said) && readHeld && readHeldWhy === 'another app is playing') waitingChime();
     if (readRecording) prefetchNext();  // came while recording: ready for when it stops
     if (fresh.length) saveReadPlace();
     // Next time from a minute before the newest: a clock a little off misses nothing, and ids keep it once.
@@ -10770,14 +10776,19 @@
   // heard in pieces over Justin's audiobook. So: taken from it again within a short while of its going on, twice
   // running, it stops taking it back. Reading holds where it is, with what comes meanwhile queued, until ▶ (on
   // the page, in voice mode, or wherever the phone shows what's playing), and says why.
-  const TAKEN_BACK_WITHIN_MS = 30000;  // paused again this soon after going on: something else is playing
+  // Maps' directions pause it too, a few seconds each, and in town they come close together: three within 30 s
+  // of going on held the reading for good, and long silences followed that no gap explained (Justin, #ramp, 11
+  // Dec 2026, driving with Maps on). An audiobook takes the sound back within seconds, every time; directions,
+  // seldom that fast. So only quick take-backs count, and it takes four in a row.
+  const TAKEN_BACK_WITHIN_MS = 15000;  // paused again this soon after going on: something else is playing
+  const TAKEN_BACK_TIMES = 3;          // ...this many times running, after the first: it wants the sound for good
   let pausedAt = 0, resumedAt = 0, takenBack = 0, readHeldWhy = '';
   reader.addEventListener('pause', () => {
     if (reader.ended || !clipDone || !readNow || readNow.skipped || readHeld || readRecording || readMode === 'off') return;
     pausedAt = Date.now();
     readReport(readNow.item, 'message', 'paused');
     takenBack = resumedAt && pausedAt - resumedAt < TAKEN_BACK_WITHIN_MS ? takenBack + 1 : 0;
-    if (takenBack >= 2) {
+    if (takenBack >= TAKEN_BACK_TIMES) {
       pausedAt = 0; resumedAt = 0; takenBack = 0;
       readReport(readNow.item, 'message', 'yielded');
       readHeldWhy = 'another app is playing';
@@ -10824,6 +10835,22 @@
     else if (readNow && readNow.item.mood === slug) skipClip();
     else renderReadBar();
     return left;
+  }
+  // Held beside an audiobook: something new to hear is one short chime, a minute apart at most, played as a
+  // passing sound that lowers the other app's for a moment rather than taking it (Safari's audioSession
+  // 'transient', where the browser has it). ▶ reads what waits, in order, from where it stopped; the falling
+  // chime says when it's all heard (Justin, #ramp, 11 Dec 2026).
+  let waitingChimedAt = 0;
+  function waitingChime() {
+    if (Date.now() - waitingChimedAt < 60000) return;
+    waitingChimedAt = Date.now();
+    const session = navigator.audioSession, was = session && session.type;
+    try { if (session) session.type = 'transient'; } catch (e) {}
+    const a = new Audio(chimeUrl('in'));
+    const back = () => { try { if (session) session.type = was || 'auto'; } catch (e) {} };
+    a.onended = back; a.onerror = back;
+    a.play().catch(back);
+    announce(`Something new waits: ${readQueue.length} to hear. Press play to go on.`);
   }
   function holdRead(hold) {
     readHeld = hold;
@@ -10967,6 +10994,15 @@
     let words = null;
     if (!memo && item.kind !== 'thinking' && item.kind !== 'deploy') {
       words = early ? early.words : speakFetch(item, {});
+      // Ticking from the chime on, the narrator's line included: fetched, it could take fifteen seconds with
+      // nothing heard (Justin, #ramp, 11 Dec 2026, driving: "a chime, then no ticks for about fifteen seconds").
+      // Not over anything playing: only into silence.
+      let ticks = null;
+      const settled = words.finally(() => clearInterval(ticks));
+      ticks = setInterval(() => {
+        if (readNow === now && !readHeld && !readRecording && reader.paused) atSpeed(new Audio(chimeUrl('tick'))).play().catch(() => {});
+      }, 3000);
+      words = settled;
       if (intro) try {
         // check: a message with nothing to say aloud (a picture alone) answers so, and is passed over before
         // its narrator is heard saying "Magent says:" to nothing (Justin, 8 Nov).
@@ -10979,10 +11015,6 @@
         }
       } catch (e) {}
       else if (chimed) await chimed;
-      let ticks = null;
-      const settled = words.finally(() => clearInterval(ticks));
-      ticks = setInterval(() => { if (readNow === now && !readHeld && !readRecording) atSpeed(new Audio(chimeUrl('tick'))).play().catch(() => {}); }, 3000);
-      words = settled;
     }
     try {
       if (item.kind === 'thinking' || item.kind === 'deploy') {
