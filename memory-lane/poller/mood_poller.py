@@ -1054,7 +1054,7 @@ def harness_new_opening(slug, was, now, instructions=True, texts=None):
 # brought in by another agent's handoff, or a task started for the agent
 # (memory-lane services/tasks.py). None is owed a wait, and only a wake
 # that carried one answers it.
-UNLISTENED = ('web', 'handoff', 'task')
+UNLISTENED = ('web', 'handoff', 'task', 'trouble')
 
 
 def signed_in_with_key(turn):
@@ -2943,6 +2943,8 @@ class MoodPoller:
     def prompt(self, slug, owed, full=False, again=()):
         if all(t.get('via') == 'web' for t in owed):
             why = 'this was posted from the web, where no session is listening.'
+        elif all(t.get('via') == 'trouble' for t in owed):
+            why = "voice mode reported a failure here; nobody typed this (memory-lane services/voice_trouble.py)."
         elif all(t.get('via') == 'task' for t in owed):
             why = 'one of your tasks was started here (memory-lane services/tasks.py).'
         elif all(t.get('via') in UNLISTENED and t.get('sender') == self.agent for t in owed):

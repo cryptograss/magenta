@@ -1576,7 +1576,8 @@ def api_mentions(request, name):
         limit = 50
 
     from django.db.models import Q
-    from .services import handoff, tasks, tiding_links
+    from .services import handoff, tasks, tiding_links, voice_trouble
+    from .services.voice import SOURCE as voice_source
 
     names = known_names()
     is_agent = not ThinkingEntity.objects.get(name=name).is_biological_human
@@ -1587,7 +1588,9 @@ def api_mentions(request, name):
         # a task started for it (services/tasks.py).
         .filter(~Q(sender_id__in=MACHINERY_SENDERS) | Q(source_file__in=(handoff.SOURCE, tasks.SOURCE))
                 # So is a comment on Tidings that asks an agent by name: its line in the link's Mood wakes it.
-                | Q(source_file=tiding_links.COMMENT_SOURCE))
+                | Q(source_file=tiding_links.COMMENT_SOURCE)
+                # And a failure voice mode told the server of: it wakes magent where it happened (voice_trouble).
+                | Q(source_file=voice_source, content__type='trouble'))
         .select_related('sender')
         .order_by('-created_at')
     )
@@ -1610,6 +1613,13 @@ def api_mentions(request, name):
             continue
         if msg.source_file == tasks.SOURCE:
             turn = tasks.mention(msg, name) if is_agent else None
+            if turn:
+                found.append({'mood': msg.mood_slug, 'turn': turn})
+                if len(found) >= limit:
+                    break
+            continue
+        if msg.source_file == voice_source:
+            turn = voice_trouble.mention(msg, name) if is_agent else None
             if turn:
                 found.append({'mood': msg.mood_slug, 'turn': turn})
                 if len(found) >= limit:

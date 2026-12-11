@@ -1827,10 +1827,20 @@ def api_voice_heard(request):
     mood = Mood.by_slug(str(body.get('mood') or ''))
     if mood is None or outcome not in HEARD_OUTCOMES:
         return JsonResponse({'error': f'a Mood, and an outcome of {", ".join(HEARD_OUTCOMES)}'}, status=400)
+    error = redact(str(body.get('error') or ''))[0][:300]
+    doing, button = redact(str(body.get('doing') or ''))[0][:600], str(body.get('button') or '')[:20]
     voice.record(mood, 'heard', device.entity_id, message=str(body.get('message') or '')[:40], clip=clip,
-                 outcome=outcome, error=redact(str(body.get('error') or ''))[0][:200], hidden=bool(body.get('hidden')),
-                 device=device.label[:60], **_heard_how(body))
-    return JsonResponse({'kept': True}, status=201)
+                 outcome=outcome, error=error[:200], hidden=bool(body.get('hidden')),
+                 device=device.label[:60], **_heard_how(body), **({'doing': doing} if doing else {}),
+                 **({'button': button} if button else {}))
+    woke = False
+    if clip == 'trouble' and outcome == 'failed':
+        # What went wrong in voice mode wakes magent here, once in a few minutes (services/voice_trouble.py).
+        from .services import voice_trouble
+        what, _, why = error.partition(': ')
+        woke = voice_trouble.report(mood, device.entity_id, device.tier, what or 'Something', why or error,
+                                    doing=doing, button=button, at=str(body.get('at') or '')) is not None
+    return JsonResponse({'kept': True, **({'woke': voice_trouble.TROUBLE_FOR} if woke else {})}, status=201)
 
 
 @require_POST
@@ -2153,7 +2163,9 @@ def api_voice_listening(request):
 def _heard_how(body):
     """How fast a clip was played and the pace it was taken to have, if the page said: numbers, or nothing."""
     out = {}
-    for key, low, high in (('rate', 0.25, 4.0), ('pace', 0, 600)):
+    # waited: seconds from the chime to the first sound of it (Justin, 11 Dec: "why is it taking the narrator three
+    # or five seconds?").
+    for key, low, high in (('rate', 0.25, 4.0), ('pace', 0, 600), ('waited', 0, 600)):
         try:
             value = float(body.get(key))
         except (TypeError, ValueError):

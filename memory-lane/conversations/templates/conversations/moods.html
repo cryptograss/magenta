@@ -331,7 +331,7 @@
   #voiceMode { position: fixed; inset: 41px 0 0 0; z-index: 30; background: var(--bg); display: none; flex-direction: column;
                gap: 10px; padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); overflow-y: auto; }
   body.voice-mode #voiceMode { display: flex; }
-  #voiceMode .where { font-size: 14px; color: var(--muted); text-align: center; }
+  #voiceMode .where { font-size: 17px; color: var(--muted); text-align: center; }
   #voiceMode .where b { color: var(--ink); }
   @keyframes voiceSlideIn {
     from { opacity: 0; transform: translateY(-8px); }
@@ -340,7 +340,7 @@
   #voiceMode .bars { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   #voiceMode .bar { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 10px 14px; border-radius: 14px;
                     background: var(--panel); border: 1px solid var(--line); font-size: 18px; line-height: 1.3; }
-  #voiceMode .bar .when { flex: none; width: 3.4em; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  #voiceMode .bar .when { flex: none; width: 3.6em; font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   #voiceMode .bar .say { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   #voiceMode .bar.trouble { border-color: var(--err, #c0392b); }
   #voiceMode .bar.trouble .when { color: var(--err, #c0392b); }
@@ -365,7 +365,7 @@
   #voiceMode .pads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }  /* seven pads: four and three */
   #voiceMode .pads button { font: inherit; font-size: 26px; min-height: 76px; border-radius: 16px; border: 1px solid var(--line);
                             background: var(--panel); color: var(--ink); cursor: pointer; }
-  #voiceMode .pads button small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  #voiceMode .pads button small { display: block; font-size: 15px; color: var(--muted); margin-top: 2px; }
   /* A pill for each emergent here, above the pads (Justin, #ramp, 11 Dec 2026): its name moving as it does in the
      Moods list while it works, a little bigger, 🔨 or 👀 for a turn with its tools or one only looking. Pressed, it's
      pinned: everything you post here wakes it, no @ said (services/wake_pins.py). */
@@ -374,15 +374,15 @@
   #voiceMode .pill { font: inherit; font-size: 17px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line);
                      background: var(--panel); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
   #voiceMode .pill.on { border: 2px solid var(--who, var(--accent)); color: var(--ink); background: var(--hover); padding: 5px 13px; }
-  #voiceMode .pill.on::after { content: '📌'; font-size: 13px; }
-  #voiceMode .pill .kit { font-size: 14px; }
+  #voiceMode .pill.on::after { content: '📌'; font-size: 16px; }
+  #voiceMode .pill .kit { font-size: 16px; }
   #voiceMode .pill.status { color: var(--ink); }
   #voiceMode .pads button.hot { background: var(--accent); color: #fff; border-color: transparent; }
   #voiceMode .pads button.hot small { color: #fff; }
   #voiceMode .pads button:disabled { opacity: .4; }
   #voiceMode .pads button { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #voiceMode button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  #voiceMode .leave { font: inherit; font-size: 14px; border: 0; background: none; color: var(--muted); padding: 10px; cursor: pointer; }
+  #voiceMode .leave { font: inherit; font-size: 17px; border: 0; background: none; color: var(--muted); padding: 10px; cursor: pointer; }
   #readBar #voiceModeBtn { font-size: 14px; }
   #readBar .what { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #readBar button { font: inherit; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--ink);
@@ -3676,7 +3676,10 @@
   // so they sound wherever reading does, a locked phone too.
   const CHIME_NOTES = { in: [[880, .07], [1318.5, .12]], end: [[1318.5, .1], [987.8, .1], [659.3, .22]],
                         drop: [[587.3, .13], [415.3, .15], [587.3, .13], [415.3, .26]],
-                        tick: [[1760, .035]] };  // "still coming": the tiniest sound (Justin, 28 Oct)
+                        tick: [[1760, .035]],  // "still coming": the tiniest sound (Justin, 28 Oct)
+                        // "Another app has the sound, so I'm waiting": low, two notes falling, unlike any other
+                        // (Justin, #ramp, 11 Dec 2026: "more ticks and less understanding").
+                        held: [[329.6, .16], [246.9, .3]] };
   const CHIME_GAIN = { tick: .07, drop: .48 };
   const chimeUrls = {};
   function chimeUrl(kind) {
@@ -9203,6 +9206,11 @@
   // A .keep note stays where the others are swept: it holds something still to be done ("Write in
   // its words") or something the box didn't take, and neither is old news just because a word was typed.
   function showError(message) {
+    // In voice mode the box is hidden and its errors with it: said aloud and told magent instead (troubleSaid).
+    if (document.body.classList.contains('voice-mode')) {
+      const [what, ...why] = String(message).split(': ');
+      troubleSaid(why.length ? what.charAt(0).toUpperCase() + what.slice(1) : 'Something', why.length ? why.join(': ') : message);
+    }
     document.querySelectorAll('#composer .err, #composer .note:not(.keep), dialog > .err').forEach(el => el.remove());
     // Said in the box open over the page, if one is: the composer is dimmed behind it.
     (document.querySelector('dialog:modal') || composer).insertAdjacentHTML('beforeend', `<span class="err">${esc(message)}</span>`);
@@ -10205,13 +10213,51 @@
   // top of what's heard, the drop chime, and a button to tell magent, with what went wrong (Justin, 11 Dec:
   // "some way to indicate to the user that their touch didn't work ... a way ... the user can report it").
   let voiceTrouble = null;  // {what, why, at}
+  // The last thing pressed in voice mode, for a failure's report: which, and when.
+  let lastPress = null;
+  ['pointerdown', 'click'].forEach(kind => document.getElementById('voiceMode').addEventListener(kind, e => {
+    const b = e.target.closest && e.target.closest('[data-v], [data-pill], [data-status], [data-trouble]');
+    if (b) lastPress = { what: b.dataset.v || (b.dataset.pill ? 'pill ' + b.dataset.pill : b.dataset.status ? 'status' : 'trouble'), at: Date.now() };
+  }, true));
+  ['memoBtn', 'goBtn'].forEach(id => document.getElementById(id)?.addEventListener('pointerdown', () => {
+    if (!lastPress || Date.now() - lastPress.at > 1000) lastPress = { what: id === 'memoBtn' ? 'memo' : 'go', at: Date.now() };
+  }, true));
+  // What the app was doing, in a line: what a failure's report carries.
+  function appState() {
+    try { return appStateNow(); } catch (e) { return `unknown (${e.message})`; }  // asked before the page is all set up
+  }
+  function appStateNow() {
+    const bits = [`reading ${readMode}`];
+    if (readNow) bits.push(`reading ${shown(readNow.item.who) || readNow.item.kind} in #${readNow.item.mood}`);
+    if (readQueue.length) bits.push(`${readQueue.length} queued`);
+    if (readHeld) bits.push(`held${readHeldWhy ? ' (' + readHeldWhy + ')' : ''}`);
+    if (readBlocked) bits.push(`stuck: ${readWhy}`);
+    if (readRecording) bits.push('reading held for recording');
+    if (recorder) bits.push(`recording (${recorder.state})`);
+    if (memoStarting) bits.push('opening the microphone');
+    if (memoSaving) bits.push('saving a memo');
+    if (voicePending) bits.push(`memo ${voicePending.state}`);
+    if (goBtn.classList.contains('listening')) bits.push('🧭 listening');
+    if (document.hidden) bits.push('page in the background');
+    if (!navigator.onLine) bits.push('offline');
+    bits.push(`in #${current}`);
+    return bits.join('; ');
+  }
+  // Said aloud as well as shown: the browser's own voice, at once, with no server to wait for.
+  function sayAloud(text) {
+    try { if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } catch (e) {}
+  }
   function troubleSaid(what, why) {
     voiceTrouble = { what, why: String(why || 'no reason given').slice(0, 300), at: new Date().toISOString() };
+    const pressed = lastPress && Date.now() - lastPress.at < 15000 ? lastPress.what : '';
+    sayAloud(`${what} didn't work. ${voiceTrouble.why}`);
     // Told to the server at once, with no press (Justin, #ramp, 11 Dec 2026): a "failed" heard row, as a clip
     // that won't play is, so what went wrong on the road can be read afterwards.
     fetch('/api/voice/heard/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
       body: JSON.stringify({ mood: current || '', message: '', clip: 'trouble', outcome: 'failed',
-                             error: `${what}: ${voiceTrouble.why}`.slice(0, 300), hidden: document.hidden }) }).catch(() => {});
+                             error: `${what}: ${voiceTrouble.why}`.slice(0, 300), hidden: document.hidden,
+                             doing: appState(), button: pressed, at: voiceTrouble.at }) })
+      .then(r => r.json()).then(d => { if (d && d.woke) announce(`Told ${d.woke}; it's looking.`); }).catch(() => {});
     alertDrop();
     announce(`${what} didn't work: ${voiceTrouble.why}`);
     renderVoiceMode();
@@ -10268,7 +10314,7 @@
     renderVoiceMode();
     let stream;
     try { stream = await micOpen(); }
-    catch (e) { showError('microphone: ' + e.message); troubleSaid('The microphone', e.message); return; }
+    catch (e) { showError('the microphone: ' + e.message); return; }
     finally { memoStarting = false; memoBtn.classList.remove('starting'); renderVoiceMode(); }
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
@@ -10359,7 +10405,7 @@
     try { recorder.start(1000); }
     catch (e) {  // a microphone that can't be recorded: nothing under way, nothing for Send to wait on
       recorder = null; stream.getTracks().forEach(t => t.stop());
-      showError('voice memo: ' + e.message); troubleSaid('Recording', e.message); return;
+      showError('recording: ' + e.message); return;
     }
     voicePending = { state: 'recording', seconds: 0, pct: 0, who: viewer, mood: current };
     renderVoiceMode();
@@ -10787,6 +10833,7 @@
     if (reader.ended || !clipDone || !readNow || readNow.skipped || readHeld || readRecording || readMode === 'off') return;
     pausedAt = Date.now();
     readReport(readNow.item, 'message', 'paused');
+    heldSound();
     takenBack = resumedAt && pausedAt - resumedAt < TAKEN_BACK_WITHIN_MS ? takenBack + 1 : 0;
     if (takenBack >= TAKEN_BACK_TIMES) {
       pausedAt = 0; resumedAt = 0; takenBack = 0;
@@ -10841,16 +10888,27 @@
   // 'transient', where the browser has it). ▶ reads what waits, in order, from where it stopped; the falling
   // chime says when it's all heard (Justin, #ramp, 11 Dec 2026).
   let waitingChimedAt = 0;
-  function waitingChime() {
-    if (Date.now() - waitingChimedAt < 60000) return;
-    waitingChimedAt = Date.now();
+  function passingSound(kind) {
     const session = navigator.audioSession, was = session && session.type;
     try { if (session) session.type = 'transient'; } catch (e) {}
-    const a = new Audio(chimeUrl('in'));
+    const a = new Audio(chimeUrl(kind));
     const back = () => { try { if (session) session.type = was || 'auto'; } catch (e) {} };
     a.onended = back; a.onerror = back;
     a.play().catch(back);
+  }
+  function waitingChime() {
+    if (Date.now() - waitingChimedAt < 60000) return;
+    waitingChimedAt = Date.now();
+    passingSound('in');
     announce(`Something new waits: ${readQueue.length} to hear. Press play to go on.`);
+  }
+  // Paused by another app (Maps, a call, an audiobook): its own sound, once as the wait begins, so a silence that
+  // follows is known for what it is -- not the server (that's the tick) and not nothing (Justin, #ramp, 11 Dec 2026).
+  let heldSoundAt = 0;
+  function heldSound() {
+    if (Date.now() - heldSoundAt < 20000) return;
+    heldSoundAt = Date.now();
+    passingSound('held');
   }
   function holdRead(hold) {
     readHeld = hold;
@@ -10919,10 +10977,10 @@
 
   // What the reader did with each clip, told to the server (a voice row in the
   // record): a phone's player can't be watched from here otherwise.
-  function readReport(item, clip, outcome) {
+  function readReport(item, clip, outcome, extra) {
     if (clip === 'message' && outcome === 'ended') unnotify(item.id);
     fetch('/api/voice/heard/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
-      body: JSON.stringify({ mood: item.mood, message: item.id, clip, outcome, error: clipError, hidden: document.hidden,
+      body: JSON.stringify({ mood: item.mood, message: item.id, clip, outcome, error: clipError, hidden: document.hidden, ...(extra || {}),
                              // how fast it was played, and the pace it was taken to have: what the listener heard
                              rate: Math.round(reader.playbackRate * 100) / 100, pace: Math.round(paceOf(reader) || 0) }) }).catch(() => {});
   }
@@ -10980,7 +11038,7 @@
     if (item.kind === 'thinking' && (readQueue.length || (item.waiting
         ? !((liveData[item.mood] || {}).waiting || []).some(w => w.emergent === item.agent)  // its wait is over
         : (liveData[item.mood] || {}).busy !== item.agent))) { readNext(); return; }
-    const now = readNow = { item, skipped: false };
+    const now = readNow = { item, skipped: false, began: Date.now() };
     renderReadBar();
     // A message about to be read says so at once, while its words are fetched (a memo's may still be heard).
     const chimed = item.kind !== 'thinking' && item.kind !== 'deploy' ? playClip(chimeUrl('in')) : null;
@@ -11087,13 +11145,16 @@
         if (now.skipped || readMode === 'off' || readNow !== now) break;
       }
       if (after) after();  // the piece after this one: made while this one plays
+      // How long from the chime to this first sound: what the listener waited (voice_log shows it).
+      const waited = now.began ? Math.round((Date.now() - now.began) / 100) / 10 : null;
+      now.began = 0;
       let how = await playClip(src);
       if (how === 'failed' && !now.skipped && readNow === now) {  // once more, after a breath
         readReport(item, clip, 'failed');
         await new Promise(r => setTimeout(r, 1500));
         how = await playClip(src);
       }
-      if (item.kind !== 'thinking' && item.kind !== 'deploy') readReport(item, clip, how);
+      if (item.kind !== 'thinking' && item.kind !== 'deploy') readReport(item, clip, how, waited !== null ? { waited } : null);
       if (how === 'blocked' || how === 'failed') {
         // Not on to the next as if this were heard: wait, and say why. ▶ (or the car's play)
         // tries it again -- a press is what a phone wants -- and ⏭ leaves it.
