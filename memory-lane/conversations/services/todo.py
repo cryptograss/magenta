@@ -51,7 +51,7 @@ from .repos import same
 
 PAGE = 'Cryptograss:Moods/{slug}/todo'
 FOR = 60          # seconds a list is kept before PickiPedia is asked again
-MAX_ITEMS = 200
+MAX_ITEMS = 200   # of a long page: everything open, and what's done up to this many in all (parse)
 FIELDS = ('task', 'who', 'kind', 'link', 'note', 'said', 'done')
 _PRE = re.compile(r'<(todo|pre)>\s*\n?(.*?)\n?\s*</\1>', re.S | re.I)
 
@@ -80,7 +80,7 @@ def parse(text):
     if not isinstance(loaded, list):
         raise Unreadable('its YAML should be a list: each item starting "- task: ..."')
     items = []
-    for raw in loaded[:MAX_ITEMS]:
+    for raw in loaded:
         if isinstance(raw, str):
             raw = {'task': raw}
         if not isinstance(raw, dict) or not str(raw.get('task') or '').strip():
@@ -96,7 +96,25 @@ def parse(text):
         priority = raw.get('priority')
         if isinstance(priority, int) and not isinstance(priority, bool) and 1 <= priority <= 5:
             items[-1]['priority'] = priority
-    return items
+    return _within(items)
+
+
+def _within(items, most=MAX_ITEMS):
+    """A long page cut to `most` items, in the page's order, and never by what's open: every open item is kept,
+    and the done ones fill what room is left. The cut used to be the page's first 200 whatever they were, and
+    #connectome's page reached 295 on 10 Dec 2026 with 20 open items past the line: on the page, on nobody's
+    list (found in the to-do party, #ramp)."""
+    if len(items) <= most:
+        return items
+    room = most - sum(1 for item in items if not item['done'])
+    kept = []
+    for item in items:
+        if item['done']:
+            if room <= 0:
+                continue
+            room -= 1
+        kept.append(item)
+    return kept
 
 
 def _raw(title, http):

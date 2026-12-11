@@ -77,6 +77,35 @@ class ParseTest(TestCase):
             todo.parse('<pre>\ntask: one\n</pre>')
 
 
+class LongPageTest(SimpleTestCase):
+    """A page past MAX_ITEMS: what's open is never what gets cut (#connectome's page, 295 items, 10 Dec 2026)."""
+
+    def page(self, items):
+        lines = []
+        for task, done in items:
+            lines.append(f'- task: {task}')
+            if done:
+                lines.append('  done: true')
+        return '<todo>\n' + '\n'.join(lines) + '\n</todo>'
+
+    def test_an_open_item_past_the_line_is_still_read(self):
+        items = [(f'done {n}', True) for n in range(todo.MAX_ITEMS + 50)] + [('still to do', False)]
+        read = todo.parse(self.page(items))
+        self.assertEqual(len(read), todo.MAX_ITEMS)
+        self.assertEqual(read[-1]['task'], 'still to do')                  # in the page's order: it was last
+        self.assertEqual([i['task'] for i in read[:2]], ['done 0', 'done 1'])   # the first done ones fill the room
+
+    def test_open_items_alone_past_the_line_are_all_read(self):
+        items = [(f'open {n}', False) for n in range(todo.MAX_ITEMS + 5)] + [('done', True)]
+        read = todo.parse(self.page(items))
+        self.assertEqual(len(read), todo.MAX_ITEMS + 5)
+        self.assertFalse(any(i['done'] for i in read))
+
+    def test_a_page_within_the_line_is_read_whole(self):
+        items = [('a', True), ('b', False), ('c', True)]
+        self.assertEqual([i['task'] for i in todo.parse(self.page(items))], ['a', 'b', 'c'])
+
+
 class ForMoodTest(TestCase):
 
     def setUp(self):
