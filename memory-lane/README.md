@@ -93,4 +93,4 @@ python manage.py redact_stored
 
 ## License
 
-MIT
+The Rabbithole Bacon License 1.0. See [LICENSE.MD](../LICENSE.MD).
