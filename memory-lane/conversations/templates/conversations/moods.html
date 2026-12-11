@@ -376,7 +376,9 @@
   #voiceMode .pill.on { border: 2px solid var(--who, var(--accent)); color: var(--ink); background: var(--hover); padding: 5px 13px; }
   #voiceMode .pill.on::after { content: '📌'; font-size: 16px; }
   #voiceMode .pill .kit { font-size: 16px; }
-  #voiceMode .pill.status { color: var(--ink); }
+  #voiceMode .pill.status { color: var(--ink); position: relative; }
+  /* Easier to hit, no bigger to see (Justin, 11 Dec): the press reaches 14px above and below it. */
+  #voiceMode .pill.status::before { content: ''; position: absolute; inset: -14px -3px; }  /* above and below; not over the pill beside it */
   #voiceMode .pads button.hot { background: var(--accent); color: #fff; border-color: transparent; }
   #voiceMode .pads button.hot small { color: #fff; }
   #voiceMode .pads button:disabled { opacity: .4; }
@@ -12936,15 +12938,22 @@
     if (statusAsking) return;
     statusAsking = true;
     const recording = memoBtn.classList.contains('recording');
+    // Heard at once, and while it's made (Justin, #ramp, 11 Dec 2026, 22:40Z: "I just press it and hope and wait
+    // eight seconds"): the press's tick, then the waiting tick every 3 s until it speaks. A failure is the drop
+    // chime and said, as every failure in voice mode is (showError, troubleSaid).
+    playTick();
+    const waiting = setInterval(playTick, 3000);
     try {
       const r = await fetch('/api/voice/status/?mood=' + encodeURIComponent(current || ''), { method: 'POST', headers: { 'X-CSRFToken': csrf() } });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || r.status);
       showNote('🗣 ' + d.said, 8000);
+      clearInterval(waiting);
       if (!recording) recordingHold(true);
       await playThrough(d.url);
-    } catch (err) { showError('status: ' + err.message); }
+    } catch (err) { clearInterval(waiting); showError('status: ' + err.message); }
     finally {
+      clearInterval(waiting);
       statusAsking = false;
       if (!recording && !memoBtn.classList.contains('recording')) recordingHold(false);
     }
