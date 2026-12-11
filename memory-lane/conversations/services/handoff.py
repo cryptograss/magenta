@@ -45,8 +45,8 @@ _BLOCK = re.compile(r'^```handoff[ \t]*\n(.*?)\n```[ \t]*$\n?', re.S | re.M)
 
 def split(text):
     """(the text without its handoff blocks, [{'to', 'about', 'for', 'context'}, ...]). A ```settings block goes
-    too (services/agent_settings.py): machinery, never words to show or read aloud."""
-    from .agent_settings import strip as strip_settings
+    too (services/emergent_settings.py): machinery, never words to show or read aloud."""
+    from .emergent_settings import strip as strip_settings
     text = strip_settings(text)
     blocks = [_parse(m.group(1)) for m in _BLOCK.finditer(text or '')]
     if not blocks:
@@ -94,7 +94,8 @@ def from_message(message):
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
     made = []
     for block in blocks:
-        other = Mood.by_slug(block['to'] or block['from'])
+        ref = block['to'] or block['from']
+        other = Mood.by_slug(ref) or (Mood.by_slug(f'{here.slug}.{ref}') if '.' not in ref else None)
         if other is None or other.pk == here.pk:
             continue
         # Sent there (to:), or brought in here (from:): either way, the context lands where it's for.

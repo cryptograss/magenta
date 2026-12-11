@@ -1,7 +1,7 @@
 """Pi (https://github.com/earendil-works/pi) as a harness the runner can wake.
 
 Pi is one open-source harness for many model providers. The runner starts a
-turn with `pi --mode json`, the way it starts Claude Code with `claude -p`,
+turn with `pi --mode rpc`, the way it starts Claude Code with `claude -p`,
 and this module translates what Pi prints into record events
 (docs/RECORD_EVENTS.md), memory-lane's own format, before anything is
 posted. Nothing of Pi's format reaches memory-lane.
@@ -19,6 +19,8 @@ pi-1.1.0-turn.jsonl). What that run showed, and the translation leans on:
   - Every assistant message carries its own usage and cost.
 """
 
+import collections
+import hashlib
 import json
 import logging
 import os
@@ -30,6 +32,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -39,8 +42,133 @@ logger = logging.getLogger(__name__)
 
 STOP_REASONS = {'stop': 'end_turn', 'length': 'max_tokens', 'toolUse': 'tool_use', 'error': 'error',
                 'aborted': 'aborted'}
-LOOK_ONLY_TOOLS = 'read,grep,find,ls'
-COMPACT = re.compile(r'/compact\s+(.+)\Z', re.S)  # what the runner sends for "/compact re <what to keep>"
+# Codemode is a look-only tool: its scripts may call other tools (the MCP ones
+# included) but may not touch the filesystem, and only their output reaches the
+# model. Without it, a look-only Pi turn can read neither its memory nor the
+# wiki: `--tools` with plain names replaces the whole selection, so MCP tools
+# left at their default `codemode` exposure are registered but unreachable.
+#
+# But an entry starting with `mcp__` switches `--tools` from "keep every MCP
+# tool" to "only these" (pi --help), and without it codemode was a doorway to
+# every MCP tool there is: the wiki's write tools (create-page, update-page,
+# delete-page, a full-rights bot account), and playwright, which acts on the
+# web (browser_click, browser_fill_form). So the look-only MCP tools are
+# allowlisted by name, one place for both harnesses (poller/wake_policy.py;
+# re, 30 Oct, into #295 before it merged): reads enabled, writes absent.
+try:
+    from poller.wake_policy import (
+        WIKI_MCP_SERVER, WIKI_READ_TOOLS, MEMORY_MCP_SERVERS,
+        TOOL_LOOP_KILL, TOOL_LOOP_WINDOW, TOOL_LOOP_WINDOW_KILL, TOOL_LOOP_MAX_CALLS,
+    )
+except ImportError:  # run as a script, from poller/
+    from wake_policy import (
+        WIKI_MCP_SERVER, WIKI_READ_TOOLS, MEMORY_MCP_SERVERS,
+        TOOL_LOOP_KILL, TOOL_LOOP_WINDOW, TOOL_LOOP_WINDOW_KILL, TOOL_LOOP_MAX_CALLS,
+    )
+
+
+def _pi_spellings(name):
+    """A tool name as the allowlist writes it (hyphens, Claude Code's spelling) and as Pi
+    registers it (underscores): `get-page` reached Pi as `get_page`, so a look-only Pi turn
+    matched none of the wiki's reads but `whoami`, the one name without a hyphen, and
+    couldn't read PickiPedia at all (re, #emergence, 2 Nov 2026). Both, so whichever
+    spelling Pi uses, the reads are there; a name Pi doesn't have matches nothing."""
+    underscored = name.replace('-', '_')
+    return [name] if underscored == name else [name, underscored]
+
+
+def _look_only_tools():
+    entries = ['read', 'grep', 'find', 'ls', 'codemode']
+    for name in WIKI_READ_TOOLS:
+        entries += _pi_spellings(f'mcp__{WIKI_MCP_SERVER}__{name}')
+    for server in MEMORY_MCP_SERVERS:  # the record, whole
+        entries += _pi_spellings(f'mcp__{server}__*')
+    return ','.join(entries)
+
+
+LOOK_ONLY_TOOLS = _look_only_tools()
+# A full wake names its tools too, as additions to whatever Pi starts with. With no --tools at all, Pi 1.5
+# restores the loadout its session recorded (sdk.js usesDefaultTools; agent-session.js _restoreToolsFromTranscript),
+# so a full wake forked from a session whose last wake was look-only ran look-only: read, grep, find, ls and
+# codemode, no bash, edit or write (magent, #ramp, 15 Nov; re tried it on Pi 1.5.2: a plain fork of a
+# `--tools read,grep,ls` session recorded only those three, a fork with these added bash, edit and write). Only
+# +name entries: the restored loadout stays, nothing is allowlisted, so every MCP tool stays reachable.
+FULL_TOOL_ADDITIONS = '+bash,+edit,+write'
+COMPACT = re.compile(r'/compact(?:\s+(.+))?\Z', re.S)  # what the runner sends for "/compact re [what to keep]"
+# Seconds to let a stopped turn wind down, its in-flight tool included, before SIGKILL.
+TURN_STOP_GRACE = 10
+# TOOL_LOOP_KILL / WINDOW / WINDOW_KILL / MAX_CALLS come from poller/wake_policy.py, one place for
+# both harnesses. The per-turn ceiling there is a budget, not a kill: on 31 Oct (magent, #interfaces,
+# 22:50 and 01:13) it stopped two productive turns cold -- big PR work, never a loop. So it sits
+# high, and at 2/3 of it the turn gets a warning steered in over RPC (pi's `steer` lands before the
+# next model call; the record keeps it as the poller's user message). Only the attractor detectors
+# kill; a run that ignores the warning still trips the ceiling and dies. Claude Code's `-p` has no
+# stdin: there the budget only moves, no warning.
+#
+# Repeats are caught inside Pi, before the call runs: pi_extensions/loop_guard.ts (pi-death-loop-guard
+# 0.1.2, vendored) counts a call together with its result, steers a warning in at 3 identical pairs,
+# blocks the 5th (the model reads why as the tool's result), and ends the run after 3 blocks. So on
+# Pi, LoopGuard keeps only the budget; its repeat detectors still guard Claude Code (mood_poller).
+LOOP_GUARD_EXTENSION = Path(__file__).resolve().parent / 'pi_extensions' / 'loop_guard.ts'
+
+
+def result_digest(result):
+    """A short fingerprint of a tool's answer (text, images and all), for LoopGuard."""
+    try:
+        text = json.dumps(result, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        text = str(result)
+    return hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:16]
+
+
+class LoopGuard:
+    """The tripwire both wakers share: watch a turn's tool calls, and by the
+    third identical one (same tool, same arguments), say the turn is a runaway.
+    Text between the repeats does not break the streak — the 28 Oct specimen
+    had escape text every few seconds — only a *different* call does.
+    Also catches alternating ping-pong loops (A -> B -> A -> B) via a sliding
+    window, and enforces a ceiling on tool calls per wake. limit / window_limit of
+    None turn those detectors off (the Pi wake: its extension catches repeats)."""
+
+    def __init__(self, limit=TOOL_LOOP_KILL, window_limit=TOOL_LOOP_WINDOW_KILL,
+                 window_size=TOOL_LOOP_WINDOW, max_calls=None):
+        self.limit = limit
+        self.window_limit = window_limit
+        self.max_calls = TOOL_LOOP_MAX_CALLS if max_calls is None else max_calls  # 0: no ceiling
+        self.warn_at = (self.max_calls * 2) // 3  # where the wrap-up warning goes out (2/3 of the budget)
+        self.warn = None  # set once, at warn_at: the pi harness delivers it as an RPC steer
+        self.streak, self.last = 0, None
+        self.total = 0
+        self.recent = deque(maxlen=window_size)
+
+    def see(self, name, args, result=None):
+        """Note one tool call; a nonempty string once the tripwire has tripped.
+
+        With `result` (the tool's answer), a repeat is the same call *and* the same answer: a
+        screenshot after every click takes no arguments but shows a new page each time, and on
+        8 Nov (#rabbithole, 03:30Z) five of them, four different, ended a turn as a "loop". A
+        machine attractor gets the same answer back, so it still trips. Without `result`, as before."""
+        self.total += 1
+        try:
+            arg_str = json.dumps(args or {}, sort_keys=True)
+        except (TypeError, ValueError):
+            arg_str = str(args or {})
+        key = (name, arg_str) if result is None else (name, arg_str, result_digest(result))
+        self.streak = self.streak + 1 if key == self.last else 1
+        self.last = key
+        self.recent.append(key)
+        window_count = sum(1 for k in self.recent if k == key)
+
+        if self.limit and self.streak >= self.limit:
+            return f'tool loop: {name} called {self.streak}× with identical arguments'
+        if self.window_limit and window_count >= self.window_limit:
+            return f'tool loop: {name} called {window_count}× within last {len(self.recent)} calls'
+        if self.max_calls and self.total >= self.max_calls:
+            return f'tool loop: turn exceeded maximum tool calls limit ({self.total})'
+        if self.max_calls and self.warn is None and self.total >= self.warn_at:
+            self.warn = (f'tool budget: {self.total} of {self.max_calls} tool calls used this turn. '
+                         'Wrap up soon: finish what is in hand, then post your reply and stop calling tools.')
+        return ''
 EFFORTS = {'max': 'xhigh'}  # our effort names that Pi spells differently
 # The names the model menu has always offered, as Pi should read them. Left
 # to Pi, a bare 'opus' is fuzzy-matched across every vendor it knows, and
@@ -346,6 +474,9 @@ class PiWaker:
         """{'harness', 'vendors': [{'name', 'usable', 'models': [[id, context], ...]}]}: every model this
         Pi knows, and whether the keys here reach each vendor (what `pi --list-models` lists is what
         it can run). Never the keys themselves. None if Pi says nothing."""
+        # `--list-models` reads ~/.pi/agent/models-store.json without touching the network, so an
+        # emergent running only Claude Code turns never picks up new OpenRouter models unless we refresh.
+        self.run_quietly([self.pi, 'update', '--models'])
         known = {}
         package = self.package()
         if package is not None:
@@ -367,8 +498,9 @@ class PiWaker:
         for name in sorted(set(known) | set(usable)):
             models = [list(m)[:2] for m in known.get(name, [])]
             ids = {m[0] for m in models}
-            models += [[m, None] for m in usable.get(name, []) if m not in ids]  # a vendor of its own (models.json)
+            models += [[m, None] for m in usable.get(name, []) if m not in ids]  # a vendor of its own, or newer than compat
             models = [m for m in models if not is_router(f'{name}/{m[0]}')]
+            models.sort(key=lambda m: (m[0].lstrip('~').split('/', 1)[0], not m[0].startswith('~'), m[0].lstrip('~')))
             vendors.append({'name': name, 'usable': name in usable, 'models': models})
         return {'harness': self.harness(), 'vendors': vendors}
 
@@ -386,6 +518,14 @@ class PiWaker:
             return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) if path else None
         except OSError:
             return None
+
+    def session_bytes(self, session_id):
+        """The session file's size on disk (0 if unknown): the poller's size cap reads it."""
+        path = self.find(session_id)
+        try:
+            return path.stat().st_size if path else 0
+        except OSError:
+            return 0
 
     def cwd_for(self, session_id):
         path = self.find(session_id)
@@ -425,8 +565,11 @@ class PiWaker:
                                 text=True, start_new_session=True)
         done = self._watch(proc, stop)
         answer = None
+        payload = {'id': 'compact', 'type': 'compact'}
+        if keep:
+            payload['customInstructions'] = keep
         try:
-            proc.stdin.write(json.dumps({'id': 'compact', 'type': 'compact', 'customInstructions': keep}) + '\n')
+            proc.stdin.write(json.dumps(payload) + '\n')
             proc.stdin.flush()
             for line in proc.stdout:
                 done.heard = time.monotonic()
@@ -485,8 +628,11 @@ class PiWaker:
         threading.Thread(target=watch, daemon=True).start()
         return done
 
-    def command(self, session_id, new_session_id, prompt, model=None, effort=None, full=False, system=None):
-        cmd = [self.pi, '--mode', 'json', '--session-dir', str(self.session_dir), '--session-id', new_session_id]
+    def command(self, session_id, new_session_id, model=None, effort=None, full=False, system=None):
+        """The argv for one wake's pi process: RPC mode, so the runner prompts it on stdin and
+        can steer it mid-turn (the tool budget's wrap-up warning)."""
+        cmd = [self.pi, '--mode', 'rpc', '--session-dir', str(self.session_dir), '--session-id', new_session_id,
+               '-e', str(LOOP_GUARD_EXTENSION)]  # repeats caught before they run (LOOP_GUARD_EXTENSION)
         if session_id:
             cmd += ['--fork', session_id]
         model = model or self.model
@@ -496,21 +642,23 @@ class PiWaker:
             cmd += ['--model', ALIASES.get(model, model)]
         if effort:
             cmd += ['--thinking', EFFORTS.get(effort, effort)]
-        if not full:
-            cmd += ['--tools', LOOK_ONLY_TOOLS]  # reading only; MCP tools stay
+        # Look-only: reads and the allowlisted MCP tools (wake_policy.py). Full: Pi's own, added to what it restores.
+        cmd += ['--tools', FULL_TOOL_ADDITIONS if full else LOOK_ONLY_TOOLS]
         if system:  # its instructions (mood_poller.MoodPoller.instructions_for): after Pi's own, never in the session
             cmd += ['--append-system-prompt', system]
-        return cmd + [prompt]
+        return cmd
 
     def wake(self, session_id, prompt, new_session_id=None, on_event=None, model=None, effort=None, full=False,
-             stop=None, system=None, **ignored):
-        """Run one turn; (new session id, its reply). '/compact <what to keep>' compacts instead."""
+             stop=None, system=None, cwd=None, **ignored):
+        """Run one turn; (new session id, its reply). '/compact <what to keep>' compacts instead.
+        The prompt goes in on stdin (RPC mode), and LoopGuard's tool-budget warning is steered in mid-turn."""
         keep = COMPACT.match(prompt or '')
         if keep and session_id:
-            return self.compact(session_id, keep.group(1).strip(), new_session_id=new_session_id, on_event=on_event,
+            instructions = keep.group(1).strip() if (keep and keep.group(1)) else ''
+            return self.compact(session_id, instructions, new_session_id=new_session_id, on_event=on_event,
                                 model=model, stop=stop)
-        if session_id is None:
-            cwd = str(Path(self.new_cwd).expanduser())
+        if session_id is None:  # a new session: in its Mood's directory (`cwd`), else where new ones start
+            cwd = cwd or str(Path(self.new_cwd).expanduser())
         else:
             cwd = self.cwd_for(session_id)
             if cwd is None:
@@ -518,11 +666,21 @@ class PiWaker:
         new_session_id = new_session_id or str(uuid.uuid4())
         self.session_dir.mkdir(parents=True, exist_ok=True)
         translator = PiTranslator(new_session_id, effort=effort)
-        cmd = self.command(session_id, new_session_id, prompt, model=model, effort=effort, full=full, system=system)
-        proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        cmd = self.command(session_id, new_session_id, model=model, effort=effort, full=full, system=system)
+        proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, start_new_session=True)
         done = self._watch(proc, stop)
+        # The budget only: repeats are the extension's (LOOP_GUARD_EXTENSION), stopped before they run.
+        guard, killed, steered = LoopGuard(limit=None, window_limit=None), None, False
         try:
+            proc.stdin.write(json.dumps({'id': 'turn', 'type': 'prompt', 'message': prompt}) + '\n')
+            proc.stdin.flush()
+            # RPC mode streams no session record, so the turn starts here (as compact does).
+            if on_event:
+                try:
+                    on_event(translator.event('turn_started', iso(time.time() * 1000), cwd=cwd, effort=effort))
+                except Exception as e:  # never let reporting stop the turn
+                    logger.warning(f'on_event failed: {e}')
             for line in proc.stdout:  # Pi frames on LF only; one JSON object per line
                 done.heard = time.monotonic()
                 try:
@@ -535,13 +693,74 @@ class PiWaker:
                             on_event(event)
                         except Exception as e:  # never let reporting stop the turn
                             logger.warning(f'on_event failed: {e}')
-            proc.wait()
+                    if event.get('type') == 'tool_call' and not killed:
+                        killed = guard.see(event.get('name'), event.get('input'))
+                        if killed:
+                            logger.warning(f'ending pi turn for {new_session_id}: {killed}')
+                            if on_event:
+                                try:
+                                    now = time.time() * 1000
+                                    on_event({
+                                        'type': 'assistant_message',
+                                        'id': translator.id(now, 'assistant', 9999),
+                                        'turn': translator.turn,
+                                        'at': iso(now),
+                                        'text': f'⚠️ Turn stopped by loop tripwire: {killed}',
+                                        'stop_reason': 'error',
+                                    })
+                                except Exception:
+                                    pass
+                            try:
+                                os.killpg(proc.pid, signal.SIGTERM)
+                            except (OSError, ProcessLookupError, AttributeError):
+                                try:
+                                    proc.terminate()
+                                except (OSError, ProcessLookupError, AttributeError):
+                                    pass
+                        elif guard.warn and not steered:
+                            # The tool budget's wrap-up warning: pi delivers a steer before the
+                            # next model call, and the record keeps it as the poller's user message.
+                            steered = True
+                            try:
+                                proc.stdin.write(json.dumps({'type': 'steer', 'message': guard.warn}) + '\n')
+                                proc.stdin.flush()
+                            except (BrokenPipeError, OSError, AttributeError):
+                                pass
+                if killed:
+                    break
+                if translator.settled:
+                    break  # RPC pi lives on after its run; closing stdin is its orderly exit
         finally:
             done.set()
+            try:
+                proc.stdin.close()  # Pi's orderly exit
+            except (BrokenPipeError, OSError, AttributeError):
+                pass
+        # SIGTERM asks; SIGKILL is the last resort. A turn stopped mid-tool leaves the tool's own
+        # child running (a `git commit`, a test run), and SIGKILL to the group murders it mid-write:
+        # magent's commit died 137 that way on 31 Oct. So let the polite signal land first.
+        try:
+            proc.wait(timeout=TURN_STOP_GRACE)
+        except (subprocess.TimeoutExpired, AttributeError):
+            logger.warning(f'pi still running {TURN_STOP_GRACE}s after SIGTERM: killing the group')
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (OSError, ProcessLookupError, AttributeError):
+                try:
+                    proc.kill()
+                except (OSError, ProcessLookupError, AttributeError):
+                    pass
+            try:
+                proc.wait(timeout=2)
+            except (subprocess.TimeoutExpired, AttributeError):
+                pass
         if not translator.settled:
             # The runner closes the turn in the Mood when a wake raises.
             err = (proc.stderr.read() or '').strip()[:500]
             self.last_result = {'subtype': 'error', 'run_cost_usd': translator.cost}
+            if killed:
+                self.last_result['error'] = killed
+                raise RuntimeError(f'pi exited {proc.returncode} without settling: {killed}: {err}')
             raise RuntimeError(f'pi exited {proc.returncode} without settling: {err}')
         self.last_result = {'subtype': 'error' if translator.error else 'success', 'run_cost_usd': translator.cost,
                             'stop_reason': translator.last_stop}

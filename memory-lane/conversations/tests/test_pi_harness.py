@@ -9,9 +9,10 @@ import uuid
 from pathlib import Path
 
 from django.test import TestCase, override_settings
+from unittest import TestCase as PlainCase  # for tests that need no database
 
 from conversations.models import Message, Mood, ThinkingEntity, ToolResult, ToolUse
-from poller.pi_harness import EventsPoster, PiTranslator, PiWaker
+from poller.pi_harness import EventsPoster, LoopGuard, PiTranslator, PiWaker
 
 FIXTURE = Path(__file__).with_name('fixtures') / 'pi-1.1.0-turn.jsonl'  # Pi 1.1.0, local model, 2026-10-11
 KEY = 'k' * 64
@@ -98,14 +99,46 @@ class CommandTest(TestCase):
 
     def test_look_only_reads_and_a_fork_names_its_parent(self):
         waker = PiWaker(pi='pi', model='local/qwen', session_dir='/tmp/s')
-        cmd = waker.command('old', 'new', 'hi', effort='max')
+        cmd = waker.command('old', 'new', effort='max')  # RPC mode: the prompt goes on stdin, not argv
         self.assertEqual(cmd[:2], ['pi', '--mode'])
         self.assertIn('--fork', cmd)
         self.assertEqual(cmd[cmd.index('--session-id') + 1], 'new')
-        self.assertEqual(cmd[cmd.index('--tools') + 1], 'read,grep,find,ls')
+        tools = cmd[cmd.index('--tools') + 1]
+        self.assertTrue(tools.startswith('read,grep,find,ls,codemode,'))
+        # MCP tools are allowlisted by name (poller/wake_policy.py): the wiki's
+        # reads, the memory server whole -- and nothing else. No write tool, no
+        # playwright: on a look-only turn they are not present, not merely denied.
+        mcp = [t for t in tools.split(',') if t.startswith('mcp__')]
+        from poller.wake_policy import WIKI_READ_TOOLS
+        # Each in both spellings: the allowlist's hyphens and Pi's underscores. With
+        # hyphens alone, Pi matched only `whoami` and a look-only turn couldn't read
+        # the wiki (re, #emergence, 2 Nov 2026).
+        self.assertEqual(sorted(set(mcp)), sorted(
+            {f'mcp__pickipedia__{name}' for name in WIKI_READ_TOOLS}
+            | {f'mcp__pickipedia__{name.replace("-", "_")}' for name in WIKI_READ_TOOLS}
+            | {'mcp__magenta-memory-v2__*', 'mcp__magenta_memory_v2__*'}))
+        for read in ('get_page', 'search_page', 'smw_query', 'get_pages'):
+            self.assertIn(f'mcp__pickipedia__{read}', mcp)
+        self.assertFalse([t for t in mcp if any(w in t for w in
+                         ('create', 'update', 'delete', 'move', 'protect', 'upload', 'browser'))])
+        self.assertNotIn('mcp__pickipedia__update_page', mcp)
         self.assertEqual(cmd[cmd.index('--thinking') + 1], 'xhigh')
-        self.assertNotIn('--tools', waker.command(None, 'new', 'hi', full=True))
-        self.assertEqual(cmd[-1], 'hi')
+        # A full wake adds the shell and the editors, rather than naming nothing: with no --tools, Pi restores
+        # the session's last loadout, look-only if the last wake was (magent, re, 15 Nov).
+        full = waker.command('old', 'new', full=True)
+        self.assertEqual(full[full.index('--tools') + 1], '+bash,+edit,+write')
+        self.assertTrue(all(t.startswith('+') for t in full[full.index('--tools') + 1].split(',')))  # no allowlist
+        self.assertEqual(cmd[1:3], ['--mode', 'rpc'])
+        self.assertNotIn('hi', cmd)  # the prompt never rides the command line: stdin carries it
+
+    def test_every_wake_loads_the_loop_guard_extension(self):
+        # Repeats are stopped inside Pi before they run (pi_extensions/loop_guard.ts, vendored
+        # pi-death-loop-guard 0.1.2), on look-only and full-tools wakes alike.
+        from poller.pi_harness import LOOP_GUARD_EXTENSION
+        self.assertTrue(LOOP_GUARD_EXTENSION.is_file())
+        waker = PiWaker(pi='pi', model='local/qwen', session_dir='/tmp/s')
+        for cmd in (waker.command('old', 'new'), waker.command(None, 'new', full=True)):
+            self.assertEqual(cmd[cmd.index('-e') + 1], str(LOOP_GUARD_EXTENSION))
 
 
 # A Pi in RPC mode, as Pi 1.1.0 answers `compact` (tried on hunter, 18 Oct): its events, then the response.
@@ -145,6 +178,11 @@ class CompactTest(TestCase):
             json.dumps({'type': 'session', 'version': 3, 'id': SESSION, 'cwd': self.dir}) + '\n')
         self.waker = PiWaker(pi=self.pi, model='opus', session_dir=str(sessions))
 
+    def test_a_sessions_size_on_disk(self):
+        path = self.waker.find(SESSION)
+        self.assertEqual(self.waker.session_bytes(SESSION), path.stat().st_size)
+        self.assertEqual(self.waker.session_bytes('no-such-session'), 0)
+
     def test_compact_asks_pis_rpc_mode_from_a_fork_and_records_what_it_kept(self):
         events = []
         new, reply = self.waker.wake(SESSION, '/compact keep the setlist', new_session_id='new-1',
@@ -169,10 +207,216 @@ class CompactTest(TestCase):
         self.assertEqual(self.waker.last_result['subtype'], 'error')
 
     def test_an_ordinary_wake_that_mentions_compact_is_a_turn(self):
-        self.assertEqual(self.waker.command(SESSION, 'n', 'You were woken: /compact re keep it')[-1],
-                         'You were woken: /compact re keep it')
+        self.assertNotIn('/compact', self.waker.command(SESSION, 'n')[-1])  # the prompt rides stdin, not argv
         self.assertIsNone(__import__('poller.pi_harness', fromlist=['COMPACT']).COMPACT.match('woken: /compact x'))
 
+
+class LoopGuardTest(PlainCase):
+    """The tripwire both wakers share: three identical calls is a runaway;
+    text between the repeats doesn't help (the 28 Oct specimen had escape text every few seconds).
+    Also checks alternating loops and max call ceiling."""
+
+    def test_with_its_answer_a_repeat_is_the_same_call_and_the_same_answer(self):
+        guard = LoopGuard(window_size=10, window_limit=5)
+        for i in range(8):  # a screenshot after each change: alike calls, new pages
+            self.assertEqual(guard.see('browser_take_screenshot', {}, result=[{'type': 'image', 'data': f'p{i}'}]), '')
+        same = LoopGuard()
+        same.see('browser_take_screenshot', {}, result='p')
+        same.see('browser_take_screenshot', {}, result='p')
+        self.assertIn('called 3× with identical arguments', same.see('browser_take_screenshot', {}, result='p'))
+
+    def test_three_identical_calls_trip_it(self):
+        guard = LoopGuard()
+        self.assertEqual(guard.see('read', {'path': 'x'}), '')
+        self.assertEqual(guard.see('read', {'path': 'x'}), '')
+        self.assertIn('tool loop: read called 3×', guard.see('read', {'path': 'x'}))
+
+    def test_a_different_call_breaks_the_streak(self):
+        guard = LoopGuard()
+        guard.see('read', {'path': 'x'})
+        guard.see('read', {'path': 'x'})
+        self.assertEqual(guard.see('read', {'path': 'y'}), '')  # the different one: 1
+        self.assertEqual(guard.see('read', {'path': 'x'}), '')  # 1 again, y broke it
+        self.assertEqual(guard.see('read', {'path': 'x'}), '')  # 2
+        self.assertIn('tool loop', guard.see('read', {'path': 'x'}))  # 3
+
+    def test_text_between_repeats_does_not_break_the_streak(self):
+        # The 28 Oct specimen said "let me check that again" between every repeat: it still loops.
+        guard = LoopGuard()
+        for _ in range(2):
+            self.assertEqual(guard.see('read', {'path': 'x'}), '')
+        self.assertIn('tool loop', guard.see('read', {'path': 'x'}))  # the guard never sees the text
+
+    def test_the_same_tool_with_different_args_is_not_a_loop(self):
+        guard = LoopGuard()
+        for i in range(5):
+            self.assertEqual(guard.see('read', {'path': f'f{i}'}), '')
+
+    def test_alternating_calls_trip_sliding_window(self):
+        guard = LoopGuard(window_size=10, window_limit=5)
+        calls = [('grep', {'path': 'x'}), ('read', {'path': 'y'})] * 4  # 8 calls: 4 grep, 4 read
+        for name, inp in calls:
+            self.assertEqual(guard.see(name, inp), '')
+        # 9th call: 5th grep in 9 calls
+        self.assertIn('tool loop: grep called 5× within last 9 calls', guard.see('grep', {'path': 'x'}))
+
+    def test_total_tool_calls_cap_trips(self):
+        guard = LoopGuard(max_calls=10)
+        for i in range(9):
+            self.assertEqual(guard.see(f'tool_{i}', {'path': str(i)}), '')
+        self.assertIn('maximum tool calls limit (10)', guard.see('tool_9', {'path': '9'}))
+
+    def test_with_detectors_off_only_the_budget_stops_it(self):
+        # The Pi wake: the extension owns repeats, so LoopGuard keeps the budget alone.
+        guard = LoopGuard(limit=None, window_limit=None, max_calls=10)
+        for _ in range(9):
+            self.assertEqual(guard.see('read', {'path': 'x'}), '')
+        self.assertIn('maximum tool calls limit (10)', guard.see('read', {'path': 'x'}))
+
+    def test_no_ceiling_at_zero(self):
+        """Claude Code turns run with max_calls=0 (13 Nov): many calls, all different, never trip it."""
+        guard = LoopGuard(max_calls=0)
+        self.assertEqual([guard.see(f'read_{i}', {'path': f'f{i}'}) for i in range(1000)], [''] * 1000)
+        self.assertIsNone(guard.warn)
+        for _ in range(2):
+            guard.see('read', {'path': 'same'})
+        self.assertIn('identical arguments', guard.see('read', {'path': 'same'}))  # a real loop still does
+
+    def test_default_max_calls_is_150(self):
+        guard = LoopGuard()
+        self.assertEqual(guard.max_calls, 150)
+
+    def test_the_budget_warns_at_two_thirds_without_killing(self):
+        # 31 Oct: the 50-call ceiling stopped two productive magent turns cold (#interfaces).
+        # Now the ceiling is a 150-call budget, and at 2/3 of it the guard hands the harness
+        # a wrap-up warning to steer in -- the turn goes on unless a loop trips first.
+        guard = LoopGuard()
+        for i in range(99):
+            self.assertEqual(guard.see(f'read_{i}', {'path': f'f{i}'}), '')
+        self.assertIsNone(guard.warn)
+        self.assertEqual(guard.see('read_99', {'path': 'f99'}), '')  # call 100: warned, not killed
+        self.assertEqual(guard.warn.split('.')[0], 'tool budget: 100 of 150 tool calls used this turn')
+        for i in range(100, 149):  # the warning fires once; the turn lives on to the ceiling
+            self.assertEqual(guard.see(f'read_{i}', {'path': f'f{i}'}), '')
+        self.assertIn('tool budget: 100 of 150', guard.warn)
+        self.assertIn('maximum tool calls limit (150)', guard.see('read_149', {'path': 'f149'}))
+
+
+# A pi in RPC mode, as the waker now runs it (pi_harness, 31 Oct): the prompt arrives on stdin.
+# Its loop mode is a machine attractor, as re's was on 28 Oct: the same read over and over, with
+# escape text every time, until something kills it.
+FAKE_LOOP_PI = r'''#!PYTHON
+import json, sys, time
+
+mode = json.loads(sys.stdin.readline())['message']
+
+# RPC pi echoes the prompt as a user message (the translator turns it into the wake's user_message).
+print(json.dumps({'type': 'message_end', 'message': {'role': 'user', 'timestamp': 1793519999000,
+                  'content': [{'type': 'text', 'text': mode}]}}), flush=True)
+
+lines = [{'type': 'turn_start'}]
+
+if 'alternating' in mode or 'repeat' in mode:
+    for i in range(10):
+        tool = 'grep' if ('alternating' in mode and i % 2 == 0) else 'read'
+        lines.append({'type': 'message_end', 'message': {'role': 'assistant', 'stopReason': 'toolUse', 'usage': {},
+                      'content': [{'type': 'toolCall', 'id': f'c{i}', 'name': tool, 'arguments': {'path': 'x'}}]}})
+    lines.append({'type': 'message_end', 'message': {'role': 'assistant', 'stopReason': 'stop', 'usage': {},
+                  'content': [{'type': 'text', 'text': 'Done reading.'}]}})
+    lines.append({'type': 'agent_settled', 'aborted': False})
+elif 'normal' in mode:
+    for i in range(3):
+        lines.append({'type': 'message_end', 'message': {'role': 'assistant', 'stopReason': 'toolUse', 'usage': {},
+                      'content': [{'type': 'toolCall', 'id': f'c{i}', 'name': 'read', 'arguments': {'path': f'f{i}'}}]}})
+    lines.append({'type': 'message_end', 'message': {'role': 'assistant', 'stopReason': 'stop', 'usage': {},
+                  'content': [{'type': 'text', 'text': 'Done reading.'}]}})
+    lines.append({'type': 'agent_settled', 'aborted': False})
+    for line in lines:
+        print(json.dumps(line), flush=True)
+    sys.exit(0)
+elif 'steering' in mode:
+    # 120 distinct calls: past the 2/3 warning (100), short of the 150 ceiling. Print 100
+    # first (the runner steers the warning at call 100), then read the steer -- a readline
+    # before the prints would deadlock: the runner would wait for calls never printed.
+    for i in range(100):
+        print(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'stopReason': 'toolUse',
+                          'usage': {}, 'content': [{'type': 'toolCall', 'id': f'c{i}', 'name': 'read',
+                                                    'arguments': {'path': f'f{i}'}}]}}), flush=True)
+    steer = json.loads(sys.stdin.readline())  # blocks until the runner steers it in
+    open(sys.argv[0] + '.steered', 'w').write(json.dumps(steer))
+    lines = [{'type': 'message_end', 'message': {'role': 'user', 'timestamp': 1793520000000,
+              'content': [{'type': 'text', 'text': steer['message']}]}},
+             {'type': 'message_end', 'message': {'role': 'assistant', 'stopReason': 'stop', 'usage': {},
+              'content': [{'type': 'text', 'text': 'Wrapped up early.'}]}},
+             {'type': 'agent_settled', 'aborted': False}]
+    for line in lines:
+        print(json.dumps(line), flush=True)
+    sys.exit(0)
+else:  # a runaway: distinct calls past the 150-call budget (the steer at 100 goes unread)
+    for i in range(160):
+        lines.append({'type': 'message_end', 'message': {'role': 'assistant', 'stopReason': 'toolUse', 'usage': {},
+                      'content': [{'type': 'toolCall', 'id': f'c{i}', 'name': 'read', 'arguments': {'path': f'f{i}'}}]}})
+
+for line in lines:
+    print(json.dumps(line), flush=True)
+
+time.sleep(60)  # until the tripwire kills us
+'''
+
+
+class LoopKillTest(PlainCase):
+    """The tripwire in PiWaker.wake: the budget only; repeats are the loop-guard extension's."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.pi = os.path.join(self.dir, 'pi')
+        Path(self.pi).write_text(FAKE_LOOP_PI.replace('PYTHON', sys.executable))
+        os.chmod(self.pi, 0o755)
+        sessions = Path(self.dir, 's')
+        sessions.mkdir()
+        (sessions / f'2026-10-18T15-00-00-000Z_{SESSION}.jsonl').write_text(
+            json.dumps({'type': 'session', 'version': 3, 'id': SESSION, 'cwd': self.dir}) + '\n')
+        self.waker = PiWaker(pi=self.pi, model='opus', session_dir=str(sessions), new_cwd=self.dir)
+
+    def test_repeats_are_left_to_the_extension(self):
+        # Pi stops repeats itself, before they run (pi_extensions/loop_guard.ts): five identical
+        # reads, ping-pong or straight, are no longer the harness's to kill. A real Pi with the
+        # extension would have blocked the 5th; this fake has none, so the turn just ends.
+        for mode in ('repeat test', 'alternating test'):
+            _, reply = self.waker.wake(SESSION, mode, new_session_id='new-9')
+            self.assertEqual(reply, 'Done reading.')
+            self.assertEqual(self.waker.last_result['subtype'], 'success')
+
+    def test_the_budget_still_stops_a_runaway(self):
+        events = []
+        with self.assertRaises(RuntimeError) as ctx:
+            self.waker.wake(SESSION, 'runaway test', new_session_id='new-10', on_event=events.append)
+        self.assertIn('maximum tool calls limit (150)', str(ctx.exception))
+        self.assertIn('tool loop', self.waker.last_result['error'])
+        self.assertIn('⚠️ Turn stopped by loop tripwire', events[-1]['text'])
+
+    def test_different_tool_calls_do_not_trip_tripwire(self):
+        events = []
+        _, reply = self.waker.wake(SESSION, 'normal test', new_session_id='new-11', on_event=events.append)
+        self.assertEqual(reply, 'Done reading.')
+        self.assertEqual(self.waker.last_result['subtype'], 'success')
+
+    def test_the_tool_budget_warns_mid_turn_and_the_turn_survives(self):
+        # 31 Oct, magent in #interfaces: two productive turns died at the 50-call ceiling with no
+        # word to anyone. Now the ceiling is a 150-call budget; at call 100 the harness steers
+        # the warning in, pi delivers it as the poller's user message, and the turn ends when
+        # the agent wraps up -- not by a kill.
+        events = []
+        _, reply = self.waker.wake(SESSION, 'steering test', new_session_id='new-12', on_event=events.append)
+        self.assertEqual(reply, 'Wrapped up early.')
+        self.assertEqual(self.waker.last_result['subtype'], 'success')
+        steer = json.loads(Path(self.pi + '.steered').read_text())
+        self.assertEqual((steer.get('type'), steer.get('message').split('.')[0]),
+                         ('steer', 'tool budget: 100 of 150 tool calls used this turn'))
+        warned = [e for e in events if e['type'] == 'user_message']
+        self.assertEqual([e['text'] for e in warned],
+                         ['steering test', 'tool budget: 100 of 150 tool calls used this turn. '
+                          'Wrap up soon: finish what is in hand, then post your reply and stop calling tools.'])
 
 @override_settings(MOOD_RUNNER_KEYS={'re': KEY}, TOOL_RESULT_CONTENT_CHARS=20000)
 class EndToEndTest(TestCase):
@@ -297,8 +541,8 @@ class EndToEndTest(TestCase):
             self.assertFalse(is_router(model), model)
         waker = PiWaker(pi='pi', session_dir=tempfile.mkdtemp())
         with self.assertRaisesRegex(RuntimeError, 'router'):
-            waker.command(None, 's1', 'hi', model='openrouter/openrouter/pareto-code')
-        self.assertIn('--model', waker.command(None, 's1', 'hi', model='openrouter/deepseek/deepseek-v4-pro'))
+            waker.command(None, 's1', model='openrouter/openrouter/pareto-code')
+        self.assertIn('--model', waker.command(None, 's1', model='openrouter/deepseek/deepseek-v4-pro'))
 
     def test_a_wake_that_failed_closes_its_turn(self):
         client, posted = self.client, []

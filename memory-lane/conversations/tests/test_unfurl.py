@@ -9,7 +9,7 @@ from django.test import Client, TestCase
 
 from conversations.models import Message, Mood, ThinkingEntity
 from conversations.services import unfurl
-from conversations.services.mood_view import plain_links
+from conversations.services.mood_view import plain_links, wiki_alone
 
 PAGE = """<html><head><title>Ignored when og:title is there</title>
 <meta property="og:title" content="Hillberry Harvest Festival &amp; Jam">
@@ -125,3 +125,68 @@ class EndpointTest(TestCase):
         self.assertEqual([c['title'] for c in cards], ['Hillberry Harvest Festival & Jam'])
         self.assertEqual(elsewhere.status_code, 404)
         self.assertEqual(web.asked, ['https://hillberry.example/festival'])
+
+
+class JsonAnswer:
+    def __init__(self, data):
+        self.status_code, self.data = 200, data
+
+    def json(self):
+        return self.data
+
+
+POST_CARD = {'pagecard': [{'asked': 'User:Sample/A Sample Post', 'kind': 'post', 'title': 'A Sample Post',
+                           'url': 'https://pickipedia.xyz/wiki/User:Sample/A_Sample_Post', 'text': 'Its opening words.',
+                           'image': None,
+                           'post': {'headline': 'A Sample Post', 'kicker': '', 'dek': '',
+                                    'author': {'name': 'Sample', 'url': 'https://pickipedia.xyz/wiki/User:Sample',
+                                               'avatar': 'https://pickipedia.xyz/images/thumb/s.jpg/96px-s.jpg'},
+                                    'published': '2026-12-03T10:27:15Z', 'minutes': 10}}]}
+PAGE_CARD = {'pagecard': [{'asked': 'Station Inn', 'kind': 'page', 'title': 'Station Inn',
+                           'url': 'https://pickipedia.xyz/wiki/Station_Inn', 'text': 'A bluegrass room in Nashville.',
+                           'image': 'https://pickipedia.xyz/images/thumb/a/ab/Inn.jpg/560px-Inn.jpg'}]}
+
+
+class WikiPageCardTest(TestCase):
+    """A PickiPedia page pasted on a line of its own gets a card, from the wiki's own card of it (Justin, 3 Dec)."""
+
+    def setUp(self):
+        cache.clear()
+
+    def test_only_a_page_alone_on_its_line(self):
+        text = ('Have a look:\nhttps://pickipedia.xyz/wiki/Station_Inn\n'
+                'and https://pickipedia.xyz/wiki/Tony_Rice amid words\n'
+                '  https://pickipedia.xyz/wiki/User:Sample/A_Sample_Post  \n'
+                'https://hillberry.example/fest\nhttps://pickipedia.xyz/wiki/Station_Inn\n'
+                '```\nhttps://pickipedia.xyz/wiki/In_Code\n```')
+        self.assertEqual(wiki_alone(text), ['https://pickipedia.xyz/wiki/Station_Inn',
+                                            'https://pickipedia.xyz/wiki/User:Sample/A_Sample_Post'])
+        self.assertEqual(unfurl.links_in(text), ['https://hillberry.example/fest',
+                                                 'https://pickipedia.xyz/wiki/Station_Inn',
+                                                 'https://pickipedia.xyz/wiki/User:Sample/A_Sample_Post'])
+
+    def test_a_posts_card_says_who_and_how_long(self):
+        web = mock.Mock()
+        web.get.return_value = JsonAnswer(POST_CARD)
+        found = unfurl.card('https://pickipedia.xyz/wiki/User:Sample/A_Sample_Post', web)
+        self.assertEqual(found, {'url': 'https://pickipedia.xyz/wiki/User:Sample/A_Sample_Post', 'title': 'A Sample Post',
+                                 'description': 'Its opening words.',
+                                 'image': 'https://pickipedia.xyz/images/thumb/s.jpg/96px-s.jpg',
+                                 'site': "PickiPedia · by Sample · 10 minutes' read"})
+        self.assertEqual(web.get.call_args.kwargs['params']['action'], 'pagecard')
+        self.assertEqual(web.get.call_args.kwargs['params']['titles'], 'User:Sample/A Sample Post')
+
+    def test_a_pages_card_has_its_picture(self):
+        web = mock.Mock()
+        web.get.return_value = JsonAnswer(PAGE_CARD)
+        found = unfurl.card('https://pickipedia.xyz/wiki/Station_Inn', web)
+        self.assertEqual((found['title'], found['description'], found['image'], found['site']),
+                         ('Station Inn', 'A bluegrass room in Nashville.',
+                          'https://pickipedia.xyz/images/thumb/a/ab/Inn.jpg/560px-Inn.jpg', 'PickiPedia'))
+
+    def test_no_such_page_no_card(self):
+        web = mock.Mock()
+        web.get.return_value = JsonAnswer({'pagecard': [{'asked': 'Nope', 'kind': 'missing', 'title': 'Nope'}]})
+        self.assertIsNone(unfurl.card('https://pickipedia.xyz/wiki/Nope', web))
+        web.get.side_effect = OSError('down')
+        self.assertIsNone(unfurl.card('https://pickipedia.xyz/wiki/Down', web))

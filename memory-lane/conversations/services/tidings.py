@@ -1,5 +1,5 @@
-"""The tidings pages: /moods/tidings/ and its /api/tidings/ show pictures;
-/moods/prompts/ and its /api/prompts/ show prompts. The two live here as one
+"""The tidings pages: /tidings/ and its /api/tidings/ show pictures;
+/prompts/ and its /api/prompts/ show prompts. The two live here as one
 file because a prompt's answering turn is read from the same posts the
 picture scan walks.
 
@@ -39,6 +39,7 @@ up to AGENT_CAP of the agents' messages from the same stretch.
 """
 
 import heapq
+import re
 from collections import defaultdict
 from datetime import timedelta
 
@@ -81,7 +82,7 @@ def _brief(message, mood_slug, agents):
         'block': message.eth_blockheight,
         'text': text,
         'snippet': snippet_of(text)[:280],
-        'agents': agents or [],
+        'emergents': agents or [],
     }
 
 
@@ -138,7 +139,7 @@ def _add_turn(entry, agent, messages):
     metrics = _run_metrics(messages)
     if metrics is not None:
         usd = metrics['usd']
-        entry['turns'].append({'agent': agent, **metrics, 'tokens': f"{_k(metrics['in'])}→{_k(metrics['out'])}",
+        entry['turns'].append({'emergent': agent, **metrics, 'tokens': f"{_k(metrics['in'])}→{_k(metrics['out'])}",
                                # As the page's usdText; nothing when no call had a price (a model the list lacks).
                                'cost': '' if not metrics['priced'] else '<$0.01' if usd < 0.005 else f'${usd:.2f}'})
 
@@ -146,7 +147,7 @@ def _add_turn(entry, agent, messages):
 def prompt_tidings(per_human=PROMPTS_PER_HUMAN):
     """prompt_scan, kept PROMPTS_KEPT seconds."""
     from django.core.cache import cache
-    key = f'tidings:prompts:{per_human}'
+    key = f'tidings:prompts:{per_human}:emergents'  # not a copy kept before the rename's keys
     found = cache.get(key)
     if found is None:
         found = prompt_scan(per_human)
@@ -189,7 +190,7 @@ def prompt_scan(per_human=PROMPTS_PER_HUMAN):
 
         for message in heapq.merge(human_rows, agent_rows, key=lambda m: m.created_at):
             if message.sender_id in agents:
-                if answering is not None and message.sender_id in entries[answering]['agents']:
+                if answering is not None and message.sender_id in entries[answering]['emergents']:
                     answers[(answering, message.sender_id)].append(message)
                 continue
             answering = None  # a person's post ends every turn, as on the page
@@ -235,25 +236,25 @@ def prompt_scan(per_human=PROMPTS_PER_HUMAN):
 # picture scan reads every message for "/media/", and the prompts read every Mood. The pictures' copy goes the
 # moment what they show changes (pictures_changed: a picture stored or posted, a face looked at or named, an
 # upload to PickiPedia, a post edited or deleted) and after PICTURES_KEPT regardless; the prompts' after PROMPTS_KEPT.
-PICTURES_KEPT = 300  # seconds
+PICTURES_KEPT = 3600  # seconds: a net; pictures_changed rebuilds at once
 PROMPTS_KEPT = 30
 
 
 def pictures_changed():
-    """What Tidings' pictures show has changed: their kept copy goes, and the next look reads afresh."""
-    from django.core.cache import cache
-    cache.delete_many([f'tidings:pictures:{limit}' for limit in (PICTURES, PICTURES * 2, 60, 120)])
+    """What Tidings' pictures show has changed: each kept copy is rebuilt now, on a thread, and shown as it was
+    until then. No visitor rebuilds it."""
+    from conversations.services import mood_cache
+    for limit in (PICTURES, PICTURES * 2, 60, 120):
+        mood_cache.changed(f'tidings:pictures:{limit}', lambda limit=limit: picture_scan(limit))
 
 
 def picture_tidings(limit=PICTURES):
-    """picture_scan, kept until pictures_changed (or PICTURES_KEPT)."""
-    from django.core.cache import cache
-    key = f'tidings:pictures:{limit}'
-    found = cache.get(key)
-    if found is None:
-        found = picture_scan(limit)
-        cache.set(key, found, PICTURES_KEPT)
-    return found
+    """picture_scan, kept and shown as it is (mood_cache.kept). Every change to what it shows reaches
+    pictures_changed, which rebuilds at once on a thread, so PICTURES_KEPT is only a net under a missed one.
+    The scan reads the newest posts showing pictures, 10-30 s on maybelle (hug-watch, 11 Nov): a visitor
+    every five minutes used to wait for it."""
+    from conversations.services import mood_cache
+    return mood_cache.kept(f'tidings:pictures:{limit}', lambda: picture_scan(limit), PICTURES_KEPT)
 
 
 def picture_scan(limit=PICTURES):
@@ -327,16 +328,226 @@ def picture_scan(limit=PICTURES):
     return out
 
 
+# --- releases: what delivery-kid has pinned, beside the pictures (Justin, 2 Nov: "the latest Releases on
+# tidings, interspersed with latest uploaded photos") ----------------------------------------------------------
+#
+# A Release: page is made once, when a release is finalized (by Blue Railroad Imports, for delivery-kid), so
+# the wiki's page-creation log is its release date: kept for good, unlike recent changes (90 days). Its YAML,
+# read for the lot in one more ask, says what it is and who uploaded it. A track a record was split into is
+# the record's, not news of its own, and one record would bury the pictures under its tracks; a release
+# marked deleted or unpinned isn't offered. Asked of the wiki at most every RELEASES_KEPT (a new release
+# clears it: wiki_feed.refresh_releases); a wiki that doesn't answer in time is no releases, never a broken
+# page, and isn't asked again for RELEASES_MISS.
+
+RELEASES = 12
+RELEASES_KEPT = 3600  # seconds: a net; releases_changed rebuilds at once
+RELEASES_MISS = 60
+RELEASE_GATEWAY = 'https://ipfs.delivery-kid.cryptograss.live/ipfs'
+NOT_NEWS = {'track'}
+
+
+RELEASES_KEY = 'tidings:releases'
+
+
+def releases_changed():
+    """A Release page was made or changed (wiki_hooks, wiki_changes, wiki_feed): the kept list is rebuilt now,
+    on a thread, and shown as it was until then. No visitor rebuilds it."""
+    from conversations.services import mood_cache
+    mood_cache.changed(RELEASES_KEY, lambda: release_scan(RELEASES))
+
+
+def release_tidings(limit=RELEASES, http=None):
+    """release_scan, kept and shown as it is while one thread rebuilds it past RELEASES_KEPT (mood_cache.kept):
+    the scan asks the wiki, and the wait for it (4-30 s on maybelle, hug-watch, 11 Nov) was every visitor's
+    once every ten minutes. Every change to a Release page reaches releases_changed, which rebuilds at once,
+    so RELEASES_KEPT is only a net under a missed one. A wiki that didn't answer, with nothing kept: no
+    releases, and not asked again for RELEASES_MISS."""
+    from conversations.services import mood_cache
+    found = mood_cache.kept(RELEASES_KEY, lambda: release_scan(limit, http=http), RELEASES_KEPT,
+                            on_error=list, miss_fresh=RELEASES_MISS)
+    return found[:limit]
+
+
+def _cid(title):
+    cid = title.partition(':')[2].strip().replace(' ', '_')
+    return cid.lower() if cid[:4] == 'Bafy' else cid  # base32 CIDv1: MediaWiki capitalised it
+
+
+def release_scan(limit=RELEASES, http=None):
+    """The newest `limit` releases, newest first: {'cid', 'title', 'kind', 'by', 'at', 'page', 'poster'}."""
+    import requests
+    import yaml
+    from django.utils.dateparse import parse_datetime
+    http = http or requests
+    api, headers = f'{pickipedia_url()}/api.php', {'User-Agent': 'memory-lane (magenta; tidings)'}
+    made = http.get(api, timeout=4, headers=headers, params={
+        'action': 'query', 'list': 'logevents', 'letype': 'create', 'lenamespace': 3004,
+        'leprop': 'title|timestamp|user', 'lelimit': 50, 'format': 'json'}).json()['query']['logevents']
+    made = [e for e in made if (e.get('title') or '').startswith('Release:') and '/' not in e['title']]
+    if not made:
+        return []
+    pages = http.get(api, timeout=4, headers=headers, params={
+        'action': 'query', 'prop': 'revisions', 'rvprop': 'content', 'rvslots': 'main', 'format': 'json',
+        'formatversion': 2, 'titles': '|'.join(dict.fromkeys(e['title'] for e in made))}).json()['query']['pages']
+    yamls = {}
+    for page in pages:
+        try:
+            yamls[page['title']] = yaml.safe_load(page['revisions'][0]['slots']['main']['content'])
+        except Exception:
+            continue
+    out, seen = [], set()
+    for event in made:
+        title = event['title']
+        data = yamls.get(title)
+        if title in seen or not isinstance(data, dict):
+            continue
+        seen.add(title)
+        kind = str(data.get('release_type') or '').strip().lower()
+        if kind in NOT_NEWS or data.get('delete') or data.get('unpin'):
+            continue
+        file_type = str(data.get('file_type') or '').lower()
+        video = kind in ('video', 'blue-railroad') or file_type == 'video' or file_type.startswith('video/')
+        cid = _cid(title)
+        out.append({
+            'cid': cid,
+            'title': str(data.get('title') or '').strip()[:200] or cid,
+            'kind': kind or ('video' if video else 'release'),
+            'video': video,
+            'by': str(data.get('uploaded_by') or '').removeprefix('wiki:')[:80],
+            'at': parse_datetime(event.get('timestamp') or ''),
+            'page': f"{pickipedia_url()}/wiki/{title.replace(' ', '_')}",
+            # Pinned beside the stream since delivery-kid made posters; older ones have none, and say so by hiding it.
+            'poster': f'{RELEASE_GATEWAY}/{cid}/poster.jpg' if video else '',
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def to_webvtt(text):
+    """Captions as a text track wants them: WebVTT as written, or SRT turned into it (as PickiPedia's own
+    player does, ext.pickipediaReleases.videoPlayer.js). '' if there are no cues."""
+    import re
+    text = str(text or '').lstrip('\ufeff').replace('\r\n', '\n').replace('\r', '\n').strip()
+    if '-->' not in text:
+        return ''
+    if text.startswith('WEBVTT'):
+        return text + '\n'
+    return 'WEBVTT\n\n' + re.sub(r'(\d{1,2}:\d{2}:\d{2}),(\d{3})', r'\1.\2', text) + '\n'
+
+
+def release_info(cid, http=None):
+    """What a release's page on Tidings shows besides its player, from its Release page on the wiki: its
+    title, uploader, blocks, performers, description and commentary (pickipedia#170), its captions
+    (Release:<CID>/captions, WebVTT or SRT) and its shape -- an upright phone video is drawn beside what's
+    said about it, not above. Kept RELEASES_KEPT; {} if the wiki didn't answer (kept RELEASES_MISS)."""
+    from django.core.cache import cache
+    key = f'tidings:release:{cid}'
+    found = cache.get(key)
+    if found is not None:
+        return found
+    try:
+        found = _release_info(cid, http)
+        cache.set(key, found, RELEASES_KEPT)
+    except Exception:  # noqa: BLE001 -- the page plays without it
+        found = {}
+        cache.set(key, found, RELEASES_MISS)
+    return found
+
+
+def torrent_of(data, name=''):
+    """A Release's BitTorrent download, from its YAML: {'magnet', 'file', 'infohash'}, or None if it has no
+    infohash yet (Blue Railroad Imports writes it a few minutes after the Release page). The magnet is built as
+    PickiPedia's Release page builds it (ReleaseContentHandler::renderTorrentLink): its name, its trackers, and
+    its webseeds, so a client can fetch from delivery-kid's IPFS gateway even with no peers."""
+    from urllib.parse import quote
+    infohash = str(data.get('bittorrent_infohash') or '').strip().lower()
+    if not re.fullmatch(r'[0-9a-f]{40}', infohash):
+        return None
+    magnet = f'magnet:?xt=urn:btih:{infohash}'
+    if name:
+        magnet += '&dn=' + quote(name, safe='')
+    for key, param in (('bittorrent_trackers', 'tr'), ('bittorrent_webseeds', 'ws')):
+        for url in data.get(key) or []:
+            if isinstance(url, str) and url.strip():
+                magnet += f'&{param}=' + quote(url.strip(), safe='')
+    file = str(data.get('bittorrent_torrent_url') or '').strip()
+    return {'infohash': infohash, 'magnet': magnet, 'file': file if file.startswith('https://') else ''}
+
+
+def _release_info(cid, http=None):
+    import requests
+    import yaml
+    http = http or requests
+    page = 'Release:' + cid[:1].upper() + cid[1:]
+    got = http.get(f'{pickipedia_url()}/api.php', timeout=4, headers={'User-Agent': 'memory-lane (magenta; tidings)'},
+                   params={'action': 'query', 'prop': 'revisions', 'rvprop': 'content', 'rvslots': 'main',
+                           'format': 'json', 'formatversion': 2, 'titles': f'{page}|{page}/captions'}).json()
+    texts = {}
+    for found in got['query']['pages']:
+        if found.get('revisions'):
+            texts[found['title']] = found['revisions'][0]['slots']['main']['content']
+    data = yaml.safe_load(texts.get(page) or '') if texts.get(page) else None
+    if not isinstance(data, dict):
+        return {}
+    transcode = data.get('transcode') if isinstance(data.get('transcode'), dict) else {}
+    source = transcode.get('source') if isinstance(transcode.get('source'), dict) else {}
+    width, height = transcode.get('output_width') or source.get('width'), transcode.get('output_height') or source.get('height')
+    commentary = []
+    for note in data.get('commentary') or []:
+        if isinstance(note, dict) and str(note.get('text') or '').strip():
+            commentary.append({'by': str(note.get('by') or '')[:80], 'role': str(note.get('role') or '')[:40],
+                               'text': str(note['text']).strip()[:2000]})
+    performers = [str(p)[:80] for p in (data.get('performers') or []) if isinstance(p, (str, int))][:20]
+
+    def block(x):
+        try:
+            return int(x)
+        except (TypeError, ValueError):
+            return None
+    return {
+        'title': str(data.get('title') or '').strip()[:200],
+        'description': str(data.get('description') or '').strip()[:4000],
+        'by': str(data.get('uploaded_by') or '').removeprefix('wiki:')[:80],
+        'block': block(data.get('blockheight')),
+        'upload_block': block(data.get('upload_blockheight')),
+        'upload_block_s': f"{block(data.get('upload_blockheight')):,}" if block(data.get('upload_blockheight')) else '',
+        'performers': [{'name': p, 'page': f"{pickipedia_url()}/wiki/{p.replace(' ', '_')}"} for p in performers],
+        'commentary': commentary,
+        'captions': to_webvtt(texts.get(f'{page}/captions')),
+        'captions_page': f"{pickipedia_url()}/wiki/{page}/captions",
+        'portrait': bool(width and height and int(height) > int(width)),
+        'page': f'{pickipedia_url()}/wiki/{page}',
+        # BitTorrent first (Justin, 8 Nov: "make the BitTorrent louder and prouder"): it's what more people
+        # know and can open at once. None until the Release has its torrent.
+        'torrent': torrent_of(data, str(data.get('title') or '').strip() or cid),
+    }
+
+
+def stream(pictures, releases):
+    """The pictures and releases as one list, newest first: each {'kind': 'picture'|'release', 'at', 'item'}."""
+    from datetime import datetime, timezone as tz
+    never = datetime.min.replace(tzinfo=tz.utc)
+    both = ([{'kind': 'picture', 'at': p['at'], 'item': p} for p in pictures]
+            + [{'kind': 'release', 'at': r['at'], 'item': r} for r in releases])
+    return sorted(both, key=lambda entry: entry['at'] or never, reverse=True)
+
+
 def tidings_state(viewer=None, order='top'):
-    """What /moods/tidings/ shows: the links promoted from the Moods (services/tiding_links.py), then the
-    pictures. (Each picture's `preview` is its small form for the gallery; see views_moods.media_preview.)
+    """What /tidings/ shows: the links promoted from the Moods (services/tiding_links.py), then the
+    pictures and the latest releases, which the page shows as one stream (`stream`). (Each picture's
+    `preview` is its small form for the gallery; see views_moods.media_preview.)
     `viewer` is who's looking: each link says whether they voted for it. `order`: top (pinned, then ranked) or new."""
     from conversations.services import tiding_links
-    return {'links': tiding_links.listed(viewer=viewer, order=order), 'pictures': picture_tidings()}
+    # Each release says whether it's on Tidings, and where it's talked about (tiding_links.promote_release).
+    on = tiding_links.released()
+    releases = [{**release, 'tiding': on.get(release['cid'], '')} for release in release_tidings()]
+    return {'links': tiding_links.listed(viewer=viewer, order=order), 'pictures': picture_tidings(),
+            'releases': releases}
 
 
 def prompts_state():
-    """What /moods/prompts/ shows: each human's prompts, with their Wiki names
+    """What /prompts/ shows: each human's prompts, with their Wiki names
     joined on so the page can write people as the wiki knows them."""
     from conversations.services import wiki_auth
     state = {'prompts': prompt_tidings()}

@@ -8,21 +8,26 @@ the conversation.
 import functools
 import json
 import hashlib
+import os
 import re
 
 from django.conf import settings
 from django.db.models import Max
-from django.http import Http404, HttpResponseRedirect, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from django.core.exceptions import ValidationError
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_POST, require_safe
 
 from .models import Message, Mood, MoodSession, ThinkingEntity, mood_slug
-from .services import delivery_kid, faces, push, servers, wiki_auth, wiki_feed, wiki_ledger, wiki_upload
-from .services import agent_commands, mood_auth
+from .services import delivery_kid, faces, pr_cards, push, servers, wiki_auth, wiki_changes, wiki_feed, wiki_hooks, wiki_ledger, wiki_upload
+# PickiPedia's front-page feeds, as `front_feeds`: `front_page` is this module's view of magenta's own front page
+# (below), and the view's def replaced the module, so the pulse's front_page.nudge() raised AttributeError.
+from .services import front_page as front_feeds
+from .services import emergent_commands, merge_orders, mood_auth
 from .services.mood_view import agent_names, bundle_marks, turn_tools, turn_wakes  # which tools and instructions a turn had
+from .services.tiding_links import said_html  # a comment on a work's page, as the Mood shows it
 from .services.mood_view import (
     from_wiki_tier,
     MACHINERY_SENDERS, how_payload, activity, activities, background_tasks, is_summary, is_wrapper, known_names, mentions_in, addressed_in, mood_payload,
@@ -30,9 +35,17 @@ from .services.mood_view import (
 )
 
 
+# The bots that draw a link's preview where it's shared. Each is sent its card alone (card.html), not the whole
+# page: most of a megabyte, which a previewer may give up on before it finds the tags (Justin, 13 Nov: Telegram
+# shows PickiPedia's cards, not magenta's).
+PREVIEWER = re.compile(r'TelegramBot|Twitterbot|facebookexternalhit|facebookcatalog|Slackbot|Discordbot|WhatsApp|'
+                       r'LinkedInBot|Mastodon|Pleroma|Akkoma|Iframely|Embedly|Cardyb|redditbot|Applebot|SkypeUriPreview|'
+                       r'vkShare|Pinterest|Snapchat|Google-PageRenderer|bingbot|Googlebot', re.I)
+
+
 @ensure_csrf_cookie
-@require_GET
-def moods_page(request, slug=None, section=''):
+@require_safe  # HEAD too: a tiding's page is this, and a link previewer may ask HEAD first
+def moods_page(request, slug=None, section='', card=None):
     """The one page: the Moods, and tidings, prompts, status and settings beside them (`section`: which
     shows first). Each section is its own page, loaded once into it (?embed=1) and kept, so going back
     and forth loads nothing again (Justin, 21 Oct)."""
@@ -41,8 +54,16 @@ def moods_page(request, slug=None, section=''):
         if found.slug != slug:  # renamed since: its page now has the new name
             from django.shortcuts import redirect
             return redirect(f'/moods/{found.slug}/', permanent=False)
+    if card and PREVIEWER.search(request.headers.get('User-Agent', '')):
+        return render(request, 'conversations/card.html', {
+            'card': card, 'card_url': request.build_absolute_uri(),
+            'card_icon': request.build_absolute_uri('/moods/icon-512.png')})
     device = mood_auth.device_for(request)
     return render(request, 'conversations/moods.html', {
+        # A link's card where its address is shared (tiding_links.card): Open Graph tags, read before any script.
+        'card': card, 'card_url': request.build_absolute_uri() if card else '',
+        'card_icon': request.build_absolute_uri('/moods/icon-512.png') if card else '',
+        'banner': banner_context(),
         'initial_slug': slug or '',
         'initial_section': section,
         # A preview can pretend to be someone, to show the composer; its
@@ -64,16 +85,38 @@ def moods_page(request, slug=None, section=''):
         'faces_on': faces.enabled(),
         # An admin signed in with their SSH key may delete anyone's message (services/retract.py).
         'viewer_admin': bool(device) and device.tier == 'key' and device.entity_id in getattr(settings, 'MOOD_ADMINS', ()),
+        # The merge button, /merge and a 🪢 ask's Merge…, for a merger signed in with their key (services/merge_orders).
+        'can_merge': bool(device) and device.tier == 'key' and merge_orders.can_press(device.entity_id),
         # PickiPedia names, shown for the names here (from hunter's inventory).
         'wiki_names': wiki_auth.names(),
         # Notifications with magenta closed (services/push.py): what browsers subscribe with. '' if off.
         'push_key': push_key(),
         'page_version': page_version(),
-        # The slash commands, for the composer to offer as one is typed (services/agent_commands).
-        'slash_commands': json.dumps(agent_commands.suggestions()),
+        'git_commit': git_commit() or page_version()[:10],
+        # The slash commands, for the composer to offer as one is typed (services/emergent_commands).
+        'slash_commands': json.dumps(emergent_commands.suggestions()),
         # The words people read where they're settable on PickiPedia (Magenta:Interface; services/interface_words.py).
         'interface_words': json.dumps(interface_words()),
     })
+
+
+def banner_context():
+    """The message across the top: reads from disk first (never the DB, so it works when the DB is down),
+    then falls back to settings knobs; empty colours fall back to warning colours."""
+    from .services import banner
+    disk_b = banner.get_banner()
+    if disk_b:
+        style = ';'.join(p for p in (f"background:{disk_b['bg']}" if disk_b.get('bg') else '',
+                                     f"color:{disk_b['fg']}" if disk_b.get('fg') else '') if p)
+        return {'text': disk_b.get('message', ''), 'style': style}
+    try:
+        from .services import settings as knobs
+        at = knobs.global_values(['banner', 'banner_bg', 'banner_fg'])
+        style = ';'.join(p for p in (f"background:{at['banner_bg']}" if at['banner_bg'] else '',
+                                     f"color:{at['banner_fg']}" if at['banner_fg'] else '') if p)
+        return {'text': at['banner'], 'style': style}
+    except Exception:
+        return {'text': '', 'style': ''}
 
 
 def interface_words():
@@ -96,6 +139,24 @@ def push_key():
 
 
 @functools.cache
+def git_commit():
+    """The magenta git commit this runs from (Justin, 30 Oct: click the live dot to see/copy version):
+    MAGENTA_COMMIT, else git rev-parse short HEAD; '' if neither says."""
+    found = os.environ.get('MAGENTA_COMMIT', '').strip()
+    if found:
+        return found[:10]
+    try:
+        import subprocess
+        return subprocess.run(
+            ['git', 'rev-parse', '--short=10', 'HEAD'],
+            capture_output=True, text=True, timeout=2,
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        ).stdout.strip()
+    except Exception:
+        return ''
+
+
+@functools.cache
 def page_version():
     """This page's code as served now, and the code that renders what it shows (a message's HTML is
     made on the server). A page left open compares it (api/servers) and offers a reload; a browser's
@@ -103,50 +164,112 @@ def page_version():
     otherwise stay broken in it)."""
     from django.template.loader import get_template
     from .services import embeds, mood_view
-    digest = hashlib.sha256()
-    for path in (get_template('conversations/moods.html').origin.name,
-                 get_template('conversations/name_art_css.html').origin.name, mood_view.__file__, embeds.__file__):
-        with open(path, 'rb') as f:
-            digest.update(f.read())
-    return digest.hexdigest()[:12]
+    paths = (get_template('conversations/moods.html').origin.name,
+             get_template('conversations/name_art_css.html').origin.name, mood_view.__file__, embeds.__file__)
+    # Hashed again only when a file changes: ~700 KB read and hashed on every /api/servers otherwise.
+    stamp = tuple((path, os.stat(path).st_mtime_ns, os.stat(path).st_size) for path in paths)
+    if _page_version[0] != stamp:
+        digest = hashlib.sha256()
+        for path in paths:
+            with open(path, 'rb') as f:
+                digest.update(f.read())
+        _page_version[:] = [stamp, digest.hexdigest()[:12]]
+    return _page_version[1]
+
+
+_page_version = [None, '']
 
 
 @require_GET
 def api_moods(request):
     """Every Mood, most recently active first; archived ones flagged (the page lists them apart)."""
+    from .services.mood_cache import moods_list
+    entry, how = moods_list(_build_moods_list)
+    response = JsonResponse(entry['body'])
+    response['Server-Timing'] = f'{how};dur=0, {entry["timing"]}'
+    return response
+
+
+def _build_moods_list():
+    """(body, Server-Timing) of the Moods list: built off the request when it can be (services/mood_cache.py)."""
     from .services import settings as knobs
-    archived, pinned = knobs.archived_slugs(), knobs.mood_flagged('pinned')
+    # Timed (Justin, 29 Oct: reopening #search "took quite a while"; this list took 5-20s then): Server-Timing
+    # says which part, and the slowest Mood's own payload; logged when slow.
+    clock = LookClock()
+    archived, pinned = clock('flags', lambda: (knobs.archived_slugs(), knobs.mood_flagged('pinned')))
     moods = list(Mood.objects.all())
     from .services.tools_ask import KINDS, open_requests
-    asked = open_requests()  # 🔨 🔀 🚀: emergents' open asks there
-    payloads = [{**mood_payload(m), 'archived': m.slug in archived, 'pinned': m.slug in pinned,
-                 **({'asked': asked[m.slug]} if m.slug in asked else {})} for m in moods]
+    asked = clock('tools', open_requests)  # 🔨 🪢 🖥️: emergents' open asks there
+    from .services.temperature import temperatures
+    warmth = clock('temperature', temperatures)  # each Mood's past day, people and emergents apart
+    clock.lap('_')
+    each, payloads = [], []
+    for m in moods:
+        began = clock.now()
+        payloads.append({**mood_payload(m), 'archived': m.slug in archived, 'pinned': m.slug in pinned,
+                         'temperature': warmth.get(m.pk, {}),
+                         **({'asked': asked[m.slug]} if m.slug in asked else {})})
+        each.append((clock.now() - began, m.slug))
+    clock.lap('payloads')
     # A Mood nobody has spoken in yet ranks by when it was started: a new one first.
     started = {m.slug: m.created_at.isoformat() for m in moods}
-    payloads.sort(key=lambda p: p['last_at'] or started[p['slug']], reverse=True)
+    # A Mood is as recent as the newest word in it or in any of its threads, threads of threads too (Justin,
+    # 31 Oct): a busy thread keeps the Mood it came from up the list, with the thread nested under it.
+    active = {p['slug']: p['last_at'] or started[p['slug']] for p in payloads}
+    parent = {p['slug']: p.get('thread_of') for p in payloads}
+    for slug, at in list(active.items()):
+        seen, up = {slug}, parent.get(slug)
+        while up in active and up not in seen:
+            active[up] = max(active[up], at)
+            seen.add(up)
+            up = parent.get(up)
+    payloads.sort(key=lambda p: active[p['slug']], reverse=True)
+    for p in payloads:
+        p['active_at'] = active[p['slug']]  # the page re-sorts by it as live news arrives (Justin, 1 Nov: threads too)
     payloads.sort(key=lambda p: not p['pinned'])  # pinned first, each part still newest first
     people = ThinkingEntity.objects.order_by('name')
     look = knobs.looks()
     from .services.mood_view import GROUPS, group_members
-    from .services.emergent_powers import powers, pronouns
+    from .services.emergent_powers import frames, powers, pronouns, time_zones
     people = list(people)
-    power = powers([p.name for p in people if not p.is_biological_human])
-    said = pronouns([(p.name, p.is_biological_human) for p in people])
-    return JsonResponse({'moods': payloads, 'people': [
+    power = clock('powers', powers, [p.name for p in people if not p.is_biological_human])
+    said = clock('pronouns', pronouns, [(p.name, p.is_biological_human) for p in people])
+    framed = clock('frames', frames, [(p.name, p.is_biological_human) for p in people])
+    zoned = clock('zones', time_zones, [(p.name, p.is_biological_human) for p in people])
+    body = {'moods': payloads, 'people': [
         {'name': p.name, 'is_human': p.is_biological_human,
          **(look[p.name] if p.is_biological_human and p.name in look else {}),
          **({'for': power[p.name]['for'], 'for_short': power[p.name]['short']} if p.name in power else {}),
-         **({'pronouns': said[p.name]} if p.name in said else {})}
+         **({'pronouns': said[p.name]} if p.name in said else {}),
+         **({'frame': framed[p.name]} if p.name in framed else {}),
+         **({'zone': zoned[p.name]} if p.name in zoned else {})}
         for p in people],
         # Tags for a group (@core): what each is, and who it mentions now.
-        'groups': [{'name': g, 'is': what, 'members': group_members(g)} for g, what in GROUPS.items()]})
+        'groups': [{'name': g, 'is': what, 'members': group_members(g)} for g, what in GROUPS.items()]}
+    clock.lap('people')
+    if each:
+        took, slug = max(each)
+        clock.laps.append((f'slowest;desc="{slug}"', took))
+    clock.report(HttpResponse(), 'Moods list')  # logged when slow
+    return body, clock.header()
+
+
+def zones_here(mood):
+    """{name: zone} for the emergents and the people who've spoken here, those who've set theirs."""
+    from .services.emergent_powers import time_zones
+    from .services.mood_view import said_in
+    everyone = list(ThinkingEntity.objects.values_list('name', 'is_biological_human'))
+    here = set(said_in(mood)['participants'])  # kept until something new lands here, not a join every poll
+    said = time_zones(everyone)
+    return {n: z for n, z in said.items() if n in here or any(n == m and not h for m, h in everyone)}
 
 
 def pronouns_here(mood):
     """{name: pronouns} for the emergents and the people who've spoken here, those who've set theirs."""
     from .services.emergent_powers import pronouns
+    from .services.mood_view import said_in
     everyone = list(ThinkingEntity.objects.values_list('name', 'is_biological_human'))
-    here = {e.name for e in mood.thinking_entities()}
+    here = set(said_in(mood)['participants'])  # kept until something new lands here, not a join every poll
     said = pronouns(everyone)
     return {n: p for n, p in said.items() if n in here or any(n == m and not h for m, h in everyone)}
 
@@ -157,6 +280,14 @@ def api_tokens(request):
     (services/tokens.py). Its own request, so a slow wiki never holds up the page."""
     from .services import tokens
     return JsonResponse({'blue_railroad': tokens.blue_railroads()})
+
+
+def api_avatars(request):
+    """Each person's picture, for the faces beside their words: {"pictures": {name: url}} (services/avatars.py).
+    Its own request, as tokens are, so a slow wiki never holds up the page; no picture, and the page draws initials."""
+    from .services import avatars
+    people = ThinkingEntity.objects.filter(is_biological_human=True).values_list('name', flat=True)
+    return JsonResponse({'pictures': avatars.pictures(set(people))})
 
 
 def _watchers(request, mood):
@@ -271,9 +402,9 @@ def api_mood_turns(request, slug):
                                **{k: text.get(k) for k in ('type', 'server', 'state', 'commit', 'by', 'note', 'took', 'agent',
                                                    'kind', 'title', 'user', 'comment', 'delta', 'revid', 'at', 'thumb',
                                                    'who', 'tier', 'label', 'device', 'devices', 'file', 'page', 'sha',
-                                                   'message', 'already', 'author', 'for', 'from_mood', 'to_mood', 'into', 'about', 'context',
+                                                   'message', 'already', 'author', 'for', 'from_mood', 'to_mood', 'thread', 'into', 'was', 'about', 'context',
                                                    'pulled', 'pull', 'commit_url', 'cid', 'draft', 'as', 'key',
-                                                   'tiding', 'comment_id', 'changes', 'task', 'revision', 'reason', 'tools')},
+                                                   'tiding', 'comment_id', 'changes', 'ref', 'changed', 'task', 'revision', 'reason', 'tools', 'lines', 'steps', 'job', 'stage', 'url', 'hook', 'via', 'error')},
                                # A deploy's server, linked to its page; a release, with its player.
                                **({'server_url': servers.page_url(text.get('server'))} if text.get('type') == 'deploy' else {}),
                                **({'html': render_html(f"[[Release:{text['cid']}]]")}
@@ -281,7 +412,10 @@ def api_mood_turns(request, slug):
                                # A handoff's context, as a message is shown (services/handoff.py).
                                **({'html': render_html(text.get('context') or '')} if text.get('type') == 'handoff' else {}),
                                # A task's prompt, filled in, as it was sent (services/tasks.py).
-                               **({'html': render_html(text.get('text') or '')} if text.get('type') == 'task' else {})})
+                               **({'html': render_html(text.get('text') or '')} if text.get('type') == 'task' else {}),
+                               # A comment on a work's page, whole (services/tiding_links._notice; Justin, 9 Nov).
+                               **({'html': said_html(text['text'])}
+                                  if text.get('type') == 'tiding-comment' and text.get('text') else {})})
         elif kind == 'compaction':
             compactions_out.append({'id': str(msg.id), 'session_id': str(msg.session_id or ''),
                                     'created_at': msg.created_at.isoformat(), 'html': render_html(text)})
@@ -362,7 +496,7 @@ def api_mood_turns(request, slug):
         'has_earlier': clock('earlier', lambda: bool(limit or (start and before)) and first is not None and mood.messages.filter(
             is_sidechain=False, created_at__lt=first).exists()),
         'activity': clock('activity', activity, mood),
-        # Every agent at work here, each with its own line on the page.
+        # Every emergent at work here, each with its own line on the page.
         'activities': clock('activities', activities, mood),
         # Who reads without signing in: how many, to everyone; their addresses, to an SSH-key sign-in.
         **clock('watchers', _watchers, request, mood),
@@ -370,13 +504,15 @@ def api_mood_turns(request, slug):
         'tasks': clock('tasks', background_tasks, mood),
         # Whether each agent is listening here (the hush menu in the head).
         'listening': {name: a['listening'] for name, a in agents.items()},
-        # Each agent here: listening, model, effort, and how full its context is.
-        'agents': agents,
+        # Each emergent here: listening, model, effort, and how full its context is.
+        'emergents': agents,
         'scram': clock('scram', settings_scram),
         'typing': clock('typing', typing_in, mood.slug),
         # Each one's own pronouns, as set on their own account: the emergents and the people here. The runner
         # checks every word against its allowlist before a wake says them (services/emergent_powers.pronouns).
         'pronouns': clock('pronouns', pronouns_here, mood),
+        # And each one's time zone, as set on their own account: the wake says what time it is where they are.
+        'zones': clock('zones', zones_here, mood),
         'recording': recording_in(mood.slug),  # of those typing, who's speaking a memo
     }), f'look at #{mood.slug}' + (' (what is new)' if after is not None else ''))
 
@@ -389,30 +525,52 @@ def todo_stamp():
     return todo.stamp()
 
 
+AGENTS_KEPT = 15  # seconds at most: a listening "until" runs out, a harness reports its models
+
+
 def agents_in(mood):
-    """name -> {listening, model, effort, context} for each agent, in this Mood."""
+    """name -> {listening, model, effort, context} for each agent, in this Mood.
+
+    Every tab asks it with every poll, every 4 s, and it sorts the whole settings history a few
+    times over for each emergent: ~0.4 s alone, over a second under five tabs' load (tabs.py, 6 Nov).
+    So it's kept, stamped with the newest setting and the newest message here: a setting changed or
+    a word said shows at the next poll, as before."""
+    from django.core.cache import cache
+    from django.db.models import Count
+    from .models import Setting
+    settings_now = Setting.objects.aggregate(n=Count('id'), at=Max('created_at'))
+    newest = mood.messages.order_by('-created_at').values_list('created_at', flat=True).first()
+    stamp = (settings_now['n'], settings_now['at'] and settings_now['at'].isoformat(),
+             newest and newest.isoformat())
+    key = f'agents-in:{mood.pk}'
+    kept = cache.get(key)
+    if kept and kept['stamp'] == stamp:
+        return kept['agents']
+    agents = _agents_in(mood)
+    cache.set(key, {'stamp': stamp, 'agents': agents}, AGENTS_KEPT)
+    return agents
+
+
+def _agents_in(mood):
     from .services import settings as knobs
     from .services.mood_view import context_in
     from .models import Setting
     agents = ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True)
     shown = ('listening', 'model', 'mention_effort', 'ultracode', 'catch_up_tokens', 'discretion', 'verbosity')
     rows = list(Setting.objects.filter(key__in=shown))
-    from .services import agent_settings
-    every = agent_settings._rows()
-    # Which harness reported what it can run (the menu fetches the list itself, from api_agent_models).
+    from .services import emergent_settings
+    every = emergent_settings._rows()
+    # Which harness reported what it can run (the menu fetches the list itself, from api_emergent_models).
     from .models import HarnessModels
-    catalogs = dict(HarnessModels.objects.values_list('agent_id', 'harness'))
+    catalogs = dict(HarnessModels.objects.values_list('emergent_id', 'harness'))
     from .models import Message
     out = {}
     for name in agents:
-        resolved = knobs.resolve(mood.slug, name)
+        resolved = knobs.resolve(mood.slug, name, rows=every)  # the rows read once above, not once an agent
         context = context_in(mood, name)
         # No model set and no turn here yet: the one it last ran on anywhere, so the bar
         # names a model, never "default" (Justin, 27 Oct).
-        runs = resolved['model'] or (context or {}).get('model') or (
-            Message.objects.filter(sender_id=name, is_sidechain=False, model_backend__isnull=False)
-            .exclude(model_backend__in=('', '<synthetic>')).order_by('-created_at')
-            .values_list('model_backend', flat=True).first() or '')
+        runs = resolved['model'] or (context or {}).get('model') or last_model_of(name)
         out[name] = {'listening': resolved['listening'], 'model': resolved['model'],
                      'effort': resolved['mention_effort'],
                      'ultracode': bool(resolved['ultracode']),
@@ -425,11 +583,29 @@ def agents_in(mood):
                      'set_by': knobs.set_by(mood.slug, name, shown, rows=rows),
                      'context': context, 'runs': runs,
                      'catalog': catalogs.get(name)}
-        # What's changed in its settings here since its last word: told at its next wake (agent_settings).
-        changes, by, note = agent_settings.changed_since(mood.slug, name, rows=every)
+        # What's changed in its settings here since its last word: told at its next wake (emergent_settings).
+        changes, by, note = emergent_settings.changed_since(mood.slug, name, rows=every)
         if changes:
             out[name]['changed'] = {'changes': changes, 'by': by, 'note': note}
     return out
+
+
+LAST_MODEL_KEEP = 600  # seconds: the model an agent last ran on anywhere changes once a day, if that
+
+
+def last_model_of(name):
+    """The model `name` last ran on in any Mood, or ''. Kept LAST_MODEL_KEEP seconds: the ask sorts every row the
+    agent ever sent, and it was asked every poll for each agent with no model set (6 Nov: ~1 s in #general)."""
+    from django.core.cache import cache
+    from .models import Message
+    key = f'last-model:{name}'
+    found = cache.get(key)
+    if found is None:
+        found = (Message.objects.filter(sender_id=name, is_sidechain=False, model_backend__isnull=False)
+                 .exclude(model_backend__in=('', '<synthetic>')).order_by('-created_at')
+                 .values_list('model_backend', flat=True).first() or '')
+        cache.set(key, found, LAST_MODEL_KEEP)
+    return found
 
 
 def settings_scram():
@@ -489,8 +665,52 @@ def media_file(request, sha256, ext):
     return response
 
 
-PREVIEW_EDGE = 288  # a tidings thumbnail's longest side, in pixels
+PICTURE_MIMES = ('image/png', 'image/jpeg', 'image/gif', 'image/webp')
+AS_IT_IS = 'as it is'  # media_fit: this picture is served as it was stored, not made smaller
 PREVIEW_CACHE_SECONDS = 7 * 86400  # kept made here; a browser keeps it for good (named by its hash, it never changes)
+
+
+@require_GET
+def media_fit(request, sha256, ext, kb):
+    """A stored picture under `kb` kilobytes: what a Mood shows (100) and what its lightbox opens
+    (800), made once and cached (services/media.shown_at). The stored bytes are untouched, and a
+    person who wants the picture whole follows "full size" to it, or to PickiPedia where it went.
+
+    Only the sizes we ask for: anyone could otherwise have the server make a hundred of each
+    picture. Named by the hash as the file itself is, so a browser may keep it for good.
+    """
+    from django.core.cache import cache
+    from django.http import HttpResponse
+
+    from .models import Media
+    from .services import media as pictures
+
+    if kb not in pictures.SHOWN_AT:
+        raise Http404('no such size')
+    item = Media.objects.filter(sha256=sha256).first()
+    if item is None or Media.EXTENSIONS.get(item.mime) != ext or item.mime not in PICTURE_MIMES:
+        raise Http404('no such image')
+    made = cache.get(f'media-fit:{sha256}:{kb}')
+    if made is None:
+        data = bytes(item.data)
+        body, mime = pictures.shown_at(data, item.mime, kb)
+        # One already under the budget, or one that can't be shrunk (an animation), is the file
+        # itself: sent there rather than kept a second time under another name.
+        made = AS_IT_IS if body is data else (body, mime)
+        cache.set(f'media-fit:{sha256}:{kb}', made, PREVIEW_CACHE_SECONDS)
+    if made == AS_IT_IS:
+        response = HttpResponseRedirect(item.url)
+        response['Cache-Control'] = 'public, max-age=31536000, immutable'
+        return response
+    body, mime = made
+    response = HttpResponse(body, content_type=mime)
+    response['Cache-Control'] = 'public, max-age=31536000, immutable'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Content-Security-Policy'] = "default-src 'none'; sandbox"
+    return response
+
+
+PREVIEW_EDGE = 288  # a tidings thumbnail's longest side, in pixels
 
 
 @require_GET
@@ -507,7 +727,7 @@ def media_preview(request, sha256, ext):
 
     item = Media.objects.filter(sha256=sha256).first()
     if (item is None or Media.EXTENSIONS.get(item.mime) != ext
-            or item.mime not in ('image/png', 'image/jpeg', 'image/gif', 'image/webp')):
+            or item.mime not in PICTURE_MIMES):
         raise Http404('no such image')
     cached = cache.get(f'media-preview:{sha256}')
     if cached is None:
@@ -550,7 +770,7 @@ def _in_a_mood(message_id):
             .select_related('mood').first())
 
 
-@require_GET
+@require_safe  # HEAD too, as a link previewer may ask
 def front_page(request):
     """magenta's front page (services/front.py): anyone may read it, signed in or not."""
     from .services import front
@@ -560,6 +780,7 @@ def front_page(request):
                                                         # The page's first line first, always; the rest after
                                                         # it, in turns (Justin, 27 Oct).
                                                         'slogan': slogans[0],
+                                                        'banner': banner_context(),
                                                         'here': here, 'qr': front.qr_svg(here)})
 
 
@@ -577,7 +798,8 @@ def message_page(request, message_id):
 @require_GET
 def api_message_wiki(request, message_id):
     """{"wikitext"}: the message as a card for PickiPedia, {{Magenta message|...}} with its words in it
-    (services/wiki_embed.py). ?chars=N or all: how many characters the card shows (else the template's 280)."""
+    (services/wiki_embed.py). ?chars=N or all: how many characters the card shows (else the template's 280);
+    ?inline=1: a one-line citation for prose instead of the card."""
     from .models import MessageChange
     from .services import wiki_embed
     message = _in_a_mood(message_id)
@@ -586,7 +808,8 @@ def api_message_wiki(request, message_id):
     chars = request.GET.get('chars') or None
     if chars is not None and chars != 'all' and not (chars.isdigit() and 0 < int(chars) <= 100000):
         return JsonResponse({'error': 'chars: a number, or all'}, status=400)
-    return JsonResponse({'wikitext': wiki_embed.template_call(message, chars=chars)})
+    inline = request.GET.get('inline') in ('1', 'yes', 'true')
+    return JsonResponse({'wikitext': wiki_embed.template_call(message, chars=chars, inline=inline)})
 
 
 @require_GET
@@ -616,12 +839,15 @@ def api_pulse(request):
     from .services import settings as knobs
 
     humans = set(ThinkingEntity.objects.filter(is_biological_human=True).values_list('name', flat=True))
-    agent = request.GET.get('agent', 'magent')
+    agent = request.GET.get('emergent', 'magent')
     rows = list(Setting.objects.exclude(key__in=knobs.MODERATION_KEYS))
     archived = knobs.archived_slugs()
     wiki_feed.nudge()  # asked every second by the runner: the wiki feed's clock (at most once a minute)
+    wiki_changes.nudge()  # and the sweep that forgets what's kept of each page changed on the wiki (once a minute)
     push.nudge()       # and the push clock: notices to send to closed pages (at most every 10 s)
     wiki_ledger.nudge()  # and the Moods' links, written to PickiPedia (at most every 30 s)
+    pr_cards.nudge()     # and the pull requests' cards, VersionControl:PRs/... (at most every 10 min)
+    front_feeds.nudge()  # and the front page's feeds on PickiPedia, Template:Magenta tidings and latest (every 10 min)
     moods = []
     for mood in Mood.objects.all():
         said = mood.messages.filter(is_sidechain=False).exclude(sender_id__in=MACHINERY_SENDERS)
@@ -643,12 +869,15 @@ def api_pulse(request):
     from .services import access
     return JsonResponse({
         'now': timezone.now().isoformat(),
-        'agent': agent,
+        'emergent': agent,
         # Who has just signed in, for a runner to greet if it knows them (services/access.py).
         'arrivals': access.recent_arrivals(),
         # An admin's emergency stop: while set, a runner wakes nothing.
         'scram': knobs.scram(),
         'budget': {'consider_usd_per_day': knobs.global_value('consider_usd_per_day')},  # the runner's own
+        # The newest wiki hook run's id (services/wiki_hooks.seq): moved on, a page changed on PickiPedia,
+        # and the runner asks /api/wiki-hooks/?since= which, to forget its own copies (poller/wiki_rules).
+        'wiki': {'seq': wiki_hooks.seq()},
         'moods': moods,
     })
 
@@ -734,6 +963,7 @@ def api_here(request, slug):
         return JsonResponse({'error': 'sign in to be shown'}, status=401)
     mood = Mood.by_slug_or_404(slug)
     presence.note(device.entity_id, mood.slug)
+    presence.walked(device.entity_id, mood.slug)
     cache.delete('moods-live')  # seen there at the next look, not three seconds on
     return JsonResponse({'here': mood.slug})
 
@@ -749,15 +979,20 @@ def api_mood_sessions(request, slug):
     """
     mood = Mood.by_slug_or_404(slug)
 
-    def sessions_in(where, before=None):
+    def sessions_in(where, before=None, after=None):
         messages = Message.objects.filter(mood=where, session_id__isnull=False)
+        if after is not None:
+            messages = messages.filter(created_at__gt=after)
         sender = request.GET.get('sender')
         if sender:
             messages = messages.filter(sender_id=sender.lower())
         found = messages.values('session_id').annotate(last_at=Max('created_at')).order_by('-last_at')
         return [s for s in found if before is None or s['last_at'] <= before]
 
-    sessions, came_from = sessions_in(mood), None
+    # A thread forked again (Justin, 29 Oct: "re-copy the mood's contexts into the thread") counts only what was
+    # said here since: what came before stays on the page, out of its emergents' context.
+    forked = mood.forked_at if mood.thread_of_id else None
+    sessions, came_from = sessions_in(mood, after=forked), None
     # A thread forked from another Mood: until an agent has spoken here, it goes on from where it was there
     # when the thread was forked -- its session then, never one from after.
     if not sessions and mood.thread_of_id and mood.forked_at:
@@ -867,7 +1102,7 @@ def api_search(request):
     harness's wrappers. Case-insensitive.
     """
     from django.db.models import TextField
-    from django.db.models.functions import Cast
+    from django.db.models.functions import Cast, Lower
 
     q = (request.GET.get('q') or '').strip()[:200]
     terms = search_terms(q)
@@ -878,10 +1113,16 @@ def api_search(request):
     names = known_names()
     rows = (Message.objects.filter(mood__isnull=False, is_sidechain=False)
             .exclude(sender_id__in=MACHINERY_SENDERS)
-            .annotate(text=Cast('content', TextField())))
-    for term in terms:  # narrowed in the database; the prose itself is checked below
+            .annotate(text=Cast('content', TextField()),
+                      ltxt=Lower(Cast('content', TextField()))))
+    # Narrowed in the database via lower(content::text): pg_trgm's GIN index
+    # (migration 0042_search_vectors) serves this LIKE; the old icontains over
+    # a year of messages was a full scan. The prose itself is still checked
+    # below, case-insensitively, so the index only decides what rows arrive.
+    for term in terms:
         words = term.split()
-        rows = rows.filter(text__icontains=words[0]) if len(words) > 1 else rows.filter(text__icontains=term)
+        need = words[0] if len(words) > 1 else term
+        rows = rows.filter(ltxt__contains=need.lower())
     mood = request.GET.get('mood')
     if mood:
         found = Mood.by_slug(mood)
@@ -889,7 +1130,7 @@ def api_search(request):
             return JsonResponse({'q': q, 'mood': mood, 'hits': [], 'more': None})
         rows = rows.filter(mood_id__in=mood_and_threads(found)) if request.GET.get('threads') == '1' else rows.filter(mood=found)
     who = (request.GET.get('who') or '').strip()
-    if who in ('human', 'emergent', 'agent'):
+    if who in ('human', 'emergent'):
         rows = rows.filter(sender_id__in=ThinkingEntity.objects.filter(
             is_biological_human=who == 'human').values_list('name', flat=True))
     elif who:
@@ -897,7 +1138,7 @@ def api_search(request):
     before = parse_datetime(request.GET.get('before') or '')
     if before:
         rows = rows.filter(created_at__lt=before)
-    titles = dict(Mood.objects.values_list('slug', 'title'))
+    titles = {m.slug: m.label for m in Mood.objects.all()}
     hits, last, done = [], None, False
     rows = rows.select_related('sender').order_by('-created_at')
     for _ in range(SEARCH_READS):
@@ -954,7 +1195,7 @@ def api_recent(request):
     order = 'created_at' if oldest else '-created_at'
     names = known_names()
     agents = set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
-    titles = dict(Mood.objects.values_list('slug', 'title'))
+    titles = {m.slug: m.label for m in Mood.objects.all()}
     events = []
 
     progress = request.GET.get('progress') == '1'
@@ -990,7 +1231,7 @@ def api_recent(request):
     for row in Setting.objects.filter(created_at__gt=since).order_by(order)[:limit]:
         value = row.value if not isinstance(row.value, dict) else (row.value.get('mode') or row.value)
         events.append({'kind': 'set', 'at': row.created_at.isoformat(), 'mood': mood_slug(row.mood_id),
-                       'who': row.set_by_id or '', 'text': f"{row.key} for {row.agent_id or 'every agent'}: {value}"[:140]})
+                       'who': row.set_by_id or '', 'text': f"{row.key} for {row.emergent_id or 'every emergent'}: {value}"[:140]})
 
     told = set()  # a redeploy is announced in several Moods; list it once
     for row in (Message.objects.filter(source_file='deploy', created_at__gt=since).order_by(order)
@@ -1010,7 +1251,7 @@ def api_recent(request):
 
     for mood in Mood.objects.filter(created_at__gt=since).order_by(order)[:limit]:
         events.append({'kind': 'opened', 'at': mood.created_at.isoformat(), 'mood': mood.slug, 'who': '',
-                       'text': mood.title or mood.slug})
+                       'text': mood.label})
 
     events.sort(key=lambda e: e['at'], reverse=not oldest)
     for e in events:
@@ -1090,9 +1331,53 @@ def notices_for(name, since, limit=NOTICES_MAX, everything=False):
             found.append({'kind': 'said', 'from': by, 'mood': msg.mood_slug, 'turn': turn_payload(msg, text, names)})
         if len(found) >= limit:
             break
-    found += talk_page_notices(name, since)
+    if len(found) >= limit:
+        # Agents' answers can fill the cap in minutes (Justin: 100 in under an hour), and a person's
+        # @mention from before them was cut and never told (29 Oct: Skyler's to Justin). Mentions
+        # are what the bell is for: the rest of the window, only posts that could mention anyone.
+        from django.db.models import Q, TextField
+        from django.db.models.functions import Cast
+        older = (messages.filter(created_at__lt=parse_datetime(found[-1]['turn']['created_at']))
+                 .annotate(t=Cast('content', TextField())).filter(Q(t__contains='@') | Q(t__contains='↩')))
+        mentions = []
+        for msg in older.iterator():
+            if msg.sender_id not in names or msg.sender_id == name:
+                continue
+            text = prose(msg.content)
+            if text and not is_wrapper(text) and not is_summary(msg) and name in addressed_in(text, names, by=msg.sender_id):
+                mentions.append({'kind': 'mention', 'from': 'agent' if msg.sender_id in agents else 'person',
+                                 'mood': msg.mood_slug, 'turn': turn_payload(msg, text, names)})
+                if len(mentions) >= limit:
+                    break
+        # Mentions first, then the newest of the rest, to the cap.
+        kept = [n for n in found if n['kind'] == 'mention'] + mentions
+        rest = [n for n in found if n['kind'] != 'mention']
+        found = kept + rest[:max(0, limit - len(kept))]
+    found += talk_page_notices(name, since) + helper_cut_notices(name, since)
     found.sort(key=lambda n: n['turn']['created_at'], reverse=True)
-    return found[:limit]
+    return found if len(found) <= limit else _mentions_first(found, limit)
+
+
+def helper_cut_notices(name, since):
+    """A helper stopped before it reported, told to whoever woke the turn that started it (views_runner.finish_turn)."""
+    out = []
+    for msg in (Message.objects.filter(source_file='helper', created_at__gt=since, content__type='helper-cut')
+                .select_related('mood').order_by('-created_at')[:20]):
+        c = msg.content
+        if name not in (c.get('for') or []) or msg.mood is None:
+            continue
+        out.append({'kind': 'mention', 'from': 'agent', 'mood': msg.mood.slug, 'turn': {
+            'id': str(msg.id), 'sender': c.get('agent'), 'created_at': msg.created_at.isoformat(),
+            'text': f"⚠ its helper “{c.get('label')}” stopped when the run ended, before it reported"}})
+    return out
+
+
+def _mentions_first(found, limit):
+    """At most `limit`, newest first, keeping every mention and talk-page note there's room for."""
+    told = [n for n in found if n['kind'] in ('mention', 'talk')][:limit]
+    keep = {id(n) for n in told}
+    keep |= {id(n) for n in [n for n in found if id(n) not in keep][:limit - len(told)]}
+    return [n for n in found if id(n) in keep]
 
 
 def talk_page_notices(name, since):
@@ -1132,6 +1417,51 @@ def api_yarn(request, clip):
     return JsonResponse({'url': url, **({'still': still} if still else {})})
 
 @require_GET
+def api_wiki_exists(request):
+    """?titles=A|B|C (up to 50): {"exists": {title: true/false}}, so a message's [[links]] can be blue or red
+    as PickiPedia shows them (services/wiki_exists.py)."""
+    from .services import wiki_exists
+    titles = [t for t in request.GET.get('titles', '').split('|') if t.strip()][:50]
+    return JsonResponse({'exists': wiki_exists.exists(titles)})
+
+
+@require_GET
+def api_wiki_titles(request):
+    """{"titles": [...]}: every page a [[link]] names, for the composer to match anywhere in a title
+    (services/wiki_titles.py). Kept five minutes by the browser too."""
+    from .services import wiki_titles
+    answer = JsonResponse({'titles': wiki_titles.titles()})
+    answer['Cache-Control'] = 'private, max-age=300'
+    return answer
+
+
+@require_GET
+def api_wiki_tiding(request):
+    """?title=: whether a PickiPedia page is a tiding here, for the banner the wiki draws atop it (Justin,
+    #interfaces, 13 Nov 2026). {"tiding": its page here, "words": Magenta:Interface's wiki-tiding-banner}, or
+    {"tiding": null}. Asked by the wiki's page in a reader's browser, so any site may read it: it's what
+    Tidings shows anyone. With ?recent=N (a post's page on the wiki asks, from its server: Justin,
+    #pickipedia-style-and-main-page, 13 Nov 2026), also its "title", "score", how many "comments", and the last
+    N things said, "recent" (tiding_links.recent)."""
+    from django.conf import settings
+    from .services import interface_words, tiding_links
+    found = tiding_links.on_wiki(request.GET.get('title', '')[:300])
+    base = getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.cryptograss.live').rstrip('/')
+    said = {'tiding': f'{base}/tidings/{found}/', 'id': found,
+            'words': interface_words.words()['wiki-tiding-banner']} if found else {'tiding': None}
+    most = request.GET.get('recent', '')
+    if found and most.isascii() and most.isdigit() and 0 < int(most[:4]):
+        from .models import Tiding
+        tiding = Tiding.objects.select_related('message').filter(id=found).first()
+        if tiding is not None:
+            said.update(tiding_links.recent(tiding, int(most[:4])))
+    answer = JsonResponse(said)
+    answer['Access-Control-Allow-Origin'] = '*'
+    answer['Cache-Control'] = 'public, max-age=120'
+    return answer
+
+
+@require_GET
 def api_wiki_preview(request):
     """?title=: a PickiPedia page in brief, for the card shown on a link to it (services/wiki_preview.py).
     {'title', 'url', 'summary', 'facts', 'art', 'image'}; 404 if there's no such page."""
@@ -1142,6 +1472,86 @@ def api_wiki_preview(request):
     response = JsonResponse(found)
     response['Cache-Control'] = 'public, max-age=3600'
     return response
+
+
+@require_GET
+def api_glance(request):
+    """At a glance (services/glance.py; R.J., 13 Nov): who's on what, what needs people, and what each person
+    means to do. ?window=day (7,200 blocks) or week. The same for everyone: the page puts its reader's own first."""
+    from .services import glance
+    from .services.todo_types import TYPES
+    return JsonResponse({**glance.glance(request.GET.get('window') or 'day'), 'types': TYPES})
+
+
+@require_POST
+def api_glance_intention(request):
+    """{"text"}: what you mean to do today or this week, for the pane (services/glance.py). Your own only, from
+    any device you're signed in on; empty clears it."""
+    from .services import glance, settings as knobs
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None or not device.entity.is_biological_human:
+        return JsonResponse({'error': 'sign in to say what you mean to do'}, status=401)
+    try:
+        text = json.loads(request.body).get('text')
+    except (ValueError, AttributeError):
+        return JsonResponse({'error': 'expected {"text": ...}'}, status=400)
+    try:
+        row = glance.intend(device.entity, text if text is not None else '')
+    except knobs.Invalid as e:
+        return JsonResponse({'error': str(e)}, status=400)
+    return JsonResponse({'name': device.entity_id, 'text': row.value, 'at': row.created_at.isoformat()})
+
+
+@require_GET
+@require_GET
+def api_mood_humans(request, slug):
+    """The people pane under the to-do list (services/humans.py): who spoke here lately, then everyone else."""
+    from .services import humans
+    get_object_or_404(Mood, slug=slug)
+    return JsonResponse(humans.pane(slug))
+
+
+def person_page(request, name):
+    """A person's page (services/person_feed.py): their last posts in the Moods and their last edits on
+    PickiPedia as one stream, pictures shown, sounds and Releases playing. 404 for anyone who isn't a person
+    here. ?embed=1 draws it without its own bar, for the one page."""
+    from .services import person_feed
+    found = person_feed.feed(name.lower())
+    if found is None:
+        raise Http404
+    device = mood_auth.device_for(request)
+    return render(request, 'conversations/mood_person.html', {
+        'person': found,
+        'viewer': device.entity_id if device else '',
+        'embed': bool(request.GET.get('embed')),
+    })
+
+
+@require_GET
+def api_person_feed(request, name):
+    """The person's page as JSON (services/person_feed.py): {"name", "wiki_name", "page", "profile", "items"}."""
+    from .services import person_feed
+    found = person_feed.feed(name.lower())
+    if found is None:
+        raise Http404
+    for item in found['items']:
+        item['at'] = item['at'].isoformat()
+    return JsonResponse(found)
+
+
+def api_person_card(request, name):
+    """A person's card, for a click on their name (services/person_card.py): their User page in brief, last
+    messages with what answering them took, last PickiPedia edits, and their trail across the Moods.
+    404 for anyone who isn't a person here."""
+    from .services import person_card
+    found = person_card.card(name.lower())
+    if found is None:
+        raise Http404
+    return JsonResponse(found)
+
 
 @require_GET
 def api_mentions(request, name):
@@ -1289,7 +1699,9 @@ def app_manifest(request):
         'description': 'Moods: where cryptograss talks, people and agents together.',
         'id': '/moods/',
         'start_url': '/moods/',
-        'scope': '/moods/',
+        # The whole site, so the sections (/tidings/, /ramp/, ...) open inside the app, not in a browser.
+        # The service worker stays at /moods/: its push subscriptions are kept on that registration.
+        'scope': '/',
         'display': 'standalone',
         'background_color': '#fbfaf7',
         'theme_color': '#b8106b',
@@ -1387,6 +1799,8 @@ async function takeShare(request) {
   }
   return Response.redirect('/moods/?shared=kept', 303);
 }
+// The one page, at a Mood or at a section (Justin, 9 Nov: the sections moved from /moods/<section>/ to /<section>/).
+const ONE_PAGE = /^\/(moods|tidings|polls|prompts|status|todo|ramp|tasks|journals|verify|hooks|settings)\//;
 // A push (services/push.py): a mention or an answer, while magenta is closed.
 // A magenta page in front of its person tells them itself, so then: nothing.
 self.addEventListener('push', e => {
@@ -1394,7 +1808,7 @@ self.addEventListener('push', e => {
   try { n = e.data ? e.data.json() : null; } catch (err) {}
   if (!n || !n.title) return;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    if (list.some(c => c.visibilityState === 'visible' && new URL(c.url).pathname.startsWith('/moods/'))) return;
+    if (list.some(c => c.visibilityState === 'visible' && ONE_PAGE.test(new URL(c.url).pathname))) return;
     // The badge: the mark alone, which Android shows in the status bar (it reads only its alpha).
     // timestamp: when it was said, so one held while the phone slept doesn't say "now".
     return self.registration.showNotification(n.title, { body: n.body || '', tag: n.tag, icon: '/moods/icon-192.png',
@@ -1414,7 +1828,7 @@ self.addEventListener('notificationclick', e => {
   const url = '/moods/' + encodeURIComponent(slug || '') + '/' + (id ? '#m-' + id : '');
   e.waitUntil((async () => {
     const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const open = list.find(c => new URL(c.url).pathname.startsWith('/moods/'));
+    const open = list.find(c => ONE_PAGE.test(new URL(c.url).pathname));
     if (!open) return self.clients.openWindow(url);
     try { await open.focus(); } catch (err) {}
     const heard = await new Promise(resolve => {
@@ -1440,22 +1854,6 @@ def app_service_worker(request):
     return response
 
 
-@require_GET
-def api_work(request):
-    """Open pull requests and new issues across our repositories, with the people
-    and Moods each involves (services/work.py)."""
-    from django.core.cache import cache
-    from .services import work
-    items = cache.get('work:open')
-    if items is None:
-        try:
-            items = work.open_work()
-        except Exception as e:  # the forge unreachable, or rate-limited: say so, don't fail the page
-            return JsonResponse({'items': [], 'error': f'could not ask the forge: {type(e).__name__}'})
-        cache.set('work:open', items, 120)
-    return JsonResponse({'items': items})
-
-
 # --- who's around in each Mood, and the chain's height -------------------------
 
 AROUND_BLOCKS = 100     # who spoke within this many blocks counts as around
@@ -1471,7 +1869,9 @@ def api_mood_todo(request, slug):
     if request.GET.get('fresh'):
         todo.forget(mood)
     # And what GitHub's webhook last said, and when: whether merges are being told at once.
-    return JsonResponse({**todo.for_mood(mood), 'hook': todo.last_heard(), 'hook_refused': todo.last_refused()})
+    from .services.todo_types import TYPES
+    return JsonResponse({**todo.for_mood(mood), 'types': TYPES, 'hook': todo.last_heard(),
+                         'hook_refused': todo.last_refused()})
 
 
 @csrf_exempt  # GitHub's call, proven by its signature, not a browser's session
@@ -1504,14 +1904,76 @@ def api_github_hook(request):
         return JsonResponse({'error': 'expected JSON, or a form with it as payload'}, status=400)
     pull = body.get('pull_request') or {}
     name = (body.get('repository') or {}).get('full_name', '')
+    if event == 'pull_request' and '/' in name:
+        pr_cards.heard(*name.split('/', 1), int(pull.get('number') or 0))  # its card, whatever happened to it
     if event == 'pull_request' and body.get('action') == 'closed' and pull.get('merged') and '/' in name:
         owner, repo = name.split('/', 1)
+        head = pull.get('head') or {}
         todo.merged_now(owner, repo, int(pull.get('number') or 0), pull.get('title') or '',
-                        (pull.get('merged_by') or {}).get('login') or '', commit=pull.get('merge_commit_sha') or '')
+                        (pull.get('merged_by') or {}).get('login') or '', commit=pull.get('merge_commit_sha') or '',
+                        # its branch, if it's this repository's: merged by the button, the Mood says so already
+                        branch=head.get('ref') or '' if (head.get('repo') or {}).get('full_name') == name else '')
         todo.heard(event, f"ticked {name}#{pull.get('number')}")
         return JsonResponse({'ticked': f"{name}#{pull.get('number')}"})
     todo.heard(event, 'nothing to do')
     return JsonResponse({'ok': True, 'event': event})
+
+
+@csrf_exempt  # PickiPedia's call, proven by its signature, not a browser's session
+@require_POST
+def api_wiki_hook(request):
+    """PickiPedia's push: a page was saved (PickiPediaContent's PageSaveComplete hook), as JSON
+    {"title", "revid", "user", "at", "kind"} (and "from", the old title, on a move), signed with settings.WIKI_HOOK_SECRET (X-Magenta-Signature:
+    sha256=<hmac of the body>). The page's hooks run now (services/wiki_hooks.run) and the revision is
+    remembered as pushed, so the minute sweep doesn't call it missed (services/wiki_changes.note_pushed).
+    Unsigned, or signed with another secret: 403, and the sweep still catches the change."""
+    import hmac
+    from .services import wiki_changes
+    secret = getattr(settings, 'WIKI_HOOK_SECRET', '')
+    if not secret:
+        return JsonResponse({'error': "the wiki hook isn't set up here"}, status=503)
+    given = request.headers.get('X-Magenta-Signature', '')
+    expected = 'sha256=' + hmac.new(secret.encode(), request.body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(given, expected):
+        wiki_changes.heard('signature not accepted', refused=True)
+        return JsonResponse({'error': 'signature not accepted'}, status=403)
+    try:
+        body = json.loads(request.body or b'{}')
+        title = str(body.get('title') or '').strip()
+        revid = int(body['revid']) if body.get('revid') is not None else None
+    except (ValueError, TypeError):
+        wiki_changes.heard('bad body', refused=True)
+        return JsonResponse({'error': 'expected JSON: {"title": ..., "revid": ..., "user": ...}'}, status=400)
+    if not title or len(title) > 300:
+        wiki_changes.heard('no title', refused=True)
+        return JsonResponse({'error': 'title: a page title'}, status=400)
+    user = str(body.get('user') or '')[:120]
+    rows = wiki_changes.note_pushed(title, revid, user)
+    # A move carries its old title as "from": what was kept under it is stale too, and the sweep won't catch it,
+    # since the move's revision is the one just pushed (re, 8 Nov, #docs-tests-qa).
+    moved_from = str(body.get('from') or '').strip()
+    if moved_from and moved_from != title and len(moved_from) <= 300:
+        from .services.wiki_hooks import run
+        rows = list(rows) + list(run(moved_from, user, revid, via='push'))
+        from .services.tiding_links import follow_move
+        follow_move(moved_from, title)
+    wiki_changes.heard(f"{title} r{revid or '?'}" + (f" (moved from {moved_from})" if moved_from else '')
+                       + ': ' + ', '.join(r.hook for r in rows))
+    return JsonResponse({'ok': True, 'title': title, 'revid': revid, 'ran': [r.hook for r in rows]})
+
+
+def wiki_hooks_page(request):
+    """What happens here when a page changes on PickiPedia, and the log of it (services/wiki_hooks.py)."""
+    from .services import wiki_hooks
+    return render(request, 'conversations/mood_hooks.html', {'state': wiki_hooks.state(), 'embed': True})
+
+
+@require_GET
+def api_wiki_hooks(request):
+    """The hooks, the log and the push's state; ?since=<run id> gives only the runs after it, for a poller."""
+    from .services import wiki_hooks
+    since = request.GET.get('since')
+    return JsonResponse(wiki_hooks.state(since=int(since) if since and since.isdigit() else None))
 
 
 @require_GET
@@ -1564,17 +2026,34 @@ def api_moods_live(request):
             live.setdefault(row['mood__slug'], {'speakers': [], 'typing': [], 'busy': None})['speakers'].append(row['sender_id'])
     for name, slug in sorted(where.items()):
         live.setdefault(slug, {'speakers': [], 'typing': [], 'busy': None})['speakers'].append(name)
+    # The emergents' open asks (🔨 🪢 🖥️), so a page drops one the moment it's answered, not at its next reload of
+    # the Moods list (Justin, 9 Nov: a merged #449's asks stayed). Kept 15 s by tools_ask.
+    from .services.tools_ask import open_requests
+    try:
+        asked = open_requests()
+    except Exception:  # noqa: BLE001 -- the asks as the page has them, not a live poll lost
+        asked = None
     for mood in Mood.objects.all():
         entry = live.setdefault(mood.slug, {'speakers': [], 'typing': [], 'busy': None})
+        if asked is not None:
+            entry['asked'] = asked.get(mood.slug, [])
         entry['typing'] = typing_in(mood.slug)
+        entry['recording'] = recording_in(mood.slug)  # of those typing, who's speaking a memo: pulsing, not typing
         last = mood.messages.order_by('-created_at').values_list('created_at', flat=True).first()  # (mood, created_at) index
         entry['last'] = last.isoformat() if last else None
+        # What the list sorts by: a word from a person or an emergent, not an announcement, event or tool row (Justin,
+        # 1 Nov: one /announce landed in every Mood at once and reshuffled the list by it).
+        from .services.temperature import NOT_SPEAKERS
+        said = (mood.messages.filter(is_sidechain=False, tooluse__isnull=True, thought__isnull=True,
+                                     sender__thinkingentity__isnull=False)
+                .exclude(sender_id__in=NOT_SPEAKERS).order_by('-created_at').values_list('created_at', flat=True).first())
+        entry['said'] = said.isoformat() if said else None
         if mood.slug in {r['mood__slug'] for r in spoke}:  # only a Mood with recent words can have work under way
             doing = activities(mood)
-            working = [a['agent'] for a in doing if a.get('doing') != 'held']
+            working = [a['emergent'] for a in doing if a.get('doing') != 'held' or 'a turn is under way' in str(a.get('why') or '')]
             # An agent waiting for another asked too (poller's _WAIT_REPLY): read aloud as thinking is.
             # 'waiting for re to settle the schema': for 're', to 'settle the schema'.
-            waiting = [{'agent': a['agent'], **dict(zip(('for', 'to'), a['why'][len('waiting for '):].split(' to ', 1)))}
+            waiting = [{'emergent': a['emergent'], **dict(zip(('for', 'to'), a['why'][len('waiting for '):].split(' to ', 1)))}
                        for a in doing if a.get('doing') == 'held' and str(a.get('why') or '').startswith('waiting for ')]
             if waiting:
                 entry['waiting'] = waiting
@@ -1585,31 +2064,48 @@ def api_moods_live(request):
             if working:
                 entry['busy'] = working[-1]  # the one that started last, as before: one, for what reads one
                 entry['busy_all'] = working  # every agent at work there, each pulsing in the list
-    from .services import listening, watchers
+    from .services import banner, listening, ticker, watchers
     for slug in list(live):  # who's listening by voice there, 🎧 beside their names (Justin, 22 Oct)
         heard_by = listening.in_mood(slug)
         if heard_by:
             live[slug]['listening'] = heard_by
     for slug, n in watchers.by_mood().items():  # who's reading without signing in: a count beside the Mood
         live.setdefault(slug, {'speakers': [], 'typing': [], 'busy': None})['watching'] = n
-    body = {'moods': live, 'blocks': AROUND_BLOCKS}
+    b_data = banner.get_banner()
+    try:
+        tick_items = ticker.items()
+    except Exception:  # noqa: BLE001 -- never lose the live poll
+        tick_items = []
+    try:  # the chain's head with it, as the watcher has it: a page needn't ask separately (services/chain_head)
+        from .services import chain_head
+        head = chain_head.latest()
+    except Exception:  # noqa: BLE001 -- never lose the live poll
+        head = None
+    body = {'moods': live, 'blocks': AROUND_BLOCKS, 'banner': b_data, 'ticker': tick_items, 'head': head}
     cache.set('moods-live', body, 3)
     return JsonResponse(body)
 
 
 @require_GET
 def api_block(request):
-    """Ethereum mainnet's newest block -- height and time -- from a public
-    explorer, cached a minute; the page counts on from it, a block every
-    12 seconds."""
+    """Ethereum mainnet's newest block: height, its time, and how we have it ('via'). From the watcher
+    (services/chain_head) when it's feeding us: 'socket' when the node pushes each block, 'polling' when
+    that's dropped and we ask every 12 s. Else from a public explorer, cached a minute: 'explorer'. Pages
+    count on from it, a block every 12 s. Anyone may read it, PickiPedia's pages included."""
     from django.core.cache import cache
-    block = cache.get('eth-head')
+    from .services import chain_head
+    block = chain_head.latest()
     if block is None:
-        try:
-            import requests
-            head = requests.get('https://eth.blockscout.com/api/v2/main-page/blocks', timeout=5).json()[0]
-            block = {'height': int(head['height']), 'at': head['timestamp'], 'seconds': SECONDS_PER_BLOCK}
-        except Exception:
-            block = {'height': None}
-        cache.set('eth-head', block, 60 if block['height'] else 15)
-    return JsonResponse(block)
+        block = cache.get('eth-head')
+        if block is None:
+            try:
+                import requests
+                head = requests.get('https://eth.blockscout.com/api/v2/main-page/blocks', timeout=5).json()[0]
+                block = {'height': int(head['height']), 'at': head['timestamp'], 'seconds': SECONDS_PER_BLOCK, 'via': 'explorer'}
+            except Exception:
+                block = {'height': None}
+            cache.set('eth-head', block, 60 if block['height'] else 15)
+    response = JsonResponse(block)
+    response['Access-Control-Allow-Origin'] = '*'
+    response['Cache-Control'] = 'no-store'
+    return response

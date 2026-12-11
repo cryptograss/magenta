@@ -45,13 +45,22 @@ class AdminTest(TestCase):
         LoginCode.objects.create(code_hash='c-skyler', entity=self.skyler,
                                  expires_at=timezone.now() + timedelta(minutes=10))
 
-    def admin(self, action, target='', key='justin', signed_as=None, device=''):
+    def admin(self, action, target='', key='justin', signed_as=None, device='', extra_body=None):
         challenge = self.client.get('/api/auth/challenge/').json()['challenge']
-        purpose = admin_purpose(*(signed_as or (action, target, device)))
+        if action == 'banner':
+            msg = (extra_body or {}).get('message') or target
+            bg = (extra_body or {}).get('bg', '')
+            fg = (extra_body or {}).get('fg', '')
+            purpose = f'admin banner {msg} {bg} {fg}'.strip()
+        else:
+            purpose = admin_purpose(*(signed_as or (action, target, device)))
         signature = sign(self.keys[key], mood_auth.signed_message(challenge, 'http://testserver', purpose))
-        return self.client.post('/api/auth/admin/', json.dumps({'challenge': challenge, 'signature': signature,
-                                                                'action': action, 'target': target or None,
-                                                                'device': device or None}),
+        payload = {'challenge': challenge, 'signature': signature,
+                   'action': action, 'target': target or None,
+                   'device': device or None}
+        if extra_body:
+            payload.update(extra_body)
+        return self.client.post('/api/auth/admin/', json.dumps(payload),
                                 content_type='application/json')
 
     def enroll(self, key):
@@ -105,6 +114,36 @@ class AdminTest(TestCase):
         self.assertEqual(self.admin('lift').status_code, 200)
         self.assertIsNone(self.client.get('/api/moods/pulse/').json()['scram'])
         self.assertEqual(self.enroll('justin').status_code, 200)
+
+    def brakes(self, *names):
+        return self.client.get('/api/brakes/', {'name': list(names)})
+
+    def test_githouse_hears_of_a_ban_and_an_unban(self):
+        clear = {'scram': False, 'banned': {'justin': False, 'skyler': False}}
+        self.assertEqual(self.brakes('justin', 'skyler').json(), clear)
+        self.admin('ban', 'skyler')
+        self.assertEqual(self.brakes('justin', 'skyler').json()['banned'], {'justin': False, 'skyler': True})
+        self.admin('unban', 'skyler')
+        self.assertEqual(self.brakes('justin', 'skyler').json(), clear)
+
+    def test_a_name_no_one_here_has_is_not_cleared(self):
+        # Nobody can ban a name memory-lane has no one for, so it mustn't answer "not banned" for it.
+        self.assertEqual(self.admin('ban', 'nobody').status_code, 404)
+        self.assertEqual(self.brakes('justin', 'nobody').json()['banned'], {'justin': False, 'nobody': None})
+
+    def test_githouse_hears_of_az5_while_it_holds(self):
+        self.admin('az5')
+        said = self.brakes('justin')
+        self.assertEqual(said.status_code, 200)  # answered during AZ5, which locks the writes, not this
+        self.assertEqual(said.json()['scram']['by'], 'justin')
+        self.admin('lift')
+        self.assertIs(self.brakes('justin').json()['scram'], False)
+
+    def test_brakes_questions_are_checked(self):
+        self.assertEqual(self.brakes('Justin; drop').status_code, 400)
+        self.assertEqual(self.brakes(*[f'n{i}' for i in range(21)]).status_code, 400)
+        self.assertEqual(self.client.post('/api/brakes/', {'name': 'justin'}).status_code, 405)
+        self.assertEqual(self.brakes().json(), {'scram': False, 'banned': {}})
 
     def test_one_device_can_be_signed_out_alone(self):
         laptop = Device.objects.create(entity=self.skyler, label='laptop', token_hash=mood_auth.digest('sky-laptop'))
@@ -182,3 +221,88 @@ class AdminTest(TestCase):
         arrivals = self.client.get('/api/moods/pulse/').json()['arrivals']
         self.assertEqual([(a['who'], a['tier'], a['mood']) for a in arrivals], [('skyler', 'key', 'general')])
         self.assertIsNotNone(arrivals[0]['last_said'])
+
+    def test_admin_banner_sets_and_clears_on_disk_without_db(self):
+        from conversations.services import banner
+        banner_path = os.path.join(self.dir, 'banner.json')
+        with override_settings(MAGENTA_BANNER_PATH=banner_path):
+            # Non-admin cannot set banner
+            bad = self.admin('banner', key='skyler', extra_body={'message': 'test', 'bg': 'red', 'fg': 'white'})
+            self.assertEqual(bad.status_code, 403)
+
+            # Admin sets banner (even if target is sent by an older client)
+            res = self.admin('banner', target='Some Banner Message', extra_body={'message': 'System Down', 'bg': 'red', 'fg': 'white'}).json()
+            self.assertEqual(res['action'], 'banner')
+            self.assertEqual(res['banner']['message'], 'System Down')
+            self.assertEqual(res['banner']['bg'], 'red')
+            self.assertEqual(res['banner']['fg'], 'white')
+
+            # Admin sets banner using older client that lowercased the signed purpose string
+            chal = self.client.get('/api/auth/challenge/').json()['challenge']
+            purpose = 'admin banner Maintenance Window #123 red white'
+            lowered_signed = f'magenta-moods {purpose}\nhttp://testserver'.lower() + f'\n{chal}'
+            sig = sign(self.keys['justin'], lowered_signed)
+            res_old_client = self.client.post('/api/auth/admin/', json.dumps({
+                'challenge': chal, 'signature': sig, 'action': 'banner',
+                'message': 'Maintenance Window #123', 'bg': 'red', 'fg': 'white'
+            }), content_type='application/json').json()
+            self.assertEqual(res_old_client['action'], 'banner')
+            self.assertEqual(res_old_client['banner']['message'], 'Maintenance Window #123')
+
+            # Disk file was written
+            b = banner.get_banner()
+            self.assertIsNotNone(b)
+            self.assertEqual(b['message'], 'Maintenance Window #123')
+
+            # Banner is injected into HTML responses
+            page = self.client.get('/moods/general/').content.decode('utf-8')
+            self.assertIn('class="banner"', page)
+            self.assertIn('Maintenance Window #123', page)
+
+            # Live poll carries the banner
+            live = self.client.get('/api/moods/live/').json()
+            self.assertEqual(live['banner']['message'], 'Maintenance Window #123')
+
+            # Admin clears banner
+            res_clear = self.admin('banner', target='', extra_body={'message': ''}).json()
+            self.assertEqual(res_clear['action'], 'banner')
+            self.assertIsNone(res_clear['banner'])
+            self.assertIsNone(banner.get_banner())
+
+            # Page no longer has banner
+            page_cleared = self.client.get('/moods/general/').content.decode('utf-8')
+            self.assertNotIn('class="banner"', page_cleared)
+
+    def test_admin_mention_only_sets_all_emergents_in_every_mood(self):
+        from conversations.services import settings as knobs
+        # Admin triggers mention-only
+        res = self.admin('mention-only').json()
+        self.assertEqual(res['action'], 'mention-only')
+        self.assertEqual(res['mode'], 'mentions')
+        self.assertIn('magent', res['emergents'])
+
+        # Verified in knobs across moods
+        self.assertEqual(knobs.resolve('m26', 'magent')['listening']['mode'], 'mentions')
+        self.assertEqual(knobs.resolve('general', 'magent')['listening']['mode'], 'mentions')
+
+        # Admin lifts mention-only
+        res_lift = self.admin('mention-only', target='lift').json()
+        self.assertEqual(res_lift['action'], 'mention-only')
+        self.assertEqual(res_lift['mode'], 'on')
+        self.assertEqual(knobs.resolve('m26', 'magent')['listening']['mode'], 'on')
+
+    def test_api_settings_all_emergents(self):
+        from unittest import mock
+        from conversations.services import settings as knobs
+        with mock.patch('conversations.services.mood_auth.device_for',
+                        return_value=mock.Mock(entity=self.justin, entity_id='justin', tier='key')):
+            r = self.client.post('/api/settings/', json.dumps({
+                'key': 'listening',
+                'value': 'mentions',
+                'all_emergents': True,
+                'note': 'test mention-only'
+            }), content_type='application/json')
+            self.assertEqual(r.status_code, 201)
+            self.assertEqual(knobs.resolve('m26', 'magent')['listening']['mode'], 'mentions')
+            self.assertEqual(knobs.resolve('general', 'magent')['listening']['mode'], 'mentions')
+

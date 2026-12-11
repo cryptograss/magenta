@@ -58,6 +58,7 @@ MIDDLEWARE = [
     # of JSON uncompressed. (Django's GZip pads against BREACH.)
     'django.middleware.gzip.GZipMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'conversations.middleware.BannerMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -95,6 +96,10 @@ CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
         'LOCATION': os.getenv('MEMORY_LANE_CACHE_DIR', '/tmp/memory-lane-cache'),
+        # Django's default is 300, and past it a third of the entries go at random -- the Moods list among them,
+        # and a list dropped is a list every page waits on. A Mood's said_in, an agent's recall, a to-do's pulls:
+        # a few thousand is room enough.
+        'OPTIONS': {'MAX_ENTRIES': 20000},
     }
 }
 
@@ -224,6 +229,10 @@ MOOD_DEPLOY_KEY = os.getenv('MOOD_DEPLOY_KEY', '')
 # with this key from the vault (memory_lane_access_key). It can announce an SSH
 # session and nothing else. Unset, nobody can.
 MOOD_ACCESS_KEY = os.getenv('MOOD_ACCESS_KEY', '')
+# maybelle's Jenkins jobs (maybelle-config's report-alarm.sh) say in #ops when a check
+# turns red or green, with this key from the vault (memory_lane_alarm_key). It can post
+# an alarm and nothing else. Unset, nobody can.
+MOOD_ALARM_KEY = os.getenv('MOOD_ALARM_KEY', '')
 # Voice (conversations/services/voice.py): ElevenLabs, for voice memos
 # (speech to text) and reading messages aloud. Unset: no voice, and the
 # page offers none.
@@ -273,13 +282,27 @@ MOOD_WIKI_NAMES = os.getenv('MOOD_WIKI_NAMES', '')
 # public key first (services/sealing.py; scripts/recovery_key.py makes a pair). Its private half
 # is kept offline, never here. Unset: nothing can be taken back at all.
 MOOD_RECOVERY_PUBLIC_KEY = os.getenv('MOOD_RECOVERY_PUBLIC_KEY', '')
-# A Mood's to-do list asks GitHub which pull requests are merged (conversations/services/todo.py):
+# githouse's copy of our repositories (conversations/services/githouse.py), maybelle's canonical copies mounted
+# read-only (maybelle-config#250; in a Mood container, hunter's mirror of them): merged is read from git here,
+# and branches.json is served from it at /api/branches/. Missing: GitHub is asked instead.
+GITHOUSE_DIR = os.getenv('GITHOUSE_DIR', '/srv/git')
+# Jenkins, read anonymously for the ramp's red and green (branch-tests; services/ramp.test_runs).
+JENKINS_URL = os.getenv('JENKINS_URL', 'https://maybelle.cryptograss.live')
+# The merge button (services/merge_orders.py; Plan, section 10): who may press it (githouse_mergers, as
+# deployed), and memory-lane's key to sign with. githouse checks both again; no key, no button.
+GITHOUSE_MERGERS = tuple(n.strip().lower() for n in os.getenv('GITHOUSE_MERGERS', '').split(',') if n.strip())
+MERGE_KEY_PATH = os.getenv('MERGE_KEY_PATH', '')
+# A Mood's to-do list asks GitHub which pull requests are merged when githouse can't say (services/todo.py):
 # unsigned, sixty requests an hour; a read-only token, if set, lifts that.
 GITHUB_TOKEN = os.getenv('GITHUB_TOKEN', '')
 # GitHub's webhook (conversations/services/todo.py): a pull request merged ticks
 # the to-do lists linking it at once. The repository webhook's secret; unset,
 # /api/github/hook/ refuses everything and lists tick on their own, minutes later.
 GITHUB_WEBHOOK_SECRET = os.getenv('GITHUB_WEBHOOK_SECRET', '')
+# PickiPedia tells /api/wiki/hook/ of each save (PickiPediaContent's hook), signed with this
+# (X-Magenta-Signature); the hooks for the page run at once (conversations/services/wiki_hooks.py).
+# Unset: the minute sweep alone, and no push is expected.
+WIKI_HOOK_SECRET = os.getenv('WIKI_HOOK_SECRET', '')
 # A merged pull request's to-do item, ticked on PickiPedia too (conversations/services/todo_ticks.py):
 # a bot password with "Edit existing pages" and "High-volume (bot) access". Unset: ticked in magenta only.
 PICKIPEDIA_TODO_BOT_USER = os.getenv('PICKIPEDIA_TODO_BOT_USER', '')

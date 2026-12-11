@@ -57,6 +57,23 @@ class StreamTest(TestCase):
 
     # --- who may stream ------------------------------------------------------------
 
+    def test_a_response_s_final_usage_is_written_over_its_rows(self):
+        use, result, reply, done = self.turn()
+        self.post([use, result, reply])
+        ours = [use['uuid'], reply['uuid'], str(uuid.uuid4())]  # one not imported: left alone
+        self.assertEqual(self.post([{'type': 'usage', 'uuids': ours, 'usage': {'output_tokens': 210, 'input_tokens': 'x'}},
+                                    done]).status_code, 200)
+        rows = Message.objects.filter(id__in=[use['uuid'], reply['uuid']])
+        self.assertEqual({r.output_tokens for r in rows}, {210})
+        self.assertEqual({r.input_tokens for r in rows}, {3})  # not an int: not taken
+
+    def test_final_usage_touches_only_the_posting_agent_s_rows_in_its_session(self):
+        use, *_ = self.turn()
+        self.post([use])
+        self.session = str(uuid.uuid4())  # another session names it
+        self.post([{'type': 'usage', 'uuids': [use['uuid']], 'usage': {'output_tokens': 999}}])
+        self.assertEqual(Message.objects.get(id=use['uuid']).output_tokens, 40)
+
     def test_without_runner_keys_nobody_streams(self):
         with override_settings(MOOD_RUNNER_KEYS={}):
             self.assertEqual(self.post([]).status_code, 503)
@@ -291,7 +308,7 @@ class StreamTest(TestCase):
         self.post([table, done])
         turns = self.client.get('/api/moods/m26/turns/').json()
         self.assertIn('Context Usage', turns['turns'][-1]['text'])
-        self.assertEqual(turns['agents']['magent']['context']['tokens'], 400_003)
+        self.assertEqual(turns['emergents']['magent']['context']['tokens'], 400_003)
 
     def test_a_compaction_streams_in_as_one_and_is_the_session_to_resume(self):
         # `/compact` run by the poller: no reply, just the summary the session
@@ -319,7 +336,7 @@ class StreamTest(TestCase):
         self.assertIn('Banjo setlist', turns['compactions'][0]['html'])
         self.assertEqual([t['text'] for t in turns['turns']], ['Before.'])  # no stray "Compacted" turn
         # The pie: about the summary's size, until a turn measures it.
-        context = turns['agents']['magent']['context']
+        context = turns['emergents']['magent']['context']
         self.assertTrue(context['compacted'])
         self.assertLess(context['tokens'], 100)
 
@@ -365,6 +382,34 @@ class PulseAndQuietTest(TestCase):
         # What the screen's own call cost, when the runner says: spend by kind counts it.
         posted = post({'reason': 'small talk', 'cost_usd': 0.0021})
         self.assertEqual(Message.objects.get(id=posted.json()['id']).cost_usd, 0.0021)
+
+    def test_a_runner_says_its_agents_instructions_are_degraded_once_per_change(self):
+        # One plain line for the people in the Mood: what failed, since when, for which agent (emergence todo,
+        # 29 Oct). Said again only when what's wrong changes, and once more when it's whole again.
+        from conversations.services.mood_view import event_line
+
+        def post(body, auth=AUTH):
+            return self.client.post('/api/moods/m26/degraded/', json.dumps(body),
+                                    content_type='application/json', **auth)
+        wrong = ['standing (Cryptograss:Emergents/GeneralOrders): HTTP 503, since 2026-10-29T12:00Z; '
+                 'the copy read here at 2026-10-28T09:00Z (revision 11481) stands']
+        self.assertEqual(post({'lines': wrong}, auth={}).status_code, 401)
+        self.assertEqual(post({'lines': 'no'}).status_code, 400)
+        first = post({'lines': wrong}).json()
+        self.assertTrue(first['said'])
+        self.assertFalse(post({'lines': wrong}).json()['said'])  # the next wake: nothing changed, nothing written
+        self.assertTrue(post({'lines': wrong + ['moods (Cryptograss:Moods/Instructions): HTTP 503, since '
+                                                '2026-10-29T12:10Z; never read here, so left out']}).json()['said'])
+        self.assertTrue(post({'lines': []}).json()['said'])  # whole again
+        self.assertFalse(post({'lines': []}).json()['said'])
+        rows = list(Message.objects.filter(mood=self.mood, source_file='instructions').order_by('created_at'))
+        self.assertEqual([len(r.content['lines']) for r in rows], [1, 2, 0])
+        self.assertEqual(rows[0].content['agent'], 'magent')  # a stored line keeps the key it was written with
+        self.assertTrue(event_line(rows[0].content).startswith("⚠ magent's instructions are degraded: standing ("))
+        self.assertEqual(event_line(rows[2].content), "✓ magent's instructions are whole again")
+        page = self.client.get('/api/moods/m26/turns/').json()
+        self.assertEqual([(e['type'], e['agent'], len(e['lines'])) for e in page['events']],
+                         [('degraded', 'magent', 1), ('degraded', 'magent', 2), ('degraded', 'magent', 0)])
 
     def test_a_runner_says_why_a_mention_is_held(self):
         from django.core.cache import cache
@@ -414,13 +459,13 @@ class PulseAndQuietTest(TestCase):
                                content=[{'type': 'text', 'text': '<wait for="re"/>'}], stop_reason='end_turn')
         self.assertEqual(self.client.post('/api/moods/m26/held/', json.dumps({'reason': 'waiting for re'}),
                                           content_type='application/json', **AUTH).status_code, 200)
-        mine = [a for a in activities(self.mood) if a['agent'] == 'magent']
+        mine = [a for a in activities(self.mood) if a['emergent'] == 'magent']
         self.assertEqual([(a['doing'], a['why']) for a in mine], [('held', 'waiting for re')])
         quiet = self.client.get('/api/moods/m26/turns/').json()['quiet']
         self.assertEqual([q['reason'] for q in quiet], ['waiting for re'])  # its reply: a silence, not a turn
         cache.delete('moods-live')
         live = self.client.get('/api/moods/live/').json()['moods']['m26']
-        self.assertEqual(live['waiting'], [{'agent': 'magent', 'for': 're'}])  # for the page to say aloud
+        self.assertEqual(live['waiting'], [{'emergent': 'magent', 'for': 're'}])  # for the page to say aloud
 
     def test_a_wait_says_what_for(self):
         # Justin, 24 Oct: "waiting for re to <1-5 word summary>".
@@ -440,7 +485,7 @@ class PulseAndQuietTest(TestCase):
                          content_type='application/json', **AUTH)
         cache.delete('moods-live')
         live = self.client.get('/api/moods/live/').json()['moods']['m26']
-        self.assertEqual(live['waiting'], [{'agent': 'magent', 'for': 're', 'to': 'settle the schema'}])
+        self.assertEqual(live['waiting'], [{'emergent': 'magent', 'for': 're', 'to': 'settle the schema'}])
 
     def test_recent_context_only_when_asked(self):
         for i in range(5):

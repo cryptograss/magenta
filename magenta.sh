@@ -19,7 +19,11 @@ Usage: magenta.sh [TARGET] [OPTIONS]
        magenta.sh login [--key <path>] [--base <url>]
        magenta.sh kick <name> --all [--ban] | --device <id>   |   magenta.sh unban <name>
        magenta.sh AZ5 [TARGET]          |   magenta.sh AZ5 --lift
+       magenta.sh mention-only [--lift]
+       magenta.sh banner "message" <background color> <foreground color>
+       magenta.sh banner --clear
        magenta.sh recovery [--fresh] [--openrouter | --subscription]
+       magenta.sh rescue-disk
 
 Connect to a container and drop into a tmux + Claude Code session.
 
@@ -68,9 +72,23 @@ SUBCOMMANDS:
                         subtitle burned in, and save it under a name, as
                         /clips save does for a Yarn link: /clips <name>
                         plays it. Times: seconds, m:ss or h:mm:ss. Signed
-                        with your SSH key. --name (default: the subtitle's
-                        first words), --mood (default: general), --out FILE
-                        to cut only and look first. Runs mood_clip.py.
+                        with your SSH key. Its row lands on Magenta:Clips,
+                        where you write what it's for. --name (default: the
+                        subtitle's first words), --mood to say it in one
+                        (default: none), --out FILE to cut only and look
+                        first. Runs mood_clip.py.
+  clips list            Every clip: its name, what it's for and its link,
+                        from the Magenta:Clips page on PickiPedia, which is
+                        the list itself.
+  merge <repo>:<branch> [--into B] [--yes]
+                        Merge a branch without a pull request. Fetches it and
+                        its target from GitHub itself, shows you git log and
+                        the diffstat it computed, and on your yes signs an
+                        order with your SSH key (namespace magenta-merge).
+                        memory-lane only carries it; githouse on maybelle
+                        checks the signature, the nonce and the brakes, then
+                        merges --no-ff and pushes. Only githouse_mergers in
+                        maybelle-config may. Runs mood_merge.py.
   kick <name> --all     Sign <name> out of Moods everywhere: every device
                         and every live login link of theirs. With --ban,
                         their key can't sign in again until `unban`. For a
@@ -82,6 +100,14 @@ SUBCOMMANDS:
                         whole command. Either kick needs an admin's key
                         (memory-lane's MOOD_ADMINS); signed like login.
   unban <name>          Let <name> sign in again.
+  mention-only [--lift] Turn all emergents to mention-only in every Mood.
+                        With --lift, turns them back to listening on.
+  banner "msg" <bg> <fg>
+                        Display an emergency banner across the top of every
+                        page (e.g. magenta.sh banner "Maintenance" red white).
+                        Lives on disk, never the database, so it works even if
+                        the database is down or migrations are broken.
+                        Clear with `magenta.sh banner --clear`.
   AZ5 [TARGET]          The scram. Signs everyone out of Moods, locks them
                         (no posting, no signing in) and stills every agent
                         runner -- then drops you into the session picker on
@@ -101,11 +127,18 @@ SUBCOMMANDS:
                         credits, Anthropic's models or any vendor's by /model;
                         --subscription: Claude Code, on the Claude
                         subscription. Opening one never closes the other.
-                        --fresh starts the chosen one over. Only Justin's key
-                        opens it
+                        --fresh starts the chosen one over. Every person whose
+                        key is in hunter's inventory may open it
                         (maybelle-config hunter/ansible/roles/recovery). Plain
                         ssh, not mosh; MAGENTA_RECOVERY_HOST overrides the host
                         (say, 5.78.83.4 when DNS is the trouble).
+  rescue-disk           hunter's disk is full, and recovery won't open (its
+                        tmux and its agent need a disk to write to). Through
+                        the same login, with no agent: frees Docker's build
+                        cache, then dangling images, then images no container
+                        uses, stopping at 25GB free. Never volumes, never
+                        /opt/magenta. Then redeploy hunter. The procedure:
+                        Cryptograss:Hunter/Disk full on PickiPedia.
 
 OTHER OPTIONS:
   --dangerously-skip-permissions
@@ -137,10 +170,14 @@ EXAMPLES:
   magenta.sh kick skyler --all                # sign skyler out of Moods everywhere
   magenta.sh kick skyler --all --ban          # ...and bar their key until unbanned
   magenta.sh kick skyler --device 21c74117    # sign out just that one device of theirs
+  magenta.sh mention-only                     # all emergents to mention-only everywhere
+  magenta.sh banner "System update" red white # emergency banner across all pages
+  magenta.sh banner --clear                   # remove emergency banner
   magenta.sh AZ5                              # everyone out, everything still, then the picker
   magenta.sh AZ5 --lift                       # back to normal
   magenta.sh recovery                         # nothing answers: magent on hunter's host
   magenta.sh recovery --subscription          # ...in Claude Code on the subscription, not Pi on OpenRouter
+  magenta.sh rescue-disk                      # hunter's disk is full: free Docker's space, no agent
 
 MENTAL MODEL:
   * tmux session name = what shows in `tmux list-sessions`
@@ -185,6 +222,10 @@ case "${1:-}" in
         shift
         exec python3 "$MOOD_TOOLS/mood_clip.py" "$@"
         ;;
+    merge)
+        shift
+        exec python3 "$MOOD_TOOLS/mood_merge.py" "$@"
+        ;;
     kick)
         shift
         exec python3 "$MOOD_TOOLS/mood_admin.py" kick "$@"
@@ -192,6 +233,14 @@ case "${1:-}" in
     unban)
         shift
         exec python3 "$MOOD_TOOLS/mood_admin.py" unban "$@"
+        ;;
+    mention-only|mentions-only|mentions)
+        shift
+        exec python3 "$MOOD_TOOLS/mood_admin.py" mention-only "$@"
+        ;;
+    banner)
+        shift
+        exec python3 "$MOOD_TOOLS/mood_admin.py" banner "$@"
         ;;
     recovery)
         shift
@@ -214,6 +263,13 @@ case "${1:-}" in
         done
         [ -n "$RECOVERY_ROUTE" ] && RECOVERY_WORDS+=("$RECOVERY_ROUTE")
         exec ssh -t "recovery@${MAGENTA_RECOVERY_HOST:-hunter.cryptograss.live}" "${RECOVERY_WORDS[@]}"
+        ;;
+    rescue-disk)
+        shift
+        # The recovery login's one other word: no tmux, no agent, so it works
+        # when hunter's disk is full (17 Nov 2026). hunter-rescue-disk there.
+        [ $# -eq 0 ] || { echo "Usage: magenta.sh rescue-disk"; exit 1; }
+        exec ssh "recovery@${MAGENTA_RECOVERY_HOST:-hunter.cryptograss.live}" rescue-disk
         ;;
     AZ5|az5)
         shift

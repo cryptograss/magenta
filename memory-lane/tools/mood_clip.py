@@ -6,14 +6,18 @@
     magenta.sh clips save talk.mp4 62.5 66 "That's the whole point." --name whole-point --mood jams
     magenta.sh clips save talk.mp4 62.5 66 "That's the whole point." --preview   # watch it, then save, retime or stop
     magenta.sh clips save talk.mp4 62.5 66 "That's the whole point." --out /tmp/clip.mp4   # cut only, to look first
+    magenta.sh clips list    # every clip, its link, and what it's for (Magenta:Clips)
 
 Times are seconds, or m:ss, or h:mm:ss, with decimals if you like. The clip is cut here, by ffmpeg, at
 up to 480 lines, with the subtitle burned in along the bottom as Yarn's are; a still from its middle
 is its card's picture. Then it's signed with your SSH key (who you are, as `magenta.sh login`) and
-sent to memory-lane, which keeps it and posts "/clips save <name> <its link>" as you, in #general
-unless --mood says otherwise. From then on /clips <name> plays it, for people and agents alike.
+sent to memory-lane, which keeps it and saves it as "/clips save <name> <its link>" from you: said in
+no Mood, unless --mood names one to say it in (Justin, 7 Nov: no need to announce it in #general).
+Its row lands on Magenta:Clips, which is the list of what plays: write there what it's for.
+From then on /clips <name> plays it, for people and agents alike.
 
-Its name, unless --name gives one: the subtitle's first words ("thats-the-whole-point").
+Its name, unless --name gives one: the subtitle's words, whole, up to 80 characters
+("thats-the-whole-point-man").
 
 Needs ffmpeg and OpenSSH; otherwise only Python's standard library.
 """
@@ -33,7 +37,7 @@ from mood_login import DEFAULT_BASE, call, default_key, sign, signed_message  # 
 
 MAX_SECONDS = 60
 MAX_BYTES = 12 * 1024 * 1024    # what memory-lane takes (views_auth.CLIP_MAX_BYTES)
-NAME = re.compile(r'^[a-z0-9][a-z0-9_-]{0,34}$')
+NAME = re.compile(r'^[a-z0-9][a-z0-9_-]{0,79}$')  # as the server's (services/clips.py): up to 80
 RESERVED = {'save', 'forget', 'list'}
 
 
@@ -54,7 +58,13 @@ def name_from(caption, path):
     """A clip's name from its subtitle's first words, else from the file's."""
     for source in (caption, os.path.splitext(os.path.basename(path))[0]):
         words = re.findall(r'[a-z0-9]+', source.lower().replace("'", ''))
-        name = '-'.join(words[:5])[:35].strip('-')
+        name = ''
+        for word in words:  # whole words, up to the server's 80 (Justin, 7 Nov: it was cut at 35)
+            longer = f'{name}-{word}' if name else word
+            if len(longer) > 80:
+                break
+            name = longer
+        name = name or (words[0][:80] if words else '')
         if name and NAME.match(name) and name not in RESERVED:
             return name
     return 'clip'
@@ -75,17 +85,19 @@ def cut(path, start, length, caption, out, tmp, height=480, crf=27):
     """The clip, cut and encoded to `out`: H.264 and AAC in an MP4 that starts playing at once. The subtitle burned
     in with libass if ffmpeg has it, else drawn with drawtext, else (said so) left off -- it's still the clip's caption."""
     scale = f"scale=-2:'2*trunc(min({height},ih)/2)'"
+    # Big, heavy and in capitals, with a thick black edge: as Yarn's (Justin, 8 Nov: "bigger, bublier, and all-caps").
+    caption = caption.upper() if caption else caption
     burns = []
     if caption and has_filter('subtitles'):
         srt = os.path.join(tmp, 'caption.srt')
         with open(srt, 'w', encoding='utf-8') as f:
             f.write(f'1\n{stamp(0)} --> {stamp(length + 1)}\n{caption}\n')
-        burns.append(f"subtitles={srt}:force_style='FontSize=22,Outline=2,Shadow=0,MarginV=16'")
+        burns.append(f"subtitles={srt}:force_style='FontName=Arial Black,Bold=1,FontSize=30,Outline=3,Shadow=1,MarginV=14'")
     if caption and has_filter('drawtext'):
         text = os.path.join(tmp, 'caption.txt')
         with open(text, 'w', encoding='utf-8') as f:
             f.write(caption)
-        burns.append(f'drawtext=textfile={text}:fontcolor=white:fontsize=h/16:borderw=2:bordercolor=black'
+        burns.append(f'drawtext=textfile={text}:fontcolor=white:fontsize=h/11:borderw=4:bordercolor=black'
                      ':x=(w-text_w)/2:y=h-text_h-h/18')
     burns.append(None)
     for burn in burns:
@@ -146,15 +158,31 @@ def preview(args, caption, name, tmp):
         sys.exit('Not saved.')
 
 
+def list_clips(base):
+    """Every clip, as the composer suggests them: its name, what it's for (Magenta:Clips), its link."""
+    found = call(base.rstrip('/') + '/api/clips/')
+    clips = found.get('clips') or []
+    width = max((len(c['name']) for c in clips), default=0)
+    for c in clips:
+        print(f"{c['name']:<{width}}  {c.get('for') or '(no use written yet)'}\n{'':<{width}}  {c.get('link', '')}")
+    print(f"\n{len(clips)} clips. What each is for: {found.get('page', 'Magenta:Clips')} on PickiPedia.")
+
+
 def main():
+    if sys.argv[1:2] == ['list']:
+        base = os.environ.get('MEMORY_LANE_URL', DEFAULT_BASE)
+        if '--base' in sys.argv:
+            base = sys.argv[sys.argv.index('--base') + 1]
+        return list_clips(base)
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('action', choices=('save',), help='save: cut a clip from a local file and save it under a name')
+    parser.add_argument('action', choices=('save',), help='save: cut a clip from a local file and save it under a name '
+                                                          '(or: list, every clip and what it\'s for)')
     parser.add_argument('file')
     parser.add_argument('start', help='seconds, m:ss or h:mm:ss')
     parser.add_argument('end', help='seconds, m:ss or h:mm:ss')
     parser.add_argument('subtitle', nargs='+', help='the words, burned in along the bottom; quote them')
     parser.add_argument('--name', help="what /clips calls it (default: the subtitle's first words)")
-    parser.add_argument('--mood', default='general', help='the Mood the save is posted in (default: general)')
+    parser.add_argument('--mood', help='a Mood to say the save in (default: none; it is saved quietly)')
     parser.add_argument('--preview', action='store_true',
                         help='watch it first (ffplay, or your system player), then save it, play it again or retime it')
     parser.add_argument('--out', help='only cut it, to this file, to look at first: nothing is sent')
@@ -176,9 +204,9 @@ def main():
     if end - start > MAX_SECONDS:
         sys.exit(f'a clip of up to {MAX_SECONDS} seconds')
     caption = ' '.join(' '.join(args.subtitle).split())
-    name = (args.name or name_from(caption, args.file)).lower()
+    name = re.sub(r"['’]", '', args.name or name_from(caption, args.file)).lower()  # as the server: apostrophes dropped
     if not NAME.match(name) or name in RESERVED:
-        sys.exit('--name: letters, digits, - and _, up to 35, and not save, forget or list')
+        sys.exit('--name: letters, digits, - and _, up to 80, and not save, forget or list')
 
     if args.preview and not sys.stdin.isatty():
         sys.exit('--preview asks you questions: run it in a terminal')
@@ -217,10 +245,11 @@ def main():
     except subprocess.CalledProcessError:
         sys.exit('ssh-keygen could not sign with that key.')
     result = call(f'{base}/api/clips/make/', {
-        'challenge': challenge, 'signature': signature, 'name': name, 'caption': caption, 'mood': args.mood,
+        'challenge': challenge, 'signature': signature, 'name': name, 'caption': caption, **({'mood': args.mood} if args.mood else {}),
         'video': base64.b64encode(data).decode(), **({'still': base64.b64encode(picture).decode()} if picture else {})})
-    print(f'\nSaved "{result["name"]}" ({len(data) / 1024:.0f} KB) in #{result["mood"]}: /clips {result["name"]} plays it.'
-          f'\n{result["url"]}\n')
+    where = f' in #{result["mood"]}' if result.get('mood') else ''
+    print(f'\nSaved "{result["name"]}" ({len(data) / 1024:.0f} KB){where}: /clips {result["name"]} plays it.'
+          + (f'\n{result["url"]}' if result.get('url') else '') + '\n')
 
 
 if __name__ == '__main__':

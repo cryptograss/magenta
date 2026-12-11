@@ -5,16 +5,8 @@
 <meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>status · magenta</title>
+{% include "conversations/_theme.html" %}
 <style>
-  :root {
-    --bg: #fbfaf7; --panel: #ffffff; --ink: #1f1d1a; --muted: #6b6560;
-    --line: #e6e1d8; --accent: #b8106b; --accent-soft: #fbe7f1; --code: #f3efe8;
-    --ok: #2e9e5b; --warn: #d48806; --err: #c0392b;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #161417; --panel: #1f1c20; --ink: #ece7e1; --muted: #a39b93;
-            --line: #36313a; --accent: #ef5aa6; --accent-soft: #3a1a2b; --code: #29252c; }
-  }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
          font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--bg); }
@@ -53,23 +45,37 @@
   select, input[type="checkbox"] { font: inherit; font-size: 12.5px; padding: 2px 5px; border: 1px solid var(--line);
                                   border-radius: 5px; background: var(--panel); color: var(--ink); }
   select.catalog:not(.vendor) { max-width: 15.5ch; text-overflow: ellipsis; }
+  @keyframes pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
   .pie { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: -1px; margin-right: 5px;
          background: conic-gradient(var(--accent) var(--p, 0%), var(--line) 0); }
+  .pie.ok   { background: conic-gradient(var(--ok) var(--p, 0%), var(--line) 0); }
   .pie.warm { background: conic-gradient(#d48806 var(--p, 0%), var(--line) 0); }
   .pie.hot  { background: conic-gradient(#d9534f var(--p, 0%), var(--line) 0); }
   .pie.full { background: conic-gradient(#b30000 var(--p, 0%), var(--line) 0); }
+  .pie.pulse { animation: pulse 1.2s ease-in-out infinite; }
   .saved { font-size: 11.5px; color: var(--ok); margin-left: 6px; }
   .err { font-size: 11.5px; color: var(--err); margin-left: 6px; }
   .mood-link { font-weight: 600; color: var(--ink); }
   .agent-name { font-weight: 600; }
   .agent-name[data-agent="magent"] { color: var(--accent); }
   .agent-name[data-agent="re"] { color: #c0392b; }
+  .agent-name[data-agent="blu"] { color: #1976d2; }
   .pill { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line); margin: 2px 3px 2px 0; }
   .pill.usable { border-color: var(--ok); color: var(--ok); font-weight: 600; }
   .pill.nokey { color: var(--muted); opacity: .75; }
   details.archived-moods { margin-top: 10px; }
   details.archived-moods > summary { cursor: pointer; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
-  table.heaps td { padding: 2px 8px 2px 0; vertical-align: middle; }
+  table.heaps { width: 100%; border-collapse: collapse; }
+  table.heaps td { padding: 4px 8px 4px 0; vertical-align: middle; }
+  table.heaps td.mood-cell { vertical-align: top; padding-right: 14px; white-space: nowrap; font-weight: 600; }
+  table.heaps tr.group-start:not(:first-child) td { border-top: 1px solid var(--line); padding-top: 8px; }
+  .compact-form { display: inline-flex; align-items: center; gap: 4px; }
+  .compact-form input { font: inherit; font-size: 12px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--ink); width: 140px; }
+  .compact-form button { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--ink); cursor: pointer; }
+  .compact-form button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .compact-form .status { font-size: 11.5px; margin-left: 4px; }
+  .compact-form .status.saved { color: var(--ok); }
+  .compact-form .status.err { color: var(--err); }
 </style>
 {% if embed %}<!-- Inside the one page (views_settings.section): its bar is that page's; a link here into magenta
      goes there, which opens it without loading anything again. -->
@@ -90,10 +96,19 @@
 <header>
   <a class="brand" href="/moods/">magenta</a>
   <nav>
-    <a href="/moods/status/" aria-current="page">status</a>
-    <a href="/moods/tidings/">tidings</a>
-    <a href="/moods/prompts/">prompts</a>
-    <a href="/moods/settings/">settings</a>
+    <a href="/status/" aria-current="page">status</a>
+    <a href="/tidings/">tidings</a>
+    <a href="/polls/">polls</a>
+    <a href="/prompts/">prompts</a>
+    <a href="/todo/">todo</a>
+    <a href="/deploys/">deploys</a>
+    <a href="/ramp/">ramp</a>
+    <a href="/tasks/">tasks</a>
+    <a href="/journals/">journals</a>
+    <a href="/verify/">bundles</a>
+    <a href="/hooks/">wiki hooks</a>
+    <a href="/traffic/">stats</a>
+    <a href="/settings/">settings</a>
   </nav>
   <span class="who" id="who"></span>
 </header>
@@ -101,7 +116,7 @@
   <h1>Status</h1>
   <p class="lede">How magenta and its four servers stand right now: every emergent's settings bar in every Mood, server uptime and redeploys, database backups, recent humans, and running versions.</p>
   <div id="scram"></div>
-  <h2>Context heaps over half full</h2>
+  <h2>Context heaps over 40% full</h2>
   <div id="fullHeaps">Loading…</div>
 
   <h2>Servers</h2>
@@ -116,6 +131,12 @@
       <h3>PickiPedia MCP</h3>
       <div id="pickipediaMcp">Loading…</div>
     </div>
+  </div>
+
+  <!-- The guided tour against the page it runs on, both ways (services/tour.py; re, 4 Nov). -->
+  <div class="card" style="margin-top: 18px;">
+    <h3>The tour</h3>
+    <div id="tourHealth">Loading…</div>
   </div>
 
   {% include "conversations/_spend_kinds.html" %}
@@ -193,7 +214,8 @@
   function pieHtml(ctx) {
     if (!ctx || !ctx.window) return '';
     const pct = Math.min(100, Math.round(100 * ctx.tokens / ctx.window));
-    const cls = 'pie' + (pct >= 85 ? ' full' : pct >= 70 ? ' hot' : pct >= 50 ? ' warm' : '');
+    const cls = 'pie' + (pct >= 85 ? ' full' : pct >= 70 ? ' hot' : pct >= 50 ? ' warm' : ' ok')
+      + (pct >= 90 ? ' pulse' : '');
     const title = `context ${pct}% full · ${(ctx.tokens || 0).toLocaleString()} of ${ctx.window.toLocaleString()} tokens`
       + (ctx.model ? ` · ${shortModel(ctx.model)}` : '') + (ctx.at ? ` · ${ago(ctx.at)}` : '');
     return `<span class="${cls}" style="--p:${pct}%" title="${esc(title)}"></span>`;
@@ -225,8 +247,11 @@
       const name = id.slice(id.indexOf('/') + 1);
       return `<option value="${esc(full)}"${on ? ' selected' : ''}>${esc(name)}${ctx ? ' · ' + esc(kTokens(ctx)) : ''}</option>`;
     };
-    const body = [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([maker, ms]) => maker
-      ? `<optgroup label="${esc(maker)}">${ms.map(option).join('')}</optgroup>` : ms.map(option).join('')).join('');
+    const sortKey = id => `${id.startsWith('~') ? '0' : '1'}:${id.replace(/^~/, '')}`;
+    const body = [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([maker, ms]) => {
+      const sorted = ms.slice().sort((a, b) => sortKey(a[0]).localeCompare(sortKey(b[0])));
+      return maker ? `<optgroup label="${esc(maker)}">${sorted.map(option).join('')}</optgroup>` : sorted.map(option).join('');
+    }).join('');
     const stale = vendorOf(chosen) === v.name;
     const pick = !chosen && !vendorPicked[pickKey] ? `<option value="" selected>${esc(fallback)}</option>`
       : (chosen ? `<option value="">↺ default</option>` : '')
@@ -266,10 +291,21 @@
       + (d.at ? `<div class="meta" style="margin-top:4px;"><b>Last maybelle deploy:</b> ${esc(ago(d.at))} (${esc(when(d.at))}) by <b>${esc(d.by || '—')}</b></div>` : '');
   }
 
+  // A step naming an anchor the page lacks is skipped in the tour; an anchor no step names is unused.
+  function renderTour(t) {
+    if (!t) return '—';
+    const page = `<a href="${esc(t.page || 'https://pickipedia.xyz/wiki/Magenta:Tour')}" target="_blank" rel="noopener">Magenta:Tour</a>`;
+    if (t.error && !t.revision) return `${page}: ${esc(t.error)}`;
+    const list = xs => xs.map(x => `<code>${esc(x)}</code>`).join(' ');
+    return `${page} rev ${esc(String(t.revision))}: ${t.steps} step${t.steps === 1 ? '' : 's'}.`
+      + (t.error ? ` <span class="meta">${esc(t.error)}</span>` : '')
+      + (t.missing.length ? `<div><b>Skipped</b>, no such anchor on the page: ${list(t.missing)}</div>` : '<div>Every step has its anchor.</div>')
+      + (t.unused.length ? `<div class="meta">Anchors no step names: ${list(t.unused)}</div>` : '');
+  }
   function renderPickipediaMcp(p) {
     if (!p) return '—';
     const head = p.head_sha
-      ? `<a href="https://github.com/${esc(p.fork_repo)}/commit/${esc(p.head_sha)}" target="_blank" rel="noopener"><code>${esc(p.head_sha)}</code></a>`
+      ? `<a href="${esc(p.head_url || ('https://github.com/' + p.fork_repo + '/commit/' + p.head_sha))}" target="_blank" rel="noopener"><code>${esc(p.head_sha)}</code></a>`
         + (p.head_at ? ` (${esc(ago(p.head_at))})` : '')
         + (p.head_message ? ` — ${esc(p.head_message)}` : '')
       : `<span class="meta">${esc(p.error || 'unknown')}</span>`;
@@ -309,7 +345,7 @@
       + humans.map((h, i) => {
         const wiki = h.wiki_name ? ` <span class="meta">(<a href="https://pickipedia.xyz/wiki/User:${encodeURIComponent(h.wiki_name)}" target="_blank" rel="noopener">${esc(h.wiki_name)}</a>)</span>` : '';
         const how = h.mood ? `<a href="/moods/${encodeURIComponent(h.mood)}/">${esc(h.how)}</a>` : esc(h.how);
-        return `<tr><td>${i + 1}</td><td><b>${esc(h.name)}</b>${wiki}</td>`
+        return `<tr><td>${i + 1}</td><td><b><a href="/people/${encodeURIComponent(h.name)}/" title="Their last posts here and edits on PickiPedia, as one stream">${esc(h.name)}</a></b>${wiki}</td>`
           + `<td><b>${esc(ago(h.last_seen_at))}</b> <span class="meta">(${esc(when(h.last_seen_at))})</span></td>`
           + `<td>${how}</td></tr>`;
       }).join('') + `</tbody></table>`;
@@ -368,7 +404,7 @@
       entries.forEach(([agent, a], idx) => rows.push(agentRowHtml('', 'everywhere', agent, a, idx === 0, entries.length)));
     }
     for (const m of moodList) {
-      const entries = Object.entries(m.agents || {});
+      const entries = Object.entries(m.emergents || {});
       entries.forEach(([agent, a], idx) => rows.push(agentRowHtml(m.slug, m.title, agent, a, idx === 0, entries.length)));
     }
     return head + (rows.join('') || `<tr><td colspan="9" class="meta">No Moods yet.</td></tr>`) + `</tbody></table>`;
@@ -380,7 +416,7 @@
       const usable = (h.vendors || []).filter(v => v.usable);
       const nokey = (h.vendors || []).filter(v => !v.usable);
       return `<div class="card" style="margin-bottom:10px;">`
-        + `<h3><span class="agent-name" data-agent="${esc(h.agent)}">${esc(h.agent)}</span> · <code>${esc(h.harness)}</code>`
+        + `<h3><span class="agent-name" data-agent="${esc(h.emergent)}">${esc(h.emergent)}</span> · <code>${esc(h.harness)}</code>`
         + (h.reported_at ? ` <span class="meta">(reported ${esc(ago(h.reported_at))})</span>` : '') + `</h3>`
         + `<div><b>With key (${usable.length}):</b> `
         + (usable.map(v => `<span class="pill usable">${esc(v.name)} (${v.model_count})</span>`).join('') || '<span class="meta">none</span>') + `</div>`
@@ -390,22 +426,47 @@
     }).join('');
   }
 
-  // Every emergent's context over 50% in any open Mood, fullest first (Justin, 26 Oct): where a /compact is due.
+  // Every emergent's context over 40% in any open Mood, grouped by Mood, fullest first (Justin, 26 Oct, 30 Oct): where a /compact is due.
   function renderFullHeaps(moods) {
-    const rows = [];
+    const groups = [];
     for (const m of moods) {
       if (m.archived) continue;
-      for (const [agent, a] of Object.entries(m.agents || {})) {
+      const rows = [];
+      for (const [agent, a] of Object.entries(m.emergents || {})) {
         const c = a.context;
-        if (c && c.window && c.tokens / c.window > 0.5) rows.push({ agent, mood: m.slug, c, pct: Math.round(100 * c.tokens / c.window) });
+        if (c && c.window && c.tokens / c.window >= 0.4) {
+          rows.push({ agent, mood: m.slug, c, pct: Math.round(100 * c.tokens / c.window) });
+        }
+      }
+      if (rows.length) {
+        rows.sort((x, y) => y.pct - x.pct);
+        groups.push({ mood: m.slug, rows, maxPct: rows[0].pct });
       }
     }
-    if (!rows.length) return '<div class="card meta">None: every context is under half full.</div>';
-    rows.sort((x, y) => y.pct - x.pct);
-    return '<div class="card"><table class="heaps">' + rows.map(r => `<tr><td>${pieHtml(r.c)}</td><td><b>${esc(r.pct)}%</b></td>`
-      + `<td>${esc(r.agent)}</td><td><a href="/moods/${encodeURIComponent(r.mood)}/">#${esc(r.mood)}</a></td>`
-      + `<td class="meta">${esc((r.c.tokens || 0).toLocaleString())} of ${esc(r.c.window.toLocaleString())}${r.c.model ? ' · ' + esc(shortModel(r.c.model)) : ''}${r.c.at ? ' · ' + esc(ago(r.c.at)) : ''}</td></tr>`).join('')
-      + '</table></div>';
+    if (!groups.length) return '<div class="card meta">None: every context is under 40% full.</div>';
+    groups.sort((a, b) => b.maxPct - a.maxPct || a.mood.localeCompare(b.mood));
+
+    const trs = [];
+    for (const g of groups) {
+      g.rows.forEach((r, idx) => {
+        const isFirst = idx === 0;
+        const moodCell = isFirst
+          ? `<td rowspan="${g.rows.length}" class="mood-cell"><a class="mood-link" href="/moods/${encodeURIComponent(g.mood)}/">#${esc(g.mood)}</a></td>`
+          : '';
+        const cls = isFirst ? ' class="group-start"' : '';
+        trs.push(`<tr${cls}>${moodCell}`
+          + `<td>${pieHtml(r.c)}</td>`
+          + `<td><b>${esc(r.pct)}%</b></td>`
+          + `<td><span class="agent-name" data-agent="${esc(r.agent)}">${esc(r.agent)}</span></td>`
+          + `<td class="meta">${esc((r.c.tokens || 0).toLocaleString())} of ${esc(r.c.window.toLocaleString())}${r.c.model ? ' · ' + esc(shortModel(r.c.model)) : ''}${r.c.at ? ' · ' + esc(ago(r.c.at)) : ''}</td>`
+          + `<td><form class="compact-form" data-agent="${esc(r.agent)}" data-mood="${esc(r.mood)}">`
+          + `<input type="text" class="compact-note" placeholder="keep… (optional)" aria-label="what to keep"> `
+          + `<button type="submit" ${keyHolder ? '' : 'disabled title="Sign in with SSH key to compact"'}>compact</button>`
+          + `<span class="status"></span>`
+          + `</form></td></tr>`);
+      });
+    }
+    return '<div class="card"><table class="heaps">' + trs.join('') + '</table></div>';
   }
   function render() {
     document.getElementById('who').innerHTML = keyHolder ? `signed in as <b>${esc(viewer)}</b>`
@@ -417,6 +478,7 @@
     document.getElementById('servers').innerHTML = renderServers(state.servers || []);
     document.getElementById('magentaVersion').innerHTML = renderMagenta(state.magenta);
     document.getElementById('pickipediaMcp').innerHTML = renderPickipediaMcp(state.pickipedia_mcp);
+    document.getElementById('tourHealth').innerHTML = renderTour(state.tour);
     // Who was last seen where, and where the backups are: for an SSH-key sign-in only.
     const hidden = '<div class="card meta">Shown to an SSH-key sign-in only (magenta.sh login).</div>';
     document.getElementById('backups').innerHTML = state.private ? hidden : renderBackups(state.backup);
@@ -434,10 +496,10 @@
   async function load() {
     state = await (await fetch('/api/status/')).json();
     for (const h of state.harnesses || []) {
-      if (catalogs[h.agent] === undefined) {
-        catalogs[h.agent] = null;
-        fetch(`/api/agents/${encodeURIComponent(h.agent)}/models/`).then(r => r.ok ? r.json() : null).catch(() => null)
-          .then(c => { if (c) { catalogs[h.agent] = c; render(); } });
+      if (catalogs[h.emergent] === undefined) {
+        catalogs[h.emergent] = null;
+        fetch(`/api/emergents/${encodeURIComponent(h.emergent)}/models/`).then(r => r.ok ? r.json() : null).catch(() => null)
+          .then(c => { if (c) { catalogs[h.emergent] = c; render(); } });
       }
     }
     render();
@@ -466,7 +528,7 @@
     const msg = el.closest('tr')?.querySelector('.save-msg');
     const r = await fetch('/api/settings/', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
-      body: JSON.stringify({ key: knob, value, mood, agent, note: 'from the status page' }),
+      body: JSON.stringify({ key: knob, value, mood, emergent: agent, note: 'from the status page' }),
     });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -475,6 +537,39 @@
     }
     if (msg) { msg.className = 'save-msg saved'; msg.textContent = 'saved'; }
     setTimeout(load, 400);
+  });
+
+  document.addEventListener('submit', async e => {
+    const form = e.target.closest('.compact-form');
+    if (!form) return;
+    e.preventDefault();
+    const btn = form.querySelector('button');
+    const note = (form.querySelector('.compact-note').value || '').trim();
+    const stat = form.querySelector('.status');
+    const agent = form.dataset.agent;
+    const mood = form.dataset.mood;
+    btn.disabled = true;
+    stat.className = 'status';
+    stat.textContent = '…';
+    try {
+      const text = note ? `/compact ${agent} ${note}` : `/compact ${agent}`;
+      const r = await fetch('/api/moods/' + encodeURIComponent(mood) + '/say/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+        body: JSON.stringify({ text })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || r.status);
+      stat.className = 'status saved';
+      stat.textContent = 'started';
+      form.querySelector('.compact-note').value = '';
+      setTimeout(refreshHeaps, 1500);
+    } catch (err) {
+      stat.className = 'status err';
+      stat.textContent = err.message;
+    } finally {
+      if (keyHolder) btn.disabled = false;
+    }
   });
 
   load();

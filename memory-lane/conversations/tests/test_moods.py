@@ -1,6 +1,7 @@
 """Tests for Moods: the subject a conversation belongs to."""
 
 import json
+from unittest import mock
 import tempfile
 import uuid
 from io import StringIO
@@ -167,6 +168,15 @@ class MoodAssignCommandTest(TestCase):
 class RenamingTest(TestCase):
     """Renamed, a Mood gets the slug its title calls for; the old one still finds it."""
 
+    def test_the_moods_list_says_where_its_time_went(self):
+        from django.core.cache import cache
+        from conversations.models import Mood
+        cache.clear()  # built here, not served from another test's list
+        Mood.objects.create(slug='jams', title='jams')
+        timing = self.client.get('/api/moods/')['Server-Timing']
+        for part in ('flags;', 'tools;', 'payloads;', 'powers;', 'pronouns;', 'people;', 'slowest;desc="jams"', 'total;'):
+            self.assertIn(part, timing)
+
     def test_a_new_title_a_new_slug_and_the_old_one_an_alias(self):
         from conversations.models import Mood, MoodAlias
         mood = Mood.objects.create(slug='delivery-kid', title='delivery-kid')
@@ -198,3 +208,124 @@ class RenamingTest(TestCase):
         poller.moods, poller.known_as = {'delivery-kid'}, {'uploads-and-embeds': {'delivery-kid'}}
         self.assertTrue(poller.mine('uploads-and-embeds'))  # a container told the old name answers it still
         self.assertFalse(poller.mine('general'))
+
+
+class MoodsListCacheTest(TestCase):
+    """The /api/moods/ list is never dropped: past fresh it's served while one build makes the next
+    (services/mood_cache.py), and a lifecycle event marks it stale rather than deleting it."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        from conversations.services import mood_cache
+        self.spawned = []
+        patcher = mock.patch.object(mood_cache, 'spawn', lambda fn, *a: self.spawned.append((fn, a)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_spawned(self):
+        with mock.patch('django.db.connection.close'):  # in line, the thread's connection is the test's
+            while self.spawned:
+                fn, args = self.spawned.pop(0)
+                fn(*args)
+
+    def slugs(self):
+        return {m['slug'] for m in self.client.get('/api/moods/').json()['moods']}
+
+    def test_built_once_then_a_hit(self):
+        from conversations.models import Mood
+        Mood.objects.create(slug='test-cache', title='Test Cache')
+        first = self.client.get('/api/moods/')
+        self.assertIn('built;dur=0', first['Server-Timing'])
+        self.assertIn('hit;dur=0', self.client.get('/api/moods/')['Server-Timing'])
+        self.assertEqual(self.spawned, [])
+
+    def test_a_lifecycle_event_is_seen_at_once(self):
+        from conversations.models import Mood
+        from conversations.services import settings as knobs
+        mood = Mood.objects.create(slug='test-cache', title='Test Cache')
+        self.slugs()
+        Mood.objects.create(slug='brand-new', title='Brand New')
+        self.assertIn('brand-new', self.slugs())
+        knobs.change('archived', True, mood=mood)
+        self.assertTrue(next(m for m in self.client.get('/api/moods/').json()['moods'] if m['slug'] == 'test-cache')['archived'])
+        self.assertEqual(self.spawned, [])
+
+    def test_with_nothing_kept_one_builds_and_the_rest_wait_for_it(self):
+        from django.core.cache import cache
+        from conversations.services import mood_cache
+        cache.add(mood_cache.BUILDING_KEY, 1, 60)  # another request is building it
+        entry = {'body': {'moods': [], 'people': [], 'groups': []}, 'timing': 'total;dur=1', 'at': 0}
+        built = []
+        with mock.patch.object(mood_cache.time, 'sleep', lambda s: cache.set(mood_cache.API_MOODS_CACHE_KEY, entry, None)):
+            got, how = mood_cache.moods_list(lambda: built.append(1))
+        self.assertEqual((got, how, built), (entry, 'hit', []))
+
+    def test_past_fresh_it_is_rebuilt_in_the_background(self):
+        import time
+        from conversations.services.mood_cache import API_MOODS_CACHE_TTL
+        self.client.get('/api/moods/')
+        later = time.time() + API_MOODS_CACHE_TTL + 1
+        with mock.patch('conversations.services.mood_cache.time.time', return_value=later):
+            self.assertIn('stale;dur=0', self.client.get('/api/moods/')['Server-Timing'])
+            self.assertEqual(len(self.spawned), 1)
+            self.run_spawned()
+            self.assertIn('hit;dur=0', self.client.get('/api/moods/')['Server-Timing'])
+
+
+
+class SaidInTest(TestCase):
+    """What the list shows of each Mood's messages is kept until something new lands there (Justin, 1 Nov)."""
+
+    def test_kept_until_a_new_message(self):
+        import uuid
+        from django.core.cache import cache
+        from conversations.models import Message, Mood, ThinkingEntity
+        from conversations.services.mood_view import said_in
+        cache.clear()
+        ThinkingEntity.objects.get_or_create(name='justin', defaults={'is_biological_human': True})
+        mood = Mood.objects.create(slug='quiet', title='quiet')
+        Message.objects.create(id=uuid.uuid4(), sender_id='justin', mood=mood, content='first', timestamp=1)
+        self.assertEqual(said_in(mood)['message_count'], 1)
+        with self.assertNumQueries(1):  # the newest message's time, and nothing else
+            self.assertEqual(said_in(mood)['message_count'], 1)
+        Message.objects.create(id=uuid.uuid4(), sender_id='justin', mood=mood, content='second', timestamp=2)
+        self.assertEqual(said_in(mood)['message_count'], 2)
+
+
+class PollKeepsWhatDidntChangeTest(TestCase):
+    """A poll for what's new, every 4 s from every tab, doesn't work out again what hasn't changed:
+    at five tabs it took 1.7 s at the median (loadtest/tabs.py against production, 6 Nov)."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        ThinkingEntity.objects.get_or_create(name='justin', defaults={'is_biological_human': True})
+        ThinkingEntity.objects.get_or_create(name='magent', defaults={'is_biological_human': False})
+        self.mood = Mood.objects.create(slug='busy', title='busy')
+        Message.objects.create(id=uuid.uuid4(), sender_id='justin', mood=self.mood, content='hi', timestamp=1)
+
+    def poll(self):
+        return self.client.get('/api/moods/busy/turns/?after=' + str(uuid.uuid4())).json()
+
+    def test_the_emergents_settings_are_kept_until_a_setting_or_a_word_changes(self):
+        from conversations import views_moods
+        from conversations.models import Setting
+        real = views_moods._agents_in
+        with mock.patch('conversations.views_moods._agents_in', side_effect=real) as worked:
+            self.poll()
+            self.poll()
+            self.assertEqual(worked.call_count, 1)
+            justin = ThinkingEntity.objects.get(name='justin')
+            Setting.objects.create(key='mention_effort', mood=self.mood, emergent_id='magent', value='high',
+                                   set_by=justin)
+            self.assertEqual(self.poll()['emergents']['magent']['effort'], 'high')  # at the next poll, as before
+            self.assertEqual(worked.call_count, 2)
+            Message.objects.create(id=uuid.uuid4(), sender_id='magent', mood=self.mood, content='yo', timestamp=2)
+            self.poll()
+            self.assertEqual(worked.call_count, 3)
+
+    def test_who_spoke_here_isnt_joined_over_every_message_each_poll(self):
+        self.poll()
+        with mock.patch.object(Mood, 'thinking_entities', side_effect=AssertionError('joined again')):
+            self.poll()

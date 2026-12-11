@@ -1,4 +1,4 @@
-"""Tests for /moods/prompts/ and /api/prompts/: each person's last 20 prompts
+"""Tests for /prompts/ and /api/prompts/: each person's last 20 prompts
 (a post that addresses an agent, or the post right before a very short one
 that does), with the tokens and cost of what answered each. The page moved
 here from Tidings, where the pictures stayed (test_mood_tidings)."""
@@ -16,13 +16,14 @@ class PromptsPageTests(TidingsTests):
 
     def test_prompts_page_renders_and_is_linked_from_moods(self):
         self.post(self.justin, self.mood_a, 'please look at this @magent')
-        response = self.client.get('/moods/prompts/?embed=1')
+        response = self.client.get('/prompts/?embed=1')
         self.assertEqual(response.status_code, 200)
         self.assertIn('prompts · magenta', response.content.decode())
         self.assertIn('By each person', response.content.decode())
         self.assertIn('please look at this', response.content.decode())
         self.assertIn('Spend by kind of turn', response.content.decode())  # the shared kinds block is in (magent, #281)
         self.assertIn('id="kinds"', response.content.decode())
+        self.assertIn('data-tab="openrouter" aria-selected="true"', response.content.decode())
 
     def test_api_prompts_lists_every_human_even_with_no_prompts(self):
         body = self.client.get('/api/prompts/').json()
@@ -41,19 +42,19 @@ class PromptsPageTests(TidingsTests):
         entry = prompts[0]
         self.assertEqual(entry['kind'], 'mention')
         self.assertEqual(entry['id'], str(post.id))
-        self.assertEqual(entry['agents'], ['magent'])
+        self.assertEqual(entry['emergents'], ['magent'])
         self.assertEqual(entry['mood'], 'magenta-interface')
         self.assertEqual(entry['text'], 'please look at this @magent')
 
     def test_two_agents_in_one_post(self):
         self.post(self.justin, self.mood_a, 'both of you, now: @magent @re')
         [entry] = self.prompts()['justin']
-        self.assertEqual(sorted(entry['agents']), ['magent', 're'])
+        self.assertEqual(sorted(entry['emergents']), ['magent', 're'])
 
     def test_a_slash_command_names_the_agents_it_commands(self):
         self.post(self.justin, self.mood_a, '/compact magent keep the status page work in view')
         [entry] = self.prompts()['justin']
-        self.assertEqual(entry['agents'], ['magent'])
+        self.assertEqual(entry['emergents'], ['magent'])
 
     def test_a_short_post_pairs_with_the_same_persons_post_right_before_it(self):
         context = self.post(self.justin, self.mood_a, 'the header sits over the text and hides the link')
@@ -63,7 +64,7 @@ class PromptsPageTests(TidingsTests):
         entry = prompts[0]
         self.assertEqual(entry['kind'], 'paired')
         self.assertEqual(entry['id'], str(context.id))
-        self.assertEqual(entry['agents'], ['magent'])
+        self.assertEqual(entry['emergents'], ['magent'])
         self.assertEqual(entry['trigger']['id'], str(trigger.id))
         self.assertEqual(entry['trigger']['text'], '@magent')
 
@@ -149,7 +150,7 @@ class PromptsPageTests(TidingsTests):
 
     def test_prompt_head_links_the_time_not_the_mood(self):
         post = self.post(self.justin, self.mood_a, '@magent please')
-        html = self.client.get('/moods/prompts/?embed=1').content.decode()
+        html = self.client.get('/prompts/?embed=1').content.decode()
         self.assertIn(f'href="/moods/magenta-interface/#m-{post.id}"', html)
         self.assertNotIn(f'<a href="/moods/magenta-interface/#m-{post.id}">#magenta-interface</a>', html)
         self.assertIn(f'>{self.clock:%b %-d, %-I:%M %p}</a>', html)  # the time is what is linked
@@ -164,7 +165,7 @@ class PromptsPageTests(TidingsTests):
         self.post(self.skyler, self.mood_a, 'thanks!')  # ends the turn
         [entry] = self.prompts()['justin']
         [turn] = entry['turns']
-        self.assertEqual(turn['agent'], 'magent')
+        self.assertEqual(turn['emergent'], 'magent')
         self.assertEqual((turn['in'], turn['out']), (240, 20))  # the repeated pair counted once
         self.assertEqual(turn['usd'], 0.005)
         self.assertTrue(turn['paid'])
@@ -207,7 +208,7 @@ class PromptsPageTests(TidingsTests):
         self.post(self.justin, self.mood_a, 'asking into the dark @magent')
         [entry] = self.prompts()['justin']
         self.assertEqual(entry['turns'], [])
-        html = self.client.get('/moods/prompts/?embed=1').content.decode()
+        html = self.client.get('/prompts/?embed=1').content.decode()
         self.assertNotIn('tokens in', html)
 
     def test_api_prompts_includes_turn_metrics(self):
@@ -217,7 +218,7 @@ class PromptsPageTests(TidingsTests):
         body = self.client.get('/api/prompts/').json()
         justin = next(human for human in body['prompts'] if human['name'] == 'justin')
         [turn] = justin['prompts'][0]['turns']
-        self.assertEqual((turn['agent'], turn['in'], turn['out'], turn['usd'], turn['tokens'], turn['cost']),
+        self.assertEqual((turn['emergent'], turn['in'], turn['out'], turn['usd'], turn['tokens'], turn['cost']),
                          ('magent', 100, 8, 0.002, '100→8', '<$0.01'))
 
     def test_a_model_with_no_price_shows_no_cost(self):
@@ -225,14 +226,14 @@ class PromptsPageTests(TidingsTests):
         self.agent_row(self.re, self.mood_a, tokens=(120_900, 400))  # no harness cost, and no list price for it
         [turn] = self.prompts()['justin'][0]['turns']
         self.assertEqual((turn['tokens'], turn['cost'], turn['priced']), ('121k→400', '', False))
-        html = self.client.get('/moods/prompts/?embed=1').content.decode()
+        html = self.client.get('/prompts/?embed=1').content.decode()
         self.assertIn('no price known for this model', html)
         self.assertNotIn('<$0.01', html)
 
     def test_tokens_and_cost_written_as_the_page_writes_them(self):
         self.post(self.justin, self.mood_a, 'a big one @magent')
         self.agent_row(self.magent, self.mood_a, tokens=(535_000, 2_100), cost=0.0512)
-        self.assertIn('@magent 535k→2.1k · $0.05', self.client.get('/moods/prompts/?embed=1').content.decode())
+        self.assertIn('@magent 535k→2.1k · $0.05', self.client.get('/prompts/?embed=1').content.decode())
 
 class PromptsQueriesTests(TidingsTests):
     """How many questions the prompts ask of the database doesn't grow with the record (re, 21 Oct: the page
@@ -242,7 +243,7 @@ class PromptsQueriesTests(TidingsTests):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
         from django.core.cache import cache
-        cache.delete_many([f'tidings:prompts:{tidings.PROMPTS_PER_HUMAN}'])  # the scan itself, not its kept copy
+        cache.delete_many([f'tidings:prompts:{tidings.PROMPTS_PER_HUMAN}:emergents'])  # the scan itself, not its kept copy
         with CaptureQueriesContext(connection) as queries:
             tidings.prompts_state()
         return len(queries)

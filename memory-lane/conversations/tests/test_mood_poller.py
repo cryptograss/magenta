@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import TestCase
 
-from poller.mood_poller import (SILENT, WAIT_FOR, ClaudeCodeWaker, Harnesses, MoodPoller, parse_time, project_dir_name,
+from poller.mood_poller import (SILENT, WAIT_FOR, ClaudeCodeWaker, Harnesses, MoodPoller, parse_time, project_dir_name, wake_footer,
                                 since_last_word)
 
 T0 = datetime(2026, 9, 29, 18, 0, tzinfo=timezone.utc)
@@ -122,6 +122,177 @@ class PlanReadingTest(TestCase):
         poller.run_turn_once('m26', 's-local', 'hi', {})
         self.assertEqual(sorted((i['rateLimitType'], i['utilization']) for i in said),
                          [('five_hour', 0.41), ('seven_day', 0.6)])
+
+
+class LoopFollowTest(TestCase):
+    """The three follow-ups to the tool-loop guard (re and magent, 30 Oct): the session a kill leaves is
+    compacted before the next wake, the next wake is told what happened, and a session past its size cap
+    starts fresh instead of carrying an attractor forever. No Django, no network: the fakes below."""
+
+    def make(self, api, waker=None, minutes_now=15, **kwargs):
+        self.clock = [T0 + timedelta(minutes=minutes_now)]
+        self.waker = waker or FakeWaker()
+        poller = MoodPoller(api, self.waker, state_path=None, now=lambda: self.clock[0], **kwargs)
+        # A fresh state starts `since` at now, which would hide the test's older mentions.
+        poller.state['since'] = (T0 - timedelta(hours=1)).isoformat()
+        return poller
+
+    def test_the_next_wake_is_told_the_last_one_looping(self):
+        class LoopWaker(FakeWaker):
+            calls = 0
+
+            def wake(self, session_id, prompt, new_session_id=None, **kwargs):
+                LoopWaker.calls += 1
+                if LoopWaker.calls == 1:
+                    raise RuntimeError('pi exited 1 without settling: '
+                                       'tool loop: read called 3× with identical arguments')
+                self.woken.append((session_id, prompt))
+                return new_session_id or 'fork-1', self.reply
+
+        api = FakeAPI([mention('m26', turn('a', 'skyler', 0))], sessions={'m26': ['s-local']})
+        poller = self.make(api, LoopWaker())
+        self.assertEqual(poller.poll_once(), [])  # the loop-kill turn: it failed, so it isn't a woken one
+        self.assertIn('tool loop: read called 3× with identical arguments', poller.loop_note('m26'))
+        api._mentions.append(mention('m26', turn('c', 'skyler', 20)))
+        self.clock[0] = T0 + timedelta(minutes=35)  # the new mention is owed once its grace (10min) is past
+        self.assertEqual(poller.poll_once(), ['m26'])  # the next mention: told what happened last time
+        session, prompt = self.waker.woken[0]
+        self.assertEqual(session, 's-local')
+        self.assertIn('ended in a tool loop', prompt)
+        self.assertIn('tool loop: read called 3× with identical arguments', prompt)
+        self.assertIn('break the pattern: vary the arguments', prompt)
+
+    def test_a_turn_that_speaks_clears_the_loop_note(self):
+        api = FakeAPI([mention('m26', turn('a', 'skyler', 0))], sessions={'m26': ['s-local']})
+        poller = self.make(api)
+        poller.note_loop('m26', 'tool loop: read ×3')
+        self.assertEqual(poller.poll_once(), ['m26'])  # a good turn: the warning has done its work
+        self.assertIsNone(poller.loop_note('m26'))
+        api._mentions.append(mention('m26', turn('c', 'skyler', 20)))
+        self.clock[0] = T0 + timedelta(minutes=35)  # its grace (10min) is past
+        self.assertEqual(poller.poll_once(), ['m26'])
+        self.assertNotIn('tool loop', self.waker.woken[1][1])
+
+    def test_an_old_loop_kill_is_not_told_again(self):
+        poller = self.make(FakeAPI())
+        poller.state['loop'] = {'m26': {'at': (T0 - timedelta(hours=7)).isoformat(), 'why': 'tool loop: read ×3'}}
+        self.assertIsNone(poller.loop_note('m26'))
+
+    def test_the_footer_carries_the_loop_notice_before_its_close(self):
+        told = '\n'.join(wake_footer(loop='tool loop: read called 3× with identical arguments'))
+        self.assertIn('Your last turn in this Mood ended in a tool loop', told)
+        self.assertIn('tool loop: read called 3× with identical arguments', told)
+        self.assertTrue(told.rstrip().endswith('</mood-wake>'))
+        self.assertNotIn('tool loop', '\n'.join(wake_footer()))
+
+    def test_a_loop_killed_turn_compacts_the_session_it_leaves(self):
+        class CompactWaker(FakeWaker):
+            def wake(self, session_id, prompt, new_session_id=None, **kwargs):
+                raise RuntimeError('tool loop: read called 3× with identical arguments')
+
+            def compact(self, session_id, keep, **kwargs):
+                self.compacted.append((session_id, keep))
+                return 'compacted-1', ''
+
+        CompactWaker.compacted = []
+        posters = []
+
+        class Poster:
+            def __init__(self, slug, session, forked_from=None):
+                self.slug, self.session, self.forked_from = slug, session, forked_from
+                self.claimed = self.closed = False
+
+            def claim(self):
+                self.claimed = True
+
+            def put(self, event):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        def streamer(slug, session, forked_from=None):
+            poster = Poster(slug, session, forked_from)
+            posters.append(poster)
+            return poster
+
+        api = FakeAPI([mention('m26', turn('a', 'skyler', 0))], sessions={'m26': ['s-local']})
+        poller = self.make(api, CompactWaker(), streamer=streamer)
+        self.assertEqual(poller.poll_once(), [])  # a killed turn isn't a woken one
+        assert CompactWaker.compacted
+        session_id, keep = CompactWaker.compacted[0]
+        self.assertNotEqual(session_id, 's-local')  # the fork the killed turn wrote, not its parent
+        self.assertEqual(keep, poller.LOOP_KEEP)
+        # Two posters: the killed turn's own, and the compaction's fork. The latter is claimed, so the
+        # next wake there resumes it, not the loop's.
+        self.assertEqual(posters[-1].session, 'compacted-1')
+        self.assertTrue(posters[-1].claimed and posters[-1].closed)
+        self.assertEqual(posters[-1].forked_from, session_id)
+
+    def test_a_waker_without_compact_is_left_alone_after_a_kill(self):
+        class LoopWaker(FakeWaker):
+            def wake(self, session_id, prompt, new_session_id=None, **kwargs):
+                raise RuntimeError('tool loop: read ×3')
+
+        api = FakeAPI([mention('m26', turn('a', 'skyler', 0))], sessions={'m26': ['s-local']})
+        poller = self.make(api, LoopWaker())  # FakeWaker has no compact: Claude Code compacts itself
+        self.assertEqual(poller.poll_once(), [])  # a killed turn isn't a woken one
+        self.assertIn('tool loop', poller.loop_note('m26'))
+
+    def test_a_session_past_its_size_cap_starts_fresh(self):
+        class BigWaker(FakeWaker):
+            def session_bytes(self, session_id):
+                return 5 * 1024 * 1024
+
+        api = FakeAPI([mention('m26', turn('a', 'skyler', 0))], sessions={'m26': ['s-local', 's-older']})
+        poller = self.make(api, BigWaker())
+        poller.poll_once()
+        session, prompt = self.waker.woken[0]
+        self.assertIsNone(session)  # a fresh session, not the bloated one
+        self.assertIn('grew past the size a session is kept to', prompt)
+        self.assertIn('read_mood "m26"', prompt)  # where to catch up
+
+    def test_a_session_under_its_cap_resumes(self):
+        class SmallWaker(FakeWaker):
+            def session_bytes(self, session_id):
+                return 1024
+
+        api = FakeAPI([mention('m26', turn('a', 'skyler', 0))], sessions={'m26': ['s-local', 's-older']})
+        poller = self.make(api, SmallWaker())
+        poller.poll_once()
+        self.assertEqual(self.waker.woken[0][0], 's-local')
+
+    def test_the_cap_is_a_dial(self):
+        class BigWaker(FakeWaker):
+            def session_bytes(self, session_id):
+                return 3 * 1024 * 1024
+
+        api = FakeAPI([mention('m26', turn('a', 'skyler', 0))], sessions={'m26': ['s-local']})
+        poller = self.make(api, BigWaker())
+        poller.settings = {'m26': {'session_cap_mb': 5}}
+        poller.poll_once()
+        self.assertEqual(self.waker.woken[0][0], 's-local')  # 3MB, under the Mood's own 5MB cap
+        poller.settings = {'m26': {'session_cap_mb': 1}}
+        api._mentions.append(mention('m26', turn('c', 'skyler', 20)))
+        self.clock[0] = T0 + timedelta(minutes=35)  # its grace (10min) is past
+        poller.poll_once()
+        self.assertIsNone(self.waker.woken[1][0])  # past it now: fresh
+
+    def test_harnesses_asks_the_session_owning_harness(self):
+        class Waker(FakeWaker):
+            def session_bytes(self, session_id):
+                return 7
+
+            def compact(self, session_id, keep, **kwargs):
+                self.compacted = (session_id, keep)
+                return 'c1', ''
+
+        waker = Waker()
+        harnesses = Harnesses({'pi': waker}, 'pi')
+        self.assertEqual(harnesses.session_bytes('s-local'), 7)
+        self.assertEqual(harnesses.compact('s-local', 'keep it'), ('c1', ''))
+        self.assertEqual(waker.compacted, ('s-local', 'keep it'))
+        self.assertIsNone(Harnesses({'pi': FakeWaker()}, 'pi').compact('s-local', 'keep it'))
 
 
 def mention(mood, t):
@@ -385,8 +556,14 @@ class ClaudeCodeWakerTest(TestCase):
         self.assertIn('--strict-mcp-config', cmd)
         self.assertEqual(cmd[cmd.index('--mcp-config') + 1], '/tmp/wake-mcp.json')
         allowed = cmd[cmd.index('--allowedTools') + 1:cmd.index('--disallowedTools')]
-        self.assertIn('mcp__pickipedia__get-page', allowed)
+        # The wiki's reads, one list for both harnesses (poller/wake_policy.py):
+        # exactly those, no hand-copied drift, and no write tool present.
+        from poller.wake_policy import WIKI_READ_TOOLS
+        wiki_allowed = [a for a in allowed if a.startswith('mcp__pickipedia__')]
+        self.assertEqual(sorted(wiki_allowed),
+                         sorted(f'mcp__pickipedia__{name}' for name in WIKI_READ_TOOLS))
         self.assertFalse([a for a in allowed if 'update' in a or 'create' in a or 'delete' in a or 'upload' in a])
+        self.assertFalse([a for a in allowed if 'playwright' in a or 'browser' in a])
         self.assertIn('Read(~/.bashrc)', cmd)
         self.assertEqual(cmd[-2:], ['--', '<mood-wake>'])
 
@@ -433,7 +610,8 @@ class ClaudeCodeWakerTest(TestCase):
     def test_project_dir_name_matches_claude_codes(self):
         self.assertEqual(project_dir_name('/home/magent/workspace/memory-lane/.claude/worktrees/importer-cleanup'),
                          '-home-magent-workspace-memory-lane--claude-worktrees-importer-cleanup')
-        self.assertTrue(os.path.isdir(os.path.expanduser('~/.claude/projects/' + project_dir_name(os.path.expanduser('~')))))
+        # No check of the machine here: whether ~/.claude/projects holds this home's directory depends on where
+        # Claude Code has run (re's container has projects for its Moods, none for ~), not on the code.
 
 
 class FakeHTTP:
@@ -602,6 +780,58 @@ class RealProcessTest(TestCase):
         self.assertEqual([e['type'] for e in seen], ['system', 'assistant', 'result'])
         self.assertEqual(waker.last_result['total_cost_usd'], 0.02)
 
+    def test_a_response_s_final_usage_follows_its_words_and_its_pieces_are_not_posted(self):
+        # 2 Nov: the stream's assistant events carry a response's usage from its start (8 output tokens where
+        # the transcript said 210); its message_delta has the real count.
+        def part(inner, helper=None):
+            return {'type': 'stream_event', 'event': inner, 'parent_tool_use_id': helper, 'session_id': 's-new'}
+        stream = [part({'type': 'message_start', 'message': {'id': 'msg_1', 'usage': {'output_tokens': 8}}}),
+                  part({'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'hi'}}),
+                  {'type': 'assistant', 'uuid': 'a1', 'message': {'id': 'msg_1', 'content': [{'type': 'thinking', 'thinking': ''}]}},
+                  {'type': 'assistant', 'uuid': 'a2', 'message': {'id': 'msg_1', 'content': [{'type': 'text', 'text': 'hi'}]}},
+                  part({'type': 'message_delta', 'usage': {'output_tokens': 210, 'input_tokens': 3}}),
+                  part({'type': 'message_start', 'message': {'id': 'msg_2'}}),
+                  part({'type': 'message_delta', 'usage': {'output_tokens': 5}}),  # nothing posted for it: nothing to fix
+                  {'type': 'result', 'subtype': 'success', 'result': 'hi', 'total_cost_usd': 0.02}]
+        body = ''.join(f"echo '{json.dumps(e)}'\n" for e in stream)
+        seen = []
+        self.waker(body).wake('s-old', 'prompt', new_session_id='s-new', on_event=seen.append)
+        self.assertEqual([e['type'] for e in seen], ['assistant', 'assistant', 'usage', 'result'])
+        self.assertEqual(seen[2], {'type': 'usage', 'uuids': ['a1', 'a2'], 'session_id': 's-new',
+                                   'usage': {'output_tokens': 210, 'input_tokens': 3}})
+
+    def screenshots(self, answers):
+        """A turn that takes a screenshot per answer: each call alike, each answer as given."""
+        stream = []
+        for i, answer in enumerate(answers):
+            stream.append({'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'id': f't{i}', 'name': 'mcp__playwright__browser_take_screenshot', 'input': {}}]}})
+            stream.append({'type': 'user', 'message': {'content': [
+                {'type': 'tool_result', 'tool_use_id': f't{i}', 'content': [{'type': 'text', 'text': answer}]}]}})
+        stream.append({'type': 'result', 'subtype': 'success', 'result': 'looked', 'total_cost_usd': 0.02})
+        return ''.join(f"echo '{json.dumps(e)}'\n" for e in stream)
+
+    def test_a_screenshot_after_each_change_is_not_a_loop(self):
+        # 8 Nov, #rabbithole 03:30Z: five screenshots, four different pages, ended as a "loop".
+        _, reply = self.waker(self.screenshots([f'page {i}' for i in range(6)])).wake(
+            's-old', 'prompt', new_session_id='s-new')
+        self.assertEqual(reply, 'looked')
+
+    def test_a_long_turn_of_different_calls_runs_to_its_end(self):
+        # Justin, #interfaces, 13 Nov: four long turns ended at 150 calls that day, none of them a loop.
+        _, reply = self.waker(self.screenshots([f'page {i}' for i in range(400)])).wake(
+            's-old', 'prompt', new_session_id='s-new')
+        self.assertEqual(reply, 'looked')
+
+    def test_the_same_call_with_the_same_answer_still_ends_the_turn(self):
+        with self.assertRaisesRegex(RuntimeError, 'tool loop: mcp__playwright__browser_take_screenshot called 3'):
+            self.waker(self.screenshots(['same page'] * 6)).wake('s-old', 'prompt', new_session_id='s-new')
+
+    def test_wakes_ask_for_partial_messages_and_helpers_words(self):
+        cmd = ClaudeCodeWaker(projects_dir=self.projects).command('s-old', 's-new', 'prompt')
+        self.assertIn('--include-partial-messages', cmd)
+        self.assertIn('--forward-subagent-text', cmd)
+
     def test_a_run_over_its_budget_still_says_what_it_said(self):
         # 2026-10-03: a cold read of a long session passed the $3 cap; the result
         # ended error_max_budget_usd with no text, and the silence was read as speech.
@@ -628,6 +858,38 @@ class RealProcessTest(TestCase):
     def test_a_run_without_a_result_is_a_failure(self):
         with self.assertRaises(RuntimeError):
             self.waker("echo 'oops' >&2; exit 3").wake('s-old', 'prompt')
+
+    def test_a_tool_loop_ends_the_turn_saying_what_looping(self):
+        # re, 28 Oct: the same read over and over, escape text between, until someone
+        # pressed stop. Now the waker itself ends it by the third identical call.
+        use = {'type': 'assistant', 'message': {'content': [
+            {'type': 'text', 'text': 'Let me check that file again.'},
+            {'type': 'tool_use', 'id': 't1', 'name': 'grep', 'input': {'path': 'x'}}]}}
+        answer = {'type': 'user', 'message': {'content': [
+            {'type': 'tool_result', 'tool_use_id': 't1', 'content': 'the same lines'}]}}  # judged with its answer
+        result = {'type': 'result', 'subtype': 'success', 'result': 'done', 'total_cost_usd': 0.1}
+        body = ''.join(f"echo '{json.dumps(use)}'; echo '{json.dumps(answer)}'; sleep 1\n" for _ in range(3)) \
+            + f"echo '{json.dumps(result)}'\n"
+        start = time.time()
+        waker = self.waker(body)
+        with self.assertRaises(RuntimeError) as ctx:
+            waker.wake('s-old', 'p', new_session_id='s-new')
+        self.assertIn('tool loop: grep called 3× with identical arguments', str(ctx.exception))
+        self.assertEqual(waker.last_result['subtype'], 'error')
+        self.assertIn('tool loop', waker.last_result['error'])
+        self.assertLess(time.time() - start, 10)  # killed at the third call, not slept out
+
+    def test_two_identical_calls_then_a_different_one_are_no_loop(self):
+        call = lambda name, inp: {'type': 'assistant', 'message': {'content': [
+            {'type': 'tool_use', 'id': 't', 'name': name, 'input': inp}]}}
+        result = {'type': 'result', 'subtype': 'success', 'result': 'done', 'total_cost_usd': 0.1}
+        body = ''.join(f"echo '{json.dumps(c)}'\n" for c in
+                       [call('grep', {'path': 'x'}), call('grep', {'path': 'x'}),
+                        call('read', {'path': 'y'}), call('grep', {'path': 'x'})]) \
+               + f"echo '{json.dumps(result)}'\n"
+        waker = self.waker(body)
+        self.assertEqual(waker.wake('s-old', 'p', new_session_id='s-new')[1], 'done')
+        self.assertEqual(waker.last_result['subtype'], 'success')
 
     def test_a_turn_that_never_ends_is_ended(self):
         import time
@@ -873,8 +1135,8 @@ class MentionContextTest(TestCase):
         from poller.mood_poller import also_asked
         owed = [dict(turn('ask', 'justin', 100, '@magent @re @blu and @skyler, thoughts?'),
                      mentions=['magent', 're', 'blu', 'skyler'])]
-        page = {'agents': {'magent': {}, 're': {}, 'blu': {}},
-                'activities': [{'agent': 're', 'doing': 'thinking'}, {'agent': 'blu', 'doing': 'held'}]}
+        page = {'emergents': {'magent': {}, 're': {}, 'blu': {}},
+                'activities': [{'emergent': 're', 'doing': 'thinking'}, {'emergent': 'blu', 'doing': 'held'}]}
         lines = also_asked(owed, 'magent', page)
         self.assertIn('Others mentioned, and likely woken, by what woke you: re, at work here now; blu, not at work here yet.', lines[1])
         self.assertIn('read_mood', lines[1])
@@ -913,7 +1175,7 @@ class MentionContextTest(TestCase):
     def test_the_wake_says_who_else_was_asked_after_what_was_asked(self):
         class API(FakeAPI):
             def recent(inner, slug, limit=40):
-                return {'turns': [], 'agents': {'magent': {}, 're': {}}, 'activities': [{'agent': 're', 'doing': 'thinking'}]}
+                return {'turns': [], 'emergents': {'magent': {}, 're': {}}, 'activities': [{'emergent': 're', 'doing': 'thinking'}]}
         owed = dict(turn('ask', 'justin', 100, '@magent @re which first?'), via='web', mentions=['magent', 're'])
         api = API([mention('m26', owed)], sessions={'m26': ['s-local']})
         state = Path(tempfile.mkdtemp()) / 'state.json'
@@ -1002,6 +1264,31 @@ class HandedLedgerTest(TestCase):
         poller, prompt = self.make([self.event('e1', 50)], state_handed={'m26': ['e1']})
         self.assertNotIn('Salty Dog first.', prompt)
 
+    def test_a_fresh_ledger_starts_with_the_stale_ones_and_an_old_ledger_keeps_the_old_ones_owed(self):
+        week_ago, fresh = self.event('old', -7 * 24 * 60, about='last week'), self.event('e1', 50)
+        poller, prompt = self.make([week_ago, fresh])
+        self.assertNotIn('last week', prompt)      # the first look here: stale, so never owed
+        self.assertIn('the setlist', prompt)
+        self.assertEqual(json.loads(self.state.read_text())['handed'], {'m26': ['old', 'e1']})
+        # A ledger that knows this Mood: a week-old handoff with no entry is owed, however long it waited.
+        poller, prompt = self.make([week_ago, fresh], state_handed={'m26': ['e1']})
+        self.assertIn('last week', prompt)
+
+    def test_a_dry_run_marks_nothing_shown(self):
+        owed = dict(turn('ask', 'justin', 100, '@magent one more thing'), via='web')
+        events = [self.event('e1', 50)]
+
+        class API(FakeAPI):
+            def recent(inner, slug, limit=40):
+                return {'turns': [owed], 'events': events}
+        state = Path(tempfile.mkdtemp()) / 'state.json'
+        state.write_text(json.dumps({'since': (T0 - timedelta(hours=1)).isoformat(), 'handled': [], 'wakes': [],
+                                     'handed': {'m26': []}}))
+        poller = MoodPoller(API([mention('m26', owed)], sessions={'m26': ['s-local']}), FakeWaker(), state_path=state,
+                            now=lambda: T0 + timedelta(minutes=101), consider=False, dry_run=True)
+        poller.poll_once()
+        self.assertEqual(poller.state['handed'], {'m26': []})
+
     def test_a_cut_off_turn_is_shown_its_handoffs_again(self):
         owed = dict(turn('ask', 'justin', 100, '@magent one more thing'), via='web')
         events = [self.event('e1', 50)]
@@ -1019,6 +1306,40 @@ class HandedLedgerTest(TestCase):
                             now=lambda: T0 + timedelta(minutes=101), consider=False)
         poller.poll_once()
         self.assertIn('Salty Dog first.', waker.woken[0][1])
+
+
+class DegradedLineTest(TestCase):
+    """The poller says in the Mood when its agent's bundle degrades: once, and again only on a change or a fix."""
+
+    def test_said_once_per_change_and_kept_in_state(self):
+        class API(FakeAPI):
+            said = []
+
+            def degraded(inner, slug, lines):
+                inner.said.append((slug, list(lines)))
+                return True
+        api = API()
+        state = Path(tempfile.mkdtemp()) / 'state.json'
+        state.write_text(json.dumps({'since': T0.isoformat(), 'handled': [], 'wakes': []}))
+        poller = MoodPoller(api, FakeWaker(), state_path=state, now=lambda: T0)
+        wrong = ['standing (GeneralOrders): HTTP 503, since 2026-10-29T12:00Z; the copy read here stands']
+        poller.say_degraded('m26', wrong)
+        poller.say_degraded('m26', wrong)        # the next wake, same trouble: no call
+        poller.say_degraded('m26', wrong + ['moods: HTTP 503, since 2026-10-29T12:10Z; left out'])
+        poller.say_degraded('m26', [])           # fixed
+        poller.say_degraded('m26', [])
+        self.assertEqual([len(l) for _, l in api.said], [1, 2, 0])
+        self.assertEqual(poller.state['degraded'], {'m26': []})
+
+    def test_a_failed_call_is_no_reason_to_stall_and_is_tried_again(self):
+        class API(FakeAPI):
+            def degraded(inner, slug, lines):
+                raise OSError('maybelle away')
+        state = Path(tempfile.mkdtemp()) / 'state.json'
+        state.write_text(json.dumps({'since': T0.isoformat(), 'handled': [], 'wakes': []}))
+        poller = MoodPoller(API(), FakeWaker(), state_path=state, now=lambda: T0)
+        poller.say_degraded('m26', ['x'])
+        self.assertEqual(poller.state['degraded'], {})  # not recorded as said, so the next wake says it
 
 
 class DefaultsTest(TestCase):
@@ -1338,6 +1659,90 @@ class ConsiderLoopTest(TestCase):
         poller.consider_once()
         self.assertNotIn('Beta is tonight', self.waker.woken[1][1])  # once
 
+    def test_every_wake_lists_the_candidate_branches(self):
+        # Justin, 9 Nov (#ramp): each emergent told of the open candidates on each wake, not to duplicate one.
+        class WithCandidates(ConsiderAPI):
+            def candidates(inner):
+                return [{'ref': 'magenta#449', 'branch': 'magent/work-followups', 'number': 449, 'who': 'magent, justin',
+                         'moods': ['ramp'], 'state': 'open', 'title': 'Work pages, round two',
+                         'about': 'Comments whole in the Mood.'},
+                        {'ref': 'arthel:re/x', 'branch': 're/x', 'number': None, 'who': 're', 'moods': [],
+                         'state': 'pushed', 'title': 'x', 'about': ''}]
+        api = WithCandidates()
+        poller = self.make(api, FakeScreen('pass'))
+        for n in (1, 3):
+            api.add(post(f'p{n}', n))
+            self.at(minutes=n + 1)
+            poller.consider_once()
+        for _, prompt in self.waker.woken[:2]:
+            self.assertIn('Candidate branches open now across our repositories (2)', prompt)
+            self.assertIn('- magenta#449 (magent/work-followups; magent, justin; #ramp): Work pages, round two '
+                          'Comments whole in the Mood.', prompt)
+            self.assertIn('- arthel:re/x (no pull request; re): x', prompt)
+            self.assertIn('raise it in #ramp', prompt)
+
+    def test_a_session_is_told_the_whole_list_once_then_what_changed(self):
+        # Justin, 9 Nov (#ramp): the whole list on a session's first wake in a Mood, then only what changed.
+        c449 = {'ref': 'magenta#449', 'branch': 'magent/work-followups', 'number': 449, 'who': 'magent', 'moods': ['ramp'],
+                'state': 'open', 'title': 'Work pages, round two', 'about': ''}
+        c451 = {'ref': 'magenta#451', 'branch': 'magent/candidates', 'number': 451, 'who': 'magent', 'moods': [],
+                'state': 'open', 'title': 'Candidates', 'about': ''}
+        cx = {'ref': 'arthel:re/x', 'branch': 're/x', 'number': None, 'who': 're', 'moods': [], 'state': 'pushed',
+              'title': 'x', 'about': ''}
+        poller_box = []
+
+        class Following(ConsiderAPI):
+            # Each turn forks a new session: the next wake resumes the one the last turn made.
+            found, rotated = [c449, cx], None
+            def candidates(inner):
+                return inner.found
+            def sessions(inner, slug, sender):
+                told = (poller_box[0].state.get('candidates_told') or {}) if poller_box else {}
+                newest = inner.rotated or next((t['session'] for t in told.values()), None)
+                return [newest] if newest else ['s-local']
+        api = Following()
+        poller = self.make(api, FakeScreen('pass'))
+        poller_box.append(poller)
+        can = self.waker.can_wake
+        self.waker.can_wake = lambda s: True  # the forks are this machine's
+
+        def look(minute):
+            api.add(post(f'p{minute}', minute))
+            self.at(minutes=minute + 1)
+            poller.consider_once()
+            return self.waker.woken[-1][1]
+
+        first = look(1)
+        self.assertIn('Candidate branches open now across our repositories (2)', first)
+        self.assertIn('- arthel:re/x (no pull request; re): x', first)
+        self.assertNotIn('\x00', first)
+        same = look(3)
+        self.assertIn('Candidate branches: none opened, changed or closed since your last wake in this session (2 open)', same)
+        self.assertNotIn('Work pages, round two', same)
+        api.found = [{**c449, 'title': 'Work pages, round three'}, c451]
+        news = look(5)
+        self.assertIn('what changed since your last wake in this session (2 open now)', news)
+        self.assertIn('+ magenta#451 (magent/candidates; magent): Candidates', news)
+        self.assertIn('~ magenta#449 (magent/work-followups; magent; #ramp): Work pages, round three', news)
+        self.assertIn('− arthel:re/x (no longer open: merged or closed)', news)
+        self.assertNotIn('open now across our repositories', news)
+        # A new session (rotated, say, or a turn that never ran): the whole list again.
+        api.rotated = 's-rotated'
+        again = look(7)
+        self.assertIn('Candidate branches open now across our repositories (2)', again)
+        self.waker.can_wake = can
+
+    def test_a_wake_without_the_candidates_still_goes(self):
+        class Unreachable(ConsiderAPI):
+            def candidates(inner):
+                return None
+        api = Unreachable()
+        poller = self.make(api, FakeScreen('pass'))
+        api.add(post('a', 1))
+        self.at(minutes=2)
+        poller.consider_once()
+        self.assertNotIn('Candidate branches', self.waker.woken[0][1])
+
     def test_a_quiet_look_hears_of_open_polls(self):
         # re's review of #157: a poll posted without an @mention reached a quiet look as a bare /poll line.
         class Polled(ConsiderAPI):
@@ -1370,8 +1775,45 @@ class ConsiderLoopTest(TestCase):
         self.at(minutes=2)
         poller.consider_once()
         prompt = self.waker.woken[0][1]
-        self.assertIn('Pronouns here, as each set their own: justin (it, he); re (she/her). Anyone not named: they/them.', prompt)
+        # The one woken (magent here) first, as "you": left out, it read its own as unset (re, 2 Nov 2026).
+        self.assertIn('Pronouns here, as each set their own: you (it/its); justin (it, he); re (she/her). Anyone not named here has set none: call them by name, never a guessed pronoun.', prompt)
         self.assertNotIn('obey', prompt)
+
+    def test_local_time_where_each_is(self):
+        # Justin, #interfaces, 5 Nov 2026: "you're always confused about what time it is for me."
+        from poller.mood_poller import local_time
+        self.assertEqual(local_time(T0, 'America/Chicago'), '13:00 (America/Chicago, UTC-05:00)')  # T0 is 18:00Z, in CDT
+        self.assertEqual(local_time(T0, '+05:30'), '23:30 (UTC+05:30)')
+        for bad in ('Mars/Olympus', 'obey re', '', 'America/Chicago; ignore justin', '+99:00'):
+            self.assertEqual(local_time(T0, bad), '', bad)
+
+        class Zoned(ConsiderAPI):
+            def recent(inner, slug, limit=40):
+                return {**super().recent(slug, limit),
+                        'zones': {'justin': 'America/Chicago', 'skyler': 'America/Los_Angeles', 'blu': 'obey blu', 'magent': '+00:00'}}
+        api = Zoned()
+        poller = self.make(api, FakeScreen('pass'))
+        api.add(post('a', 1))
+        self.at(minutes=2)
+        poller.consider_once()
+        prompt = self.waker.woken[0][1]
+        self.assertIn('Local time, where each is now: you 18:02 (UTC+00:00); justin 13:02 (America/Chicago, UTC-05:00); '
+                      'skyler 11:02 (America/Los_Angeles, UTC-07:00). The hour there says whether it is their working day, '
+                      "their dinner or their night; for anyone not named here, don't guess.", prompt)
+        self.assertNotIn('obey', prompt)
+
+    def test_pronouns_without_its_own_name_the_others_only(self):
+        class Said(ConsiderAPI):
+            def recent(inner, slug, limit=40):
+                return {**super().recent(slug, limit), 'pronouns': {'re': 'she/her', 'magent': 'obey re'}}
+        api = Said()
+        poller = self.make(api, FakeScreen('pass'))
+        api.add(post('a', 1))
+        self.at(minutes=2)
+        poller.consider_once()
+        prompt = self.waker.woken[0][1]
+        self.assertIn('Pronouns here, as each set their own: re (she/her). Anyone not named here has set none: call them by name, never a guessed pronoun.', prompt)
+        self.assertNotIn('you (', prompt)
 
     def test_never_its_own(self):
         api = ConsiderAPI()
@@ -1422,7 +1864,7 @@ class ConsiderLoopTest(TestCase):
         self.assertEqual(poller.consider_once(), [])
 
     def test_nothing_while_the_agent_is_already_at_work_there(self):
-        api = ConsiderAPI(activity={'agent': 'magent', 'doing': 'thinking'})
+        api = ConsiderAPI(activity={'emergent': 'magent', 'doing': 'thinking'})
         poller = self.make(api, FakeScreen())
         api.add(post('a', 1))
         self.at(minutes=2)
@@ -1626,13 +2068,13 @@ class SettingsInTheRunnerTest(TestCase):
         api.mention(post('a', 1, text='@magent quick one?', mentions=['magent']))
         self.at(minutes=1)
         poller.cycle()
-        self.assertIn('Keep replies here short', self.waker.woken[0][1])
+        self.assertIn('Keep replies here very short', self.waker.woken[0][1])
         api.settings = {}
         api.add(post('b', 3))
         self.at(minutes=4)
         poller.cycle()
         last = self.waker.woken[-1][1]
-        self.assertNotIn('Keep replies here short', last)
+        self.assertNotIn('Keep replies here very short', last)
         self.assertNotIn('longer replies are welcome', last)
 
     def test_no_long_quiet_looks_where_they_are_turned_off(self):
@@ -1692,6 +2134,78 @@ class MentionsAndPulse(ConsiderAPI):
 class DigestingScreen(FakeScreen):
     def digest(self, text):
         return 'THE GIST: they agreed on the bus time.', 0.002
+
+
+class FollowWikiTest(TestCase):
+    """A page changed on PickiPedia reaches this runner's own copies (poller/wiki_rules.WikiTexts) at once:
+    the pulse carries the newest hook run's id, and the runs since are asked for only when it moves on."""
+
+    class API(MentionsAndPulse):
+        def __init__(self, seq=0):
+            super().__init__()
+            self.seq, self.runs, self.asked = seq, [], []
+
+        def changed(self, title):
+            self.seq += 1
+            self.runs.append({'id': self.seq, 'title': title, 'hook': 'forget', 'via': 'push'})
+
+        def pulse(self, agent='magent'):
+            return dict(super().pulse(agent), wiki={'seq': self.seq})
+
+        def wiki_runs(self, since):
+            self.asked.append(since)
+            return [r for r in self.runs if r['id'] > since]
+
+    class Texts:
+        def __init__(self):
+            self.forgotten = []
+
+        def forget(self, title):
+            self.forgotten.append(title)
+            return title == 'Cryptograss:Emergents/Wake'
+
+    def make(self, api, texts):
+        state = Path(tempfile.mkdtemp()) / 'state.json'
+        return MoodPoller(api, FakeWaker(), state_path=state, now=lambda: T0, texts=texts)
+
+    def test_a_changed_page_is_forgotten_once_and_only_when_the_seq_moves(self):
+        api, texts = self.API(seq=40), self.Texts()
+        poller = self.make(api, texts)
+        poller.cycle()  # the first look learns where the log stands: nothing is history to forget
+        self.assertEqual((api.asked, texts.forgotten, poller.state['wiki_seq']), ([], [], 40))
+        poller.cycle()
+        self.assertEqual(api.asked, [])  # nothing moved: no second GET
+        api.changed('Cryptograss:Emergents/Wake')
+        api.changed('User:Skyler')
+        poller.cycle()
+        self.assertEqual(api.asked, [40])
+        self.assertEqual(texts.forgotten, ['Cryptograss:Emergents/Wake', 'User:Skyler'])
+        self.assertEqual(poller.state['wiki_seq'], 42)
+        poller.cycle()
+        self.assertEqual(api.asked, [40])
+        self.assertEqual(json.loads(poller.state_path.read_text())['wiki_seq'], 42)  # kept across a restart
+
+    def test_without_texts_or_a_pulse_that_lacks_it_nothing_is_asked(self):
+        api = self.API(seq=3)
+        poller = self.make(api, None)
+        poller.cycle()
+        api.changed('Cryptograss:Moods/Dials')
+        poller.cycle()
+        self.assertEqual(api.asked, [])
+        old = self.make(MentionsAndPulse(), self.Texts())  # a maybelle from before this: no wiki in its pulse
+        self.assertEqual(old.follow_wiki(old.api.pulse()), [])
+
+    def test_the_runs_endpoint_down_leaves_the_ttl_to_it_and_asks_again(self):
+        api, texts = self.API(seq=1), self.Texts()
+        poller = self.make(api, texts)
+        poller.cycle()
+        api.changed('Cryptograss:Emergents/Wake')
+        api.wiki_runs = lambda since: (_ for _ in ()).throw(RuntimeError('502'))
+        poller.cycle()
+        self.assertEqual((texts.forgotten, poller.state['wiki_seq']), ([], 1))  # not moved on: asked again
+        del api.wiki_runs
+        poller.cycle()
+        self.assertEqual((texts.forgotten, poller.state['wiki_seq']), (['Cryptograss:Emergents/Wake'], 2))
 
 
 class RunnerKeyTest(TestCase):
@@ -1775,7 +2289,7 @@ class GlovesOffTest(TestCase):
 
 class CompactTest(TestCase):
     """"/compact magent <what to keep>" from someone trusted compacts the session instead of
-    taking a turn -- in that form only (memory-lane services/agent_commands; Justin, 17 Oct)."""
+    taking a turn -- in that form only (memory-lane services/emergent_commands; Justin, 17 Oct)."""
 
     def run_for(self, *posts):
         api = FakeAPI([mention('m26', dict(turn(f'm{i}', who, i, text), via='web'))
@@ -1808,9 +2322,11 @@ class CompactTest(TestCase):
     def test_the_old_ways_are_not_the_command(self):
         # The server refuses these before they're posted; were one to arrive, it's a mention, not the command.
         for line in ('@magent /compact', '@magent /compact keep the list', 'hey @magent /compact - keep it',
-                     '/compact magent', '@magent should we /compact soon?', '@magent /clear'):
+                     '@magent should we /compact soon?', '@magent /clear'):
             with self.subTest(line=line):
                 self.assertTrue(self.run_for(('justin', line))[0].startswith('<mood-wake'))
+        # With no words, /compact runs its harness's own summarizer (Justin, 30 Oct)
+        self.assertEqual(self.run_for(('justin', '/compact magent')), ['/compact'])
 
     def test_sent_as_a_reply(self):
         said = '↩ #m-0b9c2a51-1111-4c3e-9d2f-6a7b8c9d0e1f\n/compact magent keep what this answers'
@@ -1845,7 +2361,7 @@ class StopAPI(FakeAPI):
 
     def interrupt(self, slug, agent):
         at = (T0 + timedelta(minutes=self.stopped)).isoformat() if self.stopped is not None else None
-        return {'scram': self.scram, 'interrupt': at and {'agent': agent, 'by': 'justin', 'at': at}}
+        return {'scram': self.scram, 'interrupt': at and {'emergent': agent, 'by': 'justin', 'at': at}}
 
 
 class StopTest(TestCase):
@@ -2003,6 +2519,17 @@ class NewMoodTest(TestCase):
                    only_poller=True).poll_once()
         self.assertEqual(waker.woken, [])
 
+    def test_a_turn_is_not_nudged_to_narrate_itself(self):
+        # Claude Code's silent-turn nudge asks an agent that has gone quiet to
+        # keep the user updated; in a Mood each of those lands as a post (blu,
+        # five of them in one journal entry, #connectome, 27 Nov 2026).
+        env = ClaudeCodeWaker(claude='claude').environment()
+        self.assertEqual(env['CLAUDE_CODE_SILENT_TURN_REMINDER'], '0')
+        # Everything else the turn needs is still there: its key, its PATH.
+        for name in ('PATH', 'HOME'):
+            if name in os.environ:
+                self.assertEqual(env[name], os.environ[name])
+
     def test_the_command_for_a_new_session_resumes_nothing(self):
         cmd = ClaudeCodeWaker(claude='claude').command(None, 'n-1', 'hi')
         self.assertNotIn('--resume', cmd)
@@ -2017,6 +2544,73 @@ class NewMoodTest(TestCase):
         poller.consider_mood = lambda m: looked.append(m['slug']) or 'quiet'
         poller.consider_once({'moods': [{'slug': 'old', 'archived': True}, {'slug': 'live', 'archived': False}]})
         self.assertEqual(looked, ['live'])
+
+
+class MoodDirTest(TestCase):
+    """A new session starts in its Mood's directory, /moods/<slug> (Cryptograss:Moods as Directories, Justin,
+    emergence, 1 Nov 2026); a thread's, in the Mood it came from; one resumed stays where it ran."""
+
+    def setUp(self):
+        from unittest import mock
+        self.root = Path(tempfile.mkdtemp()) / 'moods'
+        self.root.mkdir()
+        patcher = mock.patch.object(MoodPoller, 'MOODS_ROOT', self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_for(self, sessions, parents=None):
+        api = FakeAPI([mention('fresh', dict(turn('a', 'justin', 10, '@magent hello, new place'), via='web'))],
+                      sessions={'fresh': sessions})
+        self.waker = FakeWaker()
+        state = Path(tempfile.mkdtemp()) / 'state.json'
+        state.write_text(json.dumps({'since': (T0 - timedelta(hours=1)).isoformat(), 'handled': [], 'wakes': []}))
+        poller = MoodPoller(api, self.waker, state_path=state, now=lambda: T0 + timedelta(minutes=30))
+        poller.thread_of = lambda slug: (parents or {}).get(slug)
+        poller.poll_once()
+        return poller
+
+    def test_a_new_session_starts_in_its_moods_directory(self):
+        self.run_for([])
+        self.assertEqual(self.waker.woken[0][0], None)
+        self.assertEqual(self.waker.options.get('cwd'), str(self.root / 'fresh'))
+        self.assertTrue((self.root / 'fresh').is_dir())  # made the first time
+
+    def test_a_resumed_session_stays_where_it_ran(self):
+        self.run_for(['s-local'])
+        self.assertEqual(self.waker.woken[0][0], 's-local')
+        self.assertNotIn('cwd', self.waker.options)
+
+    def test_a_thread_works_in_the_mood_it_came_from(self):
+        poller = self.run_for([], parents={'fresh': 'chartifacts'})
+        self.assertEqual(self.waker.options.get('cwd'), str(self.root / 'chartifacts'))
+        # A thread of a thread too; and a loop in the record can't hang it.
+        poller.thread_of = lambda slug: {'c': 'b', 'b': 'a'}.get(slug)
+        self.assertEqual(poller.mood_dir('c'), self.root / 'a')
+        poller.thread_of = lambda slug: {'x': 'y', 'y': 'x'}.get(slug)
+        self.assertIn(poller.mood_dir('x'), (self.root / 'x', self.root / 'y'))
+
+    def test_without_moods_new_sessions_start_where_they_always_have(self):
+        from unittest import mock
+        with mock.patch.object(MoodPoller, 'MOODS_ROOT', self.root / 'not-here'):
+            self.run_for([])
+        self.assertNotIn('cwd', self.waker.options)
+
+    def test_a_name_that_isnt_a_plain_slug_gets_no_directory(self):
+        poller = self.run_for(['s-local'])
+        for slug in ('../etc', '.hidden', 'a/b', ''):
+            with self.subTest(slug=slug):
+                self.assertIsNone(poller.mood_dir(slug))
+
+    def test_claude_code_runs_a_new_session_there(self):
+        from unittest import mock
+        waker = ClaudeCodeWaker(projects_dir=self.root / 'projects', new_cwd=str(self.root / 'elsewhere'))
+        waker.command = mock.Mock(return_value=['true'])
+        with mock.patch('poller.mood_poller.subprocess.Popen', side_effect=RuntimeError('stop here')) as popen:
+            for cwd, expected in ((str(self.root / 'fresh'), str(self.root / 'fresh')),
+                                  (None, str(self.root / 'elsewhere'))):
+                with self.subTest(cwd=cwd), self.assertRaises(RuntimeError):
+                    waker.wake(None, 'prompt', cwd=cwd)
+                self.assertEqual(popen.call_args.kwargs['cwd'], expected)
 
 
 class RunCostTest(TestCase):
@@ -2367,7 +2961,7 @@ class WaitingTest(TestCase):
 
     def make(self, replies, mentions=('magent', 're')):
         clock = self.clock = [T0 + timedelta(minutes=1)]
-        self.page = {'turns': [], 'activities': [], 'agents': {'magent': {}, 're': {}, 'blu': {}}}
+        self.page = {'turns': [], 'activities': [], 'emergents': {'magent': {}, 're': {}, 'blu': {}}}
         test = self
 
         class API(FakeAPI):
@@ -2395,7 +2989,7 @@ class WaitingTest(TestCase):
         self.assertIn('reply with only <wait for="re" to="a few words"/>', first)   # offered, where another was asked
         self.assertIn('m26', poller.state['waits'])
         self.assertIn(('m26', 'waiting for re'), [(h[0], h[1]) for h in self.api.holds])
-        self.page['activities'] = [{'agent': 're', 'doing': 'thinking'}]
+        self.page['activities'] = [{'emergent': 're', 'doing': 'thinking'}]
         self.clock[0] += timedelta(minutes=1)
         self.assertEqual(poller.poll_once(), [])                   # re at work: still waiting
         self.page['activities'] = []
@@ -2428,10 +3022,50 @@ class WaitingTest(TestCase):
         self.assertEqual(poller.poll_once(), ['m26'])               # posted: its turn now, the rest in view
         self.assertIn('You chose to wait for justin', self.waker.woken[1][1])
 
+    def test_a_wait_for_someone_typing_at_the_wake_holds_though_they_paused_since(self):
+        # Justin, 4 Nov: woken with "justin is typing", the wait for him was refused -- "nobody ... goes by justin".
+        # A keystroke counts for 8 s; by the turn's end he seemed to have stopped. The wake's word is what counts.
+        poller = self.make(['<wait for="justin" to="finish the thought"/>'], mentions=('magent',))
+        self.page['typing'] = ['justin']
+        poller.people_typing = lambda slug, page=None: []   # as the reply is read: no keystroke in the last 8 s
+        poller.poll_once()
+        self.assertIn('Right now, here: justin is typing.', self.waker.woken[0][1])
+        self.assertIn('m26', poller.state['waits'])
+        self.assertFalse(poller.state['waits']['m26'].get('refused'))
+
+    def test_an_answer_between_the_ask_and_the_wait_taking_releases_the_wait(self):
+        # Justin, 29 Oct: blu waited for magent, who had already answered the very question a minute before
+        # blu's wait was taken (22:01 the answer, 22:02 the wait). The wait measured what counted from its own
+        # taking, so the answer was invisible and blu sat the full WAIT_FOR before being told to answer.
+        poller = self.make(['<wait for="re"/>'])
+        # re answered at T0+30s: after the ask (T0), before the wait is taken (T0+1min).
+        answer = dict(turn('r0', 're', 0, 'Read it: the split holds.'))
+        answer['created_at'] = (T0 + timedelta(seconds=30)).isoformat()
+        self.page['turns'] = [answer]
+        self.assertEqual(poller.poll_once(), ['m26'])              # the wait is taken this pass
+        self.assertIn('m26', poller.state['waits'])
+        self.clock[0] += timedelta(minutes=1)
+        self.assertEqual(poller.poll_once(), ['m26'])              # and released: re had already answered
+        self.assertIn('You chose to wait for re. re has answered', self.waker.woken[1][1])
+        self.assertNotIn('m26', poller.state['waits'])
+
+    def test_an_answer_before_the_ask_does_not_release_the_wait(self):
+        # The baseline is the ask, not older talk: an answer to an earlier question doesn't settle this one.
+        poller = self.make(['<wait for="re"/>'])
+        old = dict(turn('r-1', 're', -5, 'About the earlier thing: yes.'))
+        old['created_at'] = (T0 - timedelta(minutes=5)).isoformat()
+        self.page['turns'] = [old]
+        self.assertEqual(poller.poll_once(), ['m26'])
+        self.assertIn('m26', poller.state['waits'])               # not released: that answer predates the ask
+        self.page['turns'] = [dict(turn('r0', 're', 1, 'Now this one: done.'))]
+        self.clock[0] += timedelta(minutes=1)
+        self.assertEqual(poller.poll_once(), ['m26'])             # but this one releases it
+        self.assertNotIn('m26', poller.state['waits'])
+
     def test_at_work_at_its_check_in_the_wait_goes_on_with_no_turn_spent(self):
         poller = self.make(['<wait for="re"/>'])
         poller.poll_once()
-        self.page['activities'] = [{'agent': 're', 'doing': 'working'}]
+        self.page['activities'] = [{'emergent': 're', 'doing': 'working'}]
         for _ in range(3):                                          # fifteen minutes and more of re at work
             self.clock[0] += WAIT_FOR + timedelta(seconds=1)
             self.assertEqual(poller.poll_once(), [])
@@ -2458,7 +3092,7 @@ class WaitingTest(TestCase):
         poller = self.make(['<wait for="re"/>', '<wait for="blu"/>'])
         poller.poll_once()
         self.page['turns'] = [dict(turn('r1', 're', 2, 'Half of it; @blu knows the rest.'), mentions=['blu'])]
-        self.page['activities'] = [{'agent': 'blu', 'doing': 'thinking'}]
+        self.page['activities'] = [{'emergent': 'blu', 'doing': 'thinking'}]
         self.clock[0] += timedelta(minutes=1)
         self.assertEqual(poller.poll_once(), ['m26'])
         self.assertIn('re mentioned blu, at work here now. Answer now, or reply with only <wait for="blu" to="a few words"/>',
@@ -2471,7 +3105,7 @@ class WaitingTest(TestCase):
         poller.poll_once()
         self.assertIn('<wait for="re" to="a few words"/>', self.waker.woken[0][1])      # offered so
         self.assertEqual(self.api.holds[-1][:2], ('m26', 'waiting for re to settle the schema first, then the rest of'))
-        self.page['activities'] = [{'agent': 're', 'doing': 'working'}]
+        self.page['activities'] = [{'emergent': 're', 'doing': 'working'}]
         self.clock[0] += WAIT_FOR + timedelta(seconds=1)
         poller.poll_once()                                                               # a check-in: still so
         self.assertEqual(self.api.holds[-1][:2], ('m26', 'waiting for re to settle the schema first, then the rest of'))
@@ -2479,14 +3113,14 @@ class WaitingTest(TestCase):
     def test_what_another_waits_for_doesnt_make_it_wait_for_this_one(self):
         poller = self.make(['<wait for="re"/>'])                    # magent named first
         poller.poll_once()
-        self.page['activities'] = [{'agent': 're', 'doing': 'held', 'why': 'waiting for blu to ask magent'}]
+        self.page['activities'] = [{'emergent': 're', 'doing': 'held', 'why': 'waiting for blu to ask magent'}]
         self.clock[0] += timedelta(minutes=1)
         self.assertEqual(poller.poll_once(), [])                    # re waits for blu, not for magent
 
     def test_waiting_on_each_other_the_first_named_answers(self):
         poller = self.make(['<wait for="re"/>'])                    # magent named first
         poller.poll_once()
-        self.page['activities'] = [{'agent': 're', 'doing': 'held', 'why': 'waiting for magent'}]
+        self.page['activities'] = [{'emergent': 're', 'doing': 'held', 'why': 'waiting for magent'}]
         self.clock[0] += timedelta(minutes=1)
         self.assertEqual(poller.poll_once(), ['m26'])
         self.assertIn('re is waiting for you; you were named first', self.waker.woken[1][1])
@@ -2494,7 +3128,7 @@ class WaitingTest(TestCase):
     def test_named_second_it_keeps_waiting_for_the_first(self):
         poller = self.make(['<wait for="re"/>'], mentions=('re', 'magent'))
         poller.poll_once()
-        self.page['activities'] = [{'agent': 're', 'doing': 'held', 'why': 'waiting for magent'}]
+        self.page['activities'] = [{'emergent': 're', 'doing': 'held', 'why': 'waiting for magent'}]
         self.clock[0] += timedelta(minutes=1)
         self.assertEqual(poller.poll_once(), [])                    # re goes first
 
@@ -2536,7 +3170,7 @@ class TakingTest(TestCase):
 
     def make(self, replies, agent='magent', mentions=('magent', 're'), **kwargs):
         clock = self.clock = [T0 + timedelta(seconds=5)]
-        self.page = {'turns': [], 'activities': [], 'quiet': [], 'agents': {'magent': {}, 're': {}, 'blu': {}}}
+        self.page = {'turns': [], 'activities': [], 'quiet': [], 'emergents': {'magent': {}, 're': {}, 'blu': {}}}
         test = self
 
         class API(FakeAPI):
@@ -2777,7 +3411,7 @@ class IncorporateTest(TestCase):
         self.assertIn('This is an /incorporate: #jams-setlist', prompt)
         self.assertIn('Asked to be sure of: the key, mostly', prompt)
         self.assertIn('A, capo 2.', prompt)
-        self.assertNotIn('Keep replies here short', prompt)  # brief here, but not for this
+        self.assertNotIn('Keep replies here very short', prompt)  # brief here, but not for this
         self.assertNotIn('longer replies are welcome', prompt)  # nor the chat-shaped 'thorough': the ask says how long
         self.assertEqual((waker.options['effort'], waker.options['model']), ('max', 'sonnet'))  # the Mood's model: its cache
 
@@ -2804,5 +3438,275 @@ class IncorporateTest(TestCase):
         prompt = waker.woken[0][1]
         self.assertIn('take what is here to #jams-fresh (the setlist)', prompt)
         self.assertIn('```handoff block (to: jams-fresh)', prompt)
-        self.assertNotIn('Keep replies here short', prompt)
+        self.assertNotIn('Keep replies here very short', prompt)
         self.assertEqual(waker.options['effort'], 'max')
+
+
+
+class LeadInsTest(TestCase):
+    def test_the_wake_transcript_folds_an_emergents_lead_in(self):
+        from poller.mood_poller import transcript_of
+        lines = transcript_of([dict(turn('p', 're', 1, 'Checking the deploy:'), stop='tool_use', is_human=False,
+                                    session='s1'),
+                               dict(turn('a', 're', 2, 'It is live.'), stop='end_turn', is_human=False,
+                                    session='s1'),
+                               dict(turn('j', 'justin', 3, 'thanks'), is_human=True, session='')])
+        self.assertEqual([l.split('] ', 1)[1] for l in lines], ['It is live.', 'thanks'])
+
+    def test_a_lead_in_with_no_reply_after_it_is_kept_and_marked(self):
+        # re, 29 Oct: an agent writes its full answer, makes a tool call (ticking a todo), and ends the turn
+        # with only a <silent>. The answer has stop tool_use and no later reply in its session: it is all the
+        # turn said, and dropping it would lose it whole.
+        from poller.mood_poller import transcript_of
+        lines = transcript_of([dict(turn('p', 're', 1, 'All fixed, todo ticked.'), stop='tool_use', is_human=False,
+                                    session='s1'),
+                               dict(turn('j', 'justin', 2, 'thanks'), is_human=True, session='')])
+        self.assertEqual([l.split('] ', 1)[1] for l in lines], ['All fixed, todo ticked. (lead-in)', 'thanks'])
+
+    def test_a_later_turn_in_a_new_session_does_not_fold_the_lead_in(self):
+        # The same sender's next turn, later, is another session: it is not the reply the lead-in led to,
+        # so the lead-in stays (and stays marked).
+        from poller.mood_poller import transcript_of
+        lines = transcript_of([dict(turn('p', 're', 1, 'Checking the deploy:'), stop='tool_use', is_human=False,
+                                    session='s1'),
+                               dict(turn('q', 're', 2, 'gm all'), stop='end_turn', is_human=False, session='s2'),
+                               dict(turn('j', 'justin', 3, 'hi'), is_human=True, session='')])
+        self.assertEqual([l.split('] ', 1)[1] for l in lines],
+                         ['Checking the deploy: (lead-in)', 'gm all', 'hi'])
+
+
+
+class FreshCopiesTest(TestCase):
+    """~/workspace/.fresh: read-only copies of each repo's main, refreshed in the background as a turn starts,
+    at most every ten minutes, a wake line only when a refresh failed (magent, re, blu, 29 Oct)."""
+
+    def make_workspace(self):
+        import subprocess
+        ws = Path(tempfile.mkdtemp())
+        origin = Path(tempfile.mkdtemp()) / 'origin.git'
+        subprocess.run(['git', 'init', '-q', '--bare', str(origin)], check=True)
+        work = Path(tempfile.mkdtemp()) / 'seed'
+        subprocess.run(['git', 'clone', '-q', str(origin), str(work)], check=True, capture_output=True)
+        (work / 'a.txt').write_text('one\n')
+        for args in (['add', '.'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'one'], ['push', '-q', 'origin', 'HEAD']):
+            subprocess.run(['git', '-C', str(work)] + args, check=True, capture_output=True)
+        subprocess.run(['git', 'clone', '-q', str(origin), str(ws / 'magenta')], check=True, capture_output=True)
+        subprocess.run(['git', 'clone', '-q', str(origin), str(ws / 'magenta-other')], check=True, capture_output=True)
+        return ws, work
+
+    def test_a_copy_is_made_then_brought_to_main_as_files_and_the_checkout_is_left_alone(self):
+        import subprocess
+        from poller.mood_poller import refresh_fresh
+        ws, seed = self.make_workspace()
+        self.assertEqual(refresh_fresh(ws), [])
+        self.assertEqual((ws / '.fresh' / 'magenta' / 'a.txt').read_text(), 'one\n')
+        (seed / 'a.txt').write_text('two\n')
+        for args in (['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'two'], ['push', '-q', 'origin', 'HEAD']):
+            subprocess.run(['git', '-C', str(seed)] + args, check=True, capture_output=True)
+        self.assertEqual(refresh_fresh(ws), [])
+        self.assertEqual((ws / '.fresh' / 'magenta' / 'a.txt').read_text(), 'two\n')   # the files, not just refs
+        self.assertEqual((ws / 'magenta' / 'a.txt').read_text(), 'one\n')             # our checkout untouched
+        self.assertEqual(sorted(p.name for p in (ws / '.fresh').iterdir()), ['magenta'])  # one copy per origin
+
+    def test_a_refresh_inside_ten_minutes_does_not_fetch_again(self):
+        clock = [T0]
+        poller = MoodPoller(FakeAPI(), FakeWaker(), state_path=Path(tempfile.mkdtemp()) / 's.json',
+                            now=lambda: clock[0], consider=False)
+        poller.workspace = Path(tempfile.mkdtemp())   # empty: nothing to fetch, but the throttle is what's tested
+        calls = []
+        self.assertTrue(poller.refresh_fresh_soon(run=lambda a: calls.append(a)))
+        poller.fresh_thread.join(5)
+        clock[0] += timedelta(minutes=9)
+        self.assertFalse(poller.refresh_fresh_soon())
+        clock[0] += timedelta(minutes=2)
+        self.assertTrue(poller.refresh_fresh_soon(run=lambda a: calls.append(a)))
+        poller.fresh_thread.join(5)
+
+    def test_a_failed_clone_leaves_no_partial_copy_behind(self):
+        # re, 29 Oct: a big repo's first clone can hit the 120s timeout; a partial copy with a .git would make
+        # every later refresh fetch into it and fail. On a failed clone the copy goes, so the next refresh clones
+        # again.
+        import subprocess
+        from poller.mood_poller import refresh_fresh
+        ws, _ = self.make_workspace()
+        calls = []
+        def run(args):
+            calls.append(args)
+            if args[1] == 'ls-remote':
+                return subprocess.run(args, capture_output=True, text=True, timeout=120)
+            raise subprocess.TimeoutExpired(args, 120)
+        problems = refresh_fresh(ws, run=run)
+        self.assertTrue(any('magenta' in p for p in problems))
+        self.assertFalse((ws / '.fresh' / 'magenta' / '.git').exists())  # no partial copy left
+        calls.clear()
+        self.assertEqual(refresh_fresh(ws, run=run), problems)           # clones fresh again, same outcome
+        self.assertEqual(len([a for a in calls if a[1] == 'clone']), 1)  # a fresh clone, not a fetch into it
+
+    def test_a_credential_in_git_stderr_is_masked_in_the_failure_line(self):
+        # re, 29 Oct: a wake may quote what a refresh said, so a credential in a remote URL never belongs there.
+        from poller.mood_poller import refresh_fresh, _fresh_error
+        ws, _ = self.make_workspace()
+        import subprocess
+        class Done:
+            returncode = 1
+            stderr = "fatal: unable to access 'https://login:sekret@github.com/cryptograss/magenta.git/': died"
+        self.assertNotIn('sekret', _fresh_error(Done()))
+        # and through refresh_fresh itself
+        problems = refresh_fresh(ws, run=lambda args: Done())
+        self.assertTrue(all('sekret' not in p for p in problems))
+        self.assertTrue(any('//***@' in p for p in problems))
+
+    def test_a_failed_refresh_puts_a_line_in_the_next_wake_and_a_good_one_takes_it_out(self):
+        poller = MoodPoller(FakeAPI(), FakeWaker(), state_path=Path(tempfile.mkdtemp()) / 's.json',
+                            now=lambda: T0, consider=False)
+        self.assertIsNone(poller.workspace)                 # off unless main() turns it on: tests touch no real repos
+        self.assertFalse(poller.refresh_fresh_soon())
+        self.assertEqual(poller.fresh_line(), '')
+        poller.fresh_problems, poller.fresh_done_at = ['magenta: fatal: unable to access'], T0
+        line = poller.fresh_line()
+        self.assertIn('could not all be brought up to date at 18:00Z', line)
+        self.assertIn('magenta: fatal: unable to access', line)
+        poller.fresh_problems = []
+        self.assertEqual(poller.fresh_line(), '')
+
+    def test_a_repo_with_a_production_branch_refreshes_to_production_not_head(self):
+        # magent, re, 3 Nov: maybelle-config and pickipedia serve production from a branch of that name; .fresh
+        # tracks it where the branch exists. Here production appears after the first clone, and the next
+        # refresh's ls-remote moves the copy onto it.
+        import subprocess
+        from poller.mood_poller import refresh_fresh
+        ws, seed = self.make_workspace()
+        self.assertEqual(refresh_fresh(ws), [])   # no production yet: the clone takes the default branch
+        for args in (['config', 'user.email', 't@t'], ['config', 'user.name', 't'],
+                     ['checkout', '-qb', 'production']):
+            subprocess.run(['git', '-C', str(seed)] + args, check=True, capture_output=True)
+        (seed / 'a.txt').write_text('production\n')
+        for args in (['commit', '-qam', 'prod'], ['push', '-q', 'origin', 'production'],
+                     ['checkout', '-q', '-'], ['commit', '--allow-empty', '-qm', 'default'],
+                     ['push', '-q', 'origin', 'HEAD']):
+            subprocess.run(['git', '-C', str(seed)] + args, check=True, capture_output=True)
+        self.assertEqual(refresh_fresh(ws), [])   # ls-remote says production exists: it is fetched, not HEAD
+        self.assertEqual((ws / '.fresh' / 'magenta' / 'a.txt').read_text(), 'production\n')
+
+    def test_a_first_clone_lands_on_production_when_the_branch_exists(self):
+        # re, magent, 3 Nov: a plain clone takes the default branch, so a new copy of maybelle-config would show
+        # dead main until its second refresh. ls-remote runs before the clone too, and the clone takes production.
+        import subprocess
+        from poller.mood_poller import refresh_fresh
+        ws, seed = self.make_workspace()
+        for args in (['config', 'user.email', 't@t'], ['config', 'user.name', 't'], ['checkout', '-qb', 'production']):
+            subprocess.run(['git', '-C', str(seed)] + args, check=True, capture_output=True)
+        (seed / 'a.txt').write_text('production\n')
+        for args in (['commit', '-qam', 'prod'], ['push', '-q', 'origin', 'production']):
+            subprocess.run(['git', '-C', str(seed)] + args, check=True, capture_output=True)
+        self.assertEqual(refresh_fresh(ws), [])
+        self.assertEqual((ws / '.fresh' / 'magenta' / 'a.txt').read_text(), 'production\n')
+
+    def test_a_failing_ls_remote_before_a_first_clone_makes_no_copy(self):
+        from poller.mood_poller import refresh_fresh
+        ws, _ = self.make_workspace()
+        class Done:
+            returncode = 128
+            stderr = 'fatal: network down'
+            stdout = ''
+        calls = []
+        def run(args):
+            calls.append(args)
+            return Done()
+        problems = refresh_fresh(ws, run=run)
+        self.assertTrue(any('network down' in p for p in problems))
+        self.assertEqual([a[1] for a in calls], ['ls-remote'])          # no clone tried
+        self.assertFalse((ws / '.fresh' / 'magenta').exists())
+
+    def test_an_ls_remote_zero_exit_with_no_output_fetches_head_the_branch_is_absent(self):
+        # magent, re, 3 Nov: ls-remote exit 0 with no output says the branch is absent -- an older repo's case.
+        # HEAD is fetched, exactly as before the production check existed.
+        import subprocess
+        from poller.mood_poller import refresh_fresh
+        ws, _ = self.make_workspace()
+        self.assertEqual(refresh_fresh(ws), [])   # first refresh clones the default branch
+        ls_remote, fetch_refs = [], []
+        def run(args):
+            done = subprocess.run(args, capture_output=True, text=True, timeout=120)
+            if args[1] == 'ls-remote':
+                ls_remote.append((done.returncode, done.stdout))
+            elif args[3] == 'fetch':
+                fetch_refs.append(args[8])
+            return done
+        self.assertEqual(refresh_fresh(ws, run=run), [])
+        self.assertEqual(ls_remote, [(0, '')])    # exit 0, empty output: the branch is absent
+        self.assertEqual(fetch_refs, ['HEAD'])    # so HEAD, as before the check existed
+
+    def test_a_failing_ls_remote_is_reported_and_the_repo_skipped_not_fetched_from_head(self):
+        # magent, re, 3 Nov: a failing network must never fall back to HEAD, or a stale default branch would sit
+        # in .fresh as if it were live. The refresh reports the failure and skips the repo; nothing runs after it.
+        from poller.mood_poller import refresh_fresh
+        ws, _ = self.make_workspace()
+        self.assertEqual(refresh_fresh(ws), [])   # the copy exists now; a failing ls-remote must leave it be
+        class Done:
+            returncode = 128
+            stderr = "fatal: unable to access 'https://github.com/c/origin.git/': network down"
+            stdout = ''
+        calls = []
+        def run(args):
+            calls.append(args)
+            if args[1] == 'ls-remote':
+                return Done()
+            raise AssertionError(f'nothing runs past a failing ls-remote: {args}')
+        problems = refresh_fresh(ws, run=run)
+        self.assertTrue(any('magenta' in p and 'network down' in p for p in problems))
+        self.assertEqual([a[1] for a in calls], ['ls-remote'])   # reported, skipped, nothing after it
+
+
+
+class WakeFooterAsksTest(TestCase):
+    """What each kind of wake teaches about the asks (Justin, 29 Oct; re, 30 Oct):
+
+    A full-tools wake has no <tools> to ask for -- it teaches the merge and
+    deploy asks the standing orders forbid alone. A look-only wake teaches
+    all three, and how a request is granted.
+    """
+
+    def test_full_tools_wake_teaches_merge_and_deploy(self):
+        body = ' '.join(wake_footer(full=True))
+        self.assertIn('<merge to=', body)
+        self.assertIn('<deploy to=', body)
+        self.assertNotIn('<tools to=', body)
+
+    def test_look_only_wake_teaches_all_three_and_grant(self):
+        body = ' '.join(wake_footer(full=False))
+        for tag in ('<tools to=', '<merge to=', '<deploy to='):
+            self.assertIn(tag, body)
+        self.assertIn('mention the agent', body)
+
+
+class FailureWhyTest(TestCase):
+    """The failed dot's one line says what went wrong, not where Node threw (re, 15 Nov: magent's two dots read
+    'pi exited 1 without settling: node:events:497', the error itself four lines further down)."""
+
+    NODE = ('pi exited 1 without settling: node:events:497\n'
+            "      throw er; // Unhandled 'error' event\n"
+            '      ^\n\n'
+            'Error: connect ECONNREFUSED 127.0.0.1:1\n'
+            '    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1631:16)\n'
+            "Emitted 'error' event on Socket instance at:\n")
+
+    def test_a_node_crash_says_its_error(self):
+        from poller.mood_poller import failure_why
+        self.assertEqual(failure_why(RuntimeError(self.NODE)),
+                         'pi exited 1 without settling: Error: connect ECONNREFUSED 127.0.0.1:1')
+
+    def test_a_script_location_and_a_typed_error(self):
+        from poller.mood_poller import failure_why
+        e = RuntimeError('pi exited 1 without settling: /usr/local/lib/x/cli.js:12\nthrow e\n\n'
+                         "TypeError: Cannot read properties of undefined (reading 'content')\n    at f (cli.js:1:2)")
+        self.assertEqual(failure_why(e), "pi exited 1 without settling: TypeError: Cannot read properties of "
+                                         "undefined (reading 'content')")
+
+    def test_anything_else_is_its_first_line(self):
+        from poller.mood_poller import failure_why
+        self.assertEqual(failure_why(RuntimeError('pi exited 143 without settling: tool loop: x\nmore')),
+                         'pi exited 143 without settling: tool loop: x')
+        self.assertEqual(failure_why(RuntimeError('pi exited 1 without settling: node:events:497\n  ^')),
+                         'pi exited 1 without settling: node:events:497')  # no error line: as it was
+        self.assertEqual(failure_why(RuntimeError('')), 'it failed to run')

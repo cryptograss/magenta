@@ -165,7 +165,9 @@ class ContextHeap(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    era = models.ForeignKey(Era, models.CASCADE, related_name='context_heaps')
+    # A label from the import that made it, kept for the Cursor heaps, which have no times: every
+    # other message's era is found by its block, from Cryptograss:Eras (services/eras.py).
+    era = models.ForeignKey(Era, models.CASCADE, related_name='context_heaps', null=True, blank=True)
     type = models.CharField(
         max_length=20,
         choices=ContextHeapType.choices,
@@ -239,7 +241,7 @@ class ContextHeap(models.Model):
 
     def __str__(self):
         # TODO: What if there are no messages in this heap?
-        return f"{self.era.name} - {self.get_type_display()} - Heap starting at msg #{self.first_message().message_number}"
+        return f"{self.era.name if self.era else 'No label'} - {self.get_type_display()} - Heap starting at msg #{self.first_message().message_number}"
 
     def parent_heap(self):
         """For SPLIT_POINT heaps, return the heap they split from."""
@@ -286,7 +288,7 @@ class Mood(models.Model):
     still finds it. The id never changes. (Until October 2026 this was a "Motion".)
     """
 
-    slug = models.SlugField(max_length=100, unique=True)
+    slug = models.CharField(max_length=200, unique=True)
     title = models.CharField(max_length=200, blank=True)
     description = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -344,33 +346,83 @@ class Mood(models.Model):
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         _slugs['at'] = 0.0  # a new or renamed Mood: ids are looked up afresh
+        from .services.mood_cache import bust_moods_cache
+        bust_moods_cache()
+
+    def delete(self, *args, **kwargs):
+        from .services.mood_cache import bust_moods_cache
+        bust_moods_cache()
+        super().delete(*args, **kwargs)
+
+    _UNSET = object()
+
+    @staticmethod
+    def _part(title):
+        from django.utils.text import slugify
+        return slugify(title)[:60].strip('-') or 'mood'
+
+    @property
+    def local_slug(self):
+        """The thread's own part of its namespaced slug, or a Mood's slug."""
+        return self.slug.rsplit('.', 1)[-1]
+
+    @property
+    def label(self):
+        """How it is named outside its parent's indented list: '#interfaces.threads' -> 'interfaces.threads'
+        for a thread, or its title for a Mood."""
+        return self.slug if self.thread_of_id else (self.title or self.slug)
 
     @classmethod
-    def free_slug(cls, title, mood=None):
-        """A slug for `title` that names no other Mood, now or before a rename.
-        `mood` may have it back: renamed back to an old name, it gets its old slug."""
-        from django.utils.text import slugify
-        base = slugify(title)[:60].strip('-') or 'mood'
+    def _scoped_base(cls, title, mood=None, thread_of=_UNSET):
+        parent = (mood.thread_of if mood is not None else None) if thread_of is cls._UNSET else thread_of
+        part = cls._part(title)
+        return f'{parent.slug}.{part}' if parent is not None else part
+
+    @classmethod
+    def free_slug(cls, title, mood=None, thread_of=_UNSET):
+        """A slug for `title` (namespaced as `<parent>.<name>` when a thread: Justin, 18 Nov) that names no
+        other Mood in the same namespace, now or before a rename. `mood` may have its own old name back."""
+        parent = (mood.thread_of if mood is not None else None) if thread_of is cls._UNSET else thread_of
+        base = cls._scoped_base(title, mood=mood, thread_of=parent)
         slug, n = base, 2
-        while (slug in PAGE_SLUGS or cls.objects.filter(slug=slug).exclude(pk=getattr(mood, 'pk', None)).exists()
-               or MoodAlias.objects.filter(slug=slug).exclude(mood=mood).exists()):
+        alias_scope = {'mood__thread_of__isnull': True} if parent is None else {}
+        while ((parent is None and slug in PAGE_SLUGS)
+               or cls.objects.filter(slug=slug).exclude(pk=getattr(mood, 'pk', None)).exists()
+               or MoodAlias.objects.filter(slug=slug, **alias_scope).exclude(mood=mood).exists()):
             slug, n = f'{base}-{n}', n + 1
         return slug
 
     @classmethod
-    def holder(cls, title, mood=None):
-        """Who already goes by `title`'s slug, other than `mood`: a Mood (by its name now or one from before a
-        rename), 'page' for a page of the site's own, or None when it's free. A name is had once, open or closed
-        (Justin, 29 Oct: "you can't open two threads with the same name; current or historical")."""
-        from django.utils.text import slugify
-        slug = slugify(title)[:60].strip('-') or 'mood'
-        if slug in PAGE_SLUGS:
+    def holder(cls, title, mood=None, thread_of=_UNSET):
+        """Who already goes by `title`'s slug in this namespace, other than `mood`: a Mood (by its name now or
+        one from before a rename), 'page' for a page of the site's own, or None when it's free. Within one Mood
+        a thread name is had once, open or closed; different Moods may have threads of the same name (Justin,
+        18 Nov: '#interfaces.threads')."""
+        parent = (mood.thread_of if mood is not None else None) if thread_of is cls._UNSET else thread_of
+        slug = cls._scoped_base(title, mood=mood, thread_of=parent)
+        if parent is None and slug in PAGE_SLUGS:
             return 'page'
         other = cls.objects.filter(slug=slug).exclude(pk=getattr(mood, 'pk', None)).first()
         if other is None:
-            alias = MoodAlias.objects.filter(slug=slug).exclude(mood=mood).select_related('mood').first()
+            alias_scope = {'mood__thread_of__isnull': True} if parent is None else {}
+            alias = MoodAlias.objects.filter(slug=slug, **alias_scope).exclude(mood=mood).select_related('mood').first()
             other = alias.mood if alias else None
         return other
+
+    def _reprefix_threads(self, seen=None):
+        """Keep every thread under this Mood namespaced under its slug now, with old slugs kept as aliases."""
+        seen = set() if seen is None else seen
+        if self.pk in seen:
+            return
+        seen.add(self.pk)
+        for child in list(self.threads.all()):
+            want = Mood.free_slug(child.title or child.local_slug, child, thread_of=self)
+            if want != child.slug:
+                MoodAlias.objects.update_or_create(slug=child.slug, defaults={'mood': child})
+                MoodAlias.objects.filter(slug=want, mood=child).delete()
+                child.slug = want
+                child.save(update_fields=['slug'])
+            child._reprefix_threads(seen)
 
     def rename(self, title, description=None):
         """A new title, and the slug that goes with it; the old slug becomes an alias."""
@@ -378,11 +430,29 @@ class Mood(models.Model):
         if description is not None:
             self.description = description
         slug = Mood.free_slug(title, self)
-        if slug != self.slug:
-            MoodAlias.objects.get_or_create(slug=self.slug, defaults={'mood': self})
+        changed = slug != self.slug
+        if changed:
+            MoodAlias.objects.update_or_create(slug=self.slug, defaults={'mood': self})
             MoodAlias.objects.filter(slug=slug, mood=self).delete()  # an old name of its own, taken back
             self.slug = slug
         self.save()
+        if changed:
+            self._reprefix_threads()
+
+    def move_to(self, parent):
+        """Move this thread under `parent`, updating its namespaced slug (and its own threads') and keeping
+        its old slug as an alias."""
+        self.thread_of = parent
+        slug = Mood.free_slug(self.title or self.local_slug, self, thread_of=parent)
+        changed = slug != self.slug
+        if changed:
+            MoodAlias.objects.update_or_create(slug=self.slug, defaults={'mood': self})
+            MoodAlias.objects.filter(slug=slug, mood=self).delete()
+            self.slug = slug
+            self.save(update_fields=['thread_of', 'slug'])
+        else:
+            self.save(update_fields=['thread_of'])
+        self._reprefix_threads()
 
     def __str__(self):
         return self.title or self.slug
@@ -410,9 +480,19 @@ def mood_slug(mood_id):
 class MoodAlias(models.Model):
     """A slug a Mood went by before it was renamed: still found by it."""
 
-    slug = models.SlugField(max_length=100, unique=True)
+    slug = models.CharField(max_length=200, unique=True)
     mood = models.ForeignKey(Mood, models.CASCADE, related_name='aliases')
     retired_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        from .services.mood_cache import bust_moods_cache
+        bust_moods_cache()
+
+    def delete(self, *args, **kwargs):
+        from .services.mood_cache import bust_moods_cache
+        bust_moods_cache()
+        super().delete(*args, **kwargs)
 
     class Meta:
         db_table = 'mood_aliases'
@@ -529,6 +609,11 @@ class Message(models.Model):
     eth_blockheight = models.BigIntegerField(null=True, blank=True)
     eth_block_offset = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Full-text vector, kept as text: tsvector is PostgreSQL-only, and SQLite
+    # (the test harness) has no such column type. The migration that populates
+    # this and adds the GIN indexes is PostgreSQL-guarded (0042_search_vectors);
+    # search code reads it there and falls back to scans elsewhere.
+    search_vector = models.TextField(null=True, blank=True)
 
     # Metadata
     model_backend = models.CharField(max_length=100, null=True, blank=True)
@@ -563,6 +648,12 @@ class Message(models.Model):
             models.Index(fields=['session_id', 'timestamp']),
             models.Index(fields=['sender']),
             models.Index(fields=['mood', 'created_at']),
+            # A poll of a Mood asks, per agent, for its latest row here (context, settings changed since,
+            # its activity) and, per Mood, for its pins, polls and reactions by source: without these each
+            # ask walked the Mood's rows (measured 6 Nov: 1.4 to 5.4 s a poll, Server-Timing).
+            models.Index(fields=['mood', 'sender', 'created_at'], name='message_mood_sender_at'),
+            models.Index(fields=['sender', 'created_at'], name='message_sender_at'),
+            models.Index(fields=['mood', 'source_file'], name='message_mood_source'),
             # stamp_blockheights looks for these every few minutes; without
             # this each look is a full scan.
             models.Index(fields=['timestamp'], condition=models.Q(eth_blockheight__isnull=True),
@@ -1423,9 +1514,9 @@ class PushSubscription(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     last_sent_at = models.DateTimeField(null=True, blank=True)
     # Beyond mentions and answers, which every bell gets: every message from
-    # people, or from agents, as this browser's person chose in its menu.
+    # people, or from emergents, as this browser's person chose in its menu.
     from_people = models.BooleanField(default=False)
-    from_agents = models.BooleanField(default=False)
+    from_emergents = models.BooleanField(default=False)
 
     class Meta:
         db_table = 'push_subscriptions'
@@ -1444,6 +1535,29 @@ class LoginCode(models.Model):
 
     class Meta:
         db_table = 'login_codes'
+
+
+class ChainHead(models.Model):
+    """
+    A block as it landed at the head of the chain, one row a block, the last day of them
+    (conversations/services/chain_head.py; `manage.py watch_head` writes them).
+
+    Not the record's clock: BlockAnchor is finalized and can't be reorged away; these are the
+    newest blocks, a minute old at most, for counting live ("15 blocks in"). A reorg at the head
+    rewrites a row, and that's fine here.
+    """
+
+    number = models.BigIntegerField(primary_key=True)
+    timestamp = models.BigIntegerField(db_index=True, help_text="The block's own time, unix seconds")
+    seen_at = models.DateTimeField(help_text='When the watcher heard of it')
+    via = models.CharField(max_length=16, help_text="'socket' (pushed to us) or 'polling' (asked for)")
+
+    class Meta:
+        db_table = 'chain_heads'
+        ordering = ['number']
+
+    def __str__(self):
+        return f"head {self.number} via {self.via}"
 
 
 class BlockAnchor(models.Model):
@@ -1540,6 +1654,18 @@ class Tiding(models.Model):
     muted_in_mood = models.BooleanField(default=False)
     by = models.ForeignKey(ThinkingEntity, models.SET_NULL, null=True, blank=True, related_name='tidings')
     at = models.DateTimeField(auto_now_add=True)
+    # The PickiPedia title its page has now, when the page has moved since it was promoted (Justin, #interfaces,
+    # 13 Nov 2026: a page moved for a better headline). `url` stays as it was said, so the message's ★ and its
+    # post still find their link; `address` is where the page is.
+    moved_to = models.CharField(max_length=300, blank=True, default='')
+
+    @property
+    def address(self):
+        """Where the link goes now: its PickiPedia page's new address if the page moved, else as it was said."""
+        if not self.moved_to:
+            return self.url
+        from conversations.services.tiding_links import wiki_url
+        return wiki_url(self.moved_to)
 
     class Meta:
         db_table = 'tidings'
@@ -1662,7 +1788,7 @@ class SealedCopy(models.Model):
     back what it opened: only the very words that were sealed match it."""
 
     message_id = models.UUIDField(db_index=True)  # not a key: kept whatever happens to the message
-    mood_slug = models.CharField(max_length=100)
+    mood_slug = models.CharField(max_length=200)
     kind = models.CharField(max_length=10)  # 'deleted', 'edited', or 'replaced' (by a putting back)
     by = models.CharField(max_length=50, db_index=True)
     at = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -1675,18 +1801,18 @@ class SealedCopy(models.Model):
 
 class Setting(models.Model):
     """
-    One change to a knob: what was set, for which agent in which Mood, by whom.
+    One change to a knob: what was set, for which emergent in which Mood, by whom.
 
-    The newest row for a (mood, agent, key) is in force; the rest are its
+    The newest row for a (mood, emergent, key) is in force; the rest are its
     history, and so the audit trail -- rows are only ever added. A null
-    mood means every Mood; a null agent means every agent (or, for a
-    moderation key like 'banned', the person it names is in `agent`). See
+    mood means every Mood; a null emergent means every emergent (or, for a
+    moderation key like 'banned', the person it names is in `emergent`). See
     conversations/services/settings.py for the knobs and how they resolve.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     mood = models.ForeignKey('Mood', models.CASCADE, null=True, blank=True, related_name='settings')
-    agent = models.ForeignKey(ThinkingEntity, models.CASCADE, null=True, blank=True, related_name='settings')
+    emergent = models.ForeignKey(ThinkingEntity, models.CASCADE, null=True, blank=True, related_name='settings')
     key = models.CharField(max_length=40)
     value = models.JSONField()
     set_by = models.ForeignKey(ThinkingEntity, models.SET_NULL, null=True, blank=True, related_name='settings_set')
@@ -1695,24 +1821,24 @@ class Setting(models.Model):
 
     class Meta:
         db_table = 'settings'
-        indexes = [models.Index(fields=['key', 'mood', 'agent', 'created_at'])]
+        indexes = [models.Index(fields=['key', 'mood', 'emergent', 'created_at'])]
 
     def __str__(self):
-        return f"{self.key}={self.value!r} ({self.mood_id or '*'}/{self.agent_id or '*'})"
+        return f"{self.key}={self.value!r} ({self.mood_id or '*'}/{self.emergent_id or '*'})"
 
 
 
 class HarnessModels(models.Model):
     """
-    What an agent's harness can run: every model it knows, by vendor, and
-    whether the keys on the agent's machine reach each vendor. Reported by
-    the agent's runner (poller/pi_harness.py `PiWaker.catalog`) when it
+    What an emergent's harness can run: every model it knows, by vendor, and
+    whether the keys on the emergent's machine reach each vendor. Reported by
+    the emergent's runner (poller/pi_harness.py `PiWaker.catalog`) when it
     starts, and replaced whole each time; the Mood's model menu is drawn
     from it. A report of the machine, not a setting anyone chose, so it is
     kept apart from Setting and its history.
     """
 
-    agent = models.OneToOneField(ThinkingEntity, models.CASCADE, primary_key=True, related_name='harness_models')
+    emergent = models.OneToOneField(ThinkingEntity, models.CASCADE, primary_key=True, related_name='harness_models')
     harness = models.CharField(max_length=60, blank=True, default='')
     # [{'name': 'anthropic', 'usable': True, 'models': [['claude-opus-5-5', 1000000], ...]}, ...]
     vendors = models.JSONField(default=list)
@@ -1722,7 +1848,7 @@ class HarnessModels(models.Model):
         db_table = 'harness_models'
 
     def __str__(self):
-        return f"{self.agent_id}: {self.harness}, {len(self.vendors)} vendors"
+        return f"{self.emergent_id}: {self.harness}, {len(self.vendors)} vendors"
 
 class PlanWindow(models.Model):
     """
@@ -1730,14 +1856,14 @@ class PlanWindow(models.Model):
     rate_limit_event: the 5-hour and the weekly, each a fraction of its cap (Justin, #usage, 28 Oct: "every
     anthropic use is a percentage of our rolling limits, whereas the openrouter usage is literally metered in
     dollars"). One row per window per change, so the prompts page can draw the meter over time. The plan is
-    the account's, not one agent's: `agent` says whose turn reported it.
+    the account's, not one emergent's: `emergent` says whose turn reported it.
     """
 
     window = models.CharField(max_length=40)          # 'five_hour', 'seven_day', ... as Claude Code names it
     utilization = models.FloatField()                 # 0-1, past 1 when usage runs past the cap
     resets_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=40, blank=True, default='')
-    agent = models.CharField(max_length=60, blank=True, default='')
+    emergent = models.CharField(max_length=60, blank=True, default='')
     info = models.JSONField(default=dict)             # what Claude Code said, whole
     at = models.DateTimeField(auto_now_add=True, db_index=True)
 
@@ -1758,8 +1884,8 @@ class BundleRecord(models.Model):
     """
 
     id = models.UUIDField(primary_key=True)  # the runner's, in the bundle's <instructions bundle="..."> tag
-    agent = models.CharField(max_length=60, db_index=True)
-    mood = models.CharField(max_length=120, blank=True, default='', db_index=True)
+    emergent = models.CharField(max_length=60, db_index=True)
+    mood = models.CharField(max_length=200, blank=True, default='', db_index=True)
     session_id = models.CharField(max_length=80, blank=True, default='')
     harness = models.CharField(max_length=60, blank=True, default='')
     requested_at = models.DateTimeField(db_index=True)
@@ -1779,11 +1905,95 @@ class BundleRecord(models.Model):
         ordering = ['-requested_at']
 
     def __str__(self):
-        return f"{self.agent} in {self.mood or '(no Mood)'} at {self.requested_at:%Y-%m-%d %H:%M:%S}: {self.sha256[:12]}"
+        return f"{self.emergent} in {self.mood or '(no Mood)'} at {self.requested_at:%Y-%m-%d %H:%M:%S}: {self.sha256[:12]}"
 
     def pages(self):
         """[{'page', 'revision'}] in the order the bundle has them."""
         return [part for part in self.parts if not isinstance(part, str)]
+
+
+class WikiHookRun(models.Model):
+    """One run of a wiki hook (services/wiki_hooks.py): a page changed on PickiPedia, and what was done here.
+    The log /wiki-hooks/ shows (Justin, 6 Nov 2026: "that all gets logged... somewhere")."""
+    title = models.CharField(max_length=300)
+    revid = models.IntegerField(null=True, blank=True)
+    user = models.CharField(max_length=120, blank=True, default='')
+    hook = models.CharField(max_length=40)
+    via = models.CharField(max_length=10)       # 'push' (told by PickiPedia) or 'sweep' (found by the minute sweep)
+    took_ms = models.IntegerField(default=0)
+    result = models.CharField(max_length=300, blank=True, default='')
+    failed = models.BooleanField(default=False)
+    at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'wiki_hook_runs'
+        ordering = ['-at']
+
+    def __str__(self):
+        return f"{self.hook} on {self.title} ({self.via}) at {self.at:%Y-%m-%d %H:%M:%S}"
+
+
+class MergeOrder(models.Model):
+    """A merge order signed with a person's SSH key, kept until githouse fetches it (Cryptograss:Moods/ramp/Plan,
+    section 8; services/merge_orders.py). memory-lane only carries it: githouse checks the signature, the nonce
+    and the brakes itself, so repo, branch and by here are what the order claims, not what anyone checked."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.TextField()
+    signature = models.TextField()
+    nonce = models.CharField(max_length=64, db_index=True)   # not unique: a forgery mustn't take a real order's place
+    repo = models.CharField(max_length=64)
+    branch = models.CharField(max_length=200)
+    by = models.CharField(max_length=60)
+    pressed = models.CharField(max_length=60, blank=True, default='')   # the merge button: whose press, if by is memory-lane
+    expires = models.BigIntegerField()                       # unix time, as the order says
+    mood = models.CharField(max_length=200, blank=True, default='')
+    received_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    announced_at = models.DateTimeField(null=True, blank=True)   # when its merge was said in its Mood: once
+
+    class Meta:
+        db_table = 'merge_orders'
+        ordering = ['received_at']
+
+    def __str__(self):
+        return f"{self.repo}:{self.branch} by {self.by} ({self.nonce[:12]})"
+
+
+class Thumb(models.Model):
+    """A 👍 on a piece of work (Cryptograss:Moods/ramp/Plan, section 8): one person liked this commit of it. A
+    signal only: githouse never asks for one, since it is only memory-lane's say-so. It's on a commit, so once
+    the branch moves it's shown as on an older one (services/thumbs.py)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    repo = models.CharField(max_length=64)
+    branch = models.CharField(max_length=200)
+    commit = models.CharField(max_length=40)
+    by = models.CharField(max_length=60)
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'ramp_thumbs'
+        ordering = ['at']
+        constraints = [models.UniqueConstraint(fields=['repo', 'branch', 'commit', 'by'], name='one_thumb_a_commit')]
+        indexes = [models.Index(fields=['repo', 'branch'])]
+
+    def __str__(self):
+        return f"👍 {self.repo}:{self.branch} {self.commit[:8]} by {self.by}"
+
+
+class WorkTiding(models.Model):
+    """A piece of work's page to talk about it (Cryptograss:Moods/ramp/Plan, section 9; services/work_pages.py): a
+    Tiding, so its comments, replies in the Mood and @asks are Tidings' own, anchored on a 'work' line in the
+    work's Mood. One per <repo>:<branch>, made the first time someone opens it from the ramp."""
+    tiding = models.OneToOneField(Tiding, models.CASCADE, primary_key=True, related_name='work')
+    repo = models.CharField(max_length=64)
+    branch = models.CharField(max_length=200)
+    number = models.IntegerField(null=True, blank=True)   # its pull request, if it had one when opened
+
+    class Meta:
+        db_table = 'ramp_work_tidings'
+        constraints = [models.UniqueConstraint(fields=['repo', 'branch'], name='one_page_a_work')]
+
+    def __str__(self):
+        return f"{self.repo}:{self.branch}"
 
 
 # ============================================================================
@@ -1792,3 +2002,45 @@ class BundleRecord(models.Model):
 
 # Model types to track during imports (used by import commands and tests)
 TYPES_TO_TRACK = (Message, ContextHeap, ThinkingEntity, CompactingAction, ToolUse, ToolResult, Thought)
+
+
+class DeployNeed(models.Model):
+    """
+    One reason a server wants a deploy: the standing list, a server's rows the values of Justin's dict
+    (#ramp, 10 Dec 2026: "a standing dict, where the keys are server and the values are tuples of branch
+    names or other reasons why a deploy is needed. And then, when a deploy occurs, it systemically clears
+    that list."). services/deploy_needs.py writes and clears them; nothing else does.
+
+    kind is 'merged' (a merge landed on something the server runs), 'branch' (wanted once that branch
+    merges: not yet owed, so a deploy before the merge leaves it standing) or 'reason' (anything else,
+    in words). A row is cleared, never deleted: cleared_by says which deploy, or which person, did it.
+    """
+
+    KINDS = (('merged', 'merged'), ('branch', 'branch'), ('reason', 'reason'))
+
+    server = models.CharField(max_length=32, db_index=True)
+    kind = models.CharField(max_length=8, choices=KINDS)
+    key = models.CharField(max_length=255, help_text='What makes this need itself, with server: written twice, kept once')
+    repo = models.CharField(max_length=64, blank=True, default='')
+    branch = models.CharField(max_length=200, blank=True, default='')
+    commit = models.CharField(max_length=40, blank=True, default='', help_text='A merged need: the merge commit')
+    reason = models.TextField(blank=True, default='')
+    who = models.CharField(max_length=64, blank=True, default='', help_text='Who asked, or whose work merged')
+    mood = models.CharField(max_length=120, blank=True, default='', help_text='Where it was asked')
+    source = models.CharField(max_length=80, blank=True, default='',
+                              help_text="'githouse', 'ask:<message id>', 'todo:<mood>' or 'person'")
+    arose_at = models.DateTimeField(db_index=True, help_text='When the need arose: the merge, or the ask')
+    cleared_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    cleared_by = models.CharField(max_length=200, blank=True, default='')
+
+    class Meta:
+        db_table = 'deploy_needs'
+        ordering = ['server', 'arose_at']
+        # Once while it stands: the same words asked again after a deploy cleared them are a new need (re, #ramp,
+        # 10 Dec). What's read again on every pass (an ask, a to-do item, a merge) finds its own row in any state.
+        constraints = [models.UniqueConstraint(fields=['server', 'key'], condition=models.Q(cleared_at__isnull=True),
+                                               name='deploy_need_once')]
+
+    def __str__(self):
+        what = f'{self.repo}:{self.branch}' if self.branch else (self.reason[:60] or self.commit[:12])
+        return f"{self.server} needs a deploy: {what}{' (cleared)' if self.cleared_at else ''}"

@@ -1,4 +1,4 @@
-"""Tests for /moods/status/ and /api/status/, and removing Recent changes / Open work from /moods/."""
+"""Tests for /status/ and /api/status/, and removing Recent changes / Open work from /moods/."""
 
 import os
 import tempfile
@@ -38,10 +38,10 @@ class StatusPageTests(TestCase):
         self.assertNotIn('id="work"', html)
         self.assertNotIn('Recent changes', html)
         self.assertNotIn('Open work', html)
-        self.assertIn('href="/moods/status/"', html)
+        self.assertIn('href="/status/"', html)
 
     def test_status_page_renders_and_shows_viewer(self):
-        anon = self.client.get('/moods/status/?embed=1')
+        anon = self.client.get('/status/?embed=1')
         self.assertEqual(anon.status_code, 200)
         self.assertIn('status · magenta', anon.content.decode())
         self.assertIn('Spend by kind of turn', anon.content.decode())  # the shared kinds block is in (magent, #281)
@@ -50,14 +50,24 @@ class StatusPageTests(TestCase):
         _, token = mood_auth.enrol_device(self.justin, 'laptop', tier='key')
         signed = Client()
         signed.cookies[mood_auth.COOKIE] = token
-        resp = signed.get('/moods/status/?embed=1')
+        resp = signed.get('/status/?embed=1')
         self.assertEqual(resp.status_code, 200)
         self.assertIn('justin', resp.content.decode())
 
+    def test_status_page_has_green_pie_and_grouped_heaps(self):
+        html = self.client.get('/status/?embed=1').content.decode()
+        self.assertIn('.pie.ok', html)
+        self.assertIn('.pie.pulse', html)
+        self.assertIn('var(--ok)', html)
+        self.assertIn('table.heaps td.mood-cell', html)
+        self.assertIn('renderFullHeaps', html)
+        moods_html = self.client.get('/moods/').content.decode()
+        self.assertIn('.pie.pulse', moods_html)
+
     def test_api_status_returns_agent_settings_in_every_mood_and_vendors(self):
-        Setting.objects.create(key='discretion', mood=self.mood_a, agent=self.re, value='reserved', set_by=self.justin)
+        Setting.objects.create(key='discretion', mood=self.mood_a, emergent=self.re, value='reserved', set_by=self.justin)
         HarnessModels.objects.create(
-            agent=self.re,
+            emergent=self.re,
             harness='pi 1.1.0',
             vendors=[
                 {'name': 'openrouter', 'usable': True, 'models': [['deepseek/deepseek-v4-pro', 200000]]},
@@ -65,7 +75,7 @@ class StatusPageTests(TestCase):
             ],
         )
         with mock.patch('conversations.services.servers.probe', return_value=(True, 4)), \
-             mock.patch('conversations.services.status._fetch_pickipedia_mcp_forge', return_value={
+             mock.patch('conversations.services.status._read_pickipedia_mcp', return_value={
                  'fork_repo': 'cryptograss/pickipedia-mcp',
                  'upstream_repo': 'ProfessionalWiki/MediaWiki-MCP-Server',
                  'head_sha': 'ef685da',
@@ -80,8 +90,8 @@ class StatusPageTests(TestCase):
 
         moods = {m['slug']: m for m in data['moods']}
         self.assertEqual(set(moods.keys()), {'magenta-interface', 'docs-tests-qa'})
-        self.assertEqual(moods['magenta-interface']['agents']['re']['discretion'], 'reserved')
-        self.assertEqual(moods['magenta-interface']['agents']['re']['catalog'], 'pi 1.1.0')
+        self.assertEqual(moods['magenta-interface']['emergents']['re']['discretion'], 'reserved')
+        self.assertEqual(moods['magenta-interface']['emergents']['re']['catalog'], 'pi 1.1.0')
         self.assertIn('magent', data['everywhere'])
         self.assertEqual(len(data['harnesses']), 1)
         self.assertEqual(data['harnesses'][0]['vendors'], [
@@ -180,7 +190,7 @@ class StatusPrivacyAndLastSeenTests(TestCase):
                                   if name == 'wiki_card' else {'return_value': (True, 4)}))
             patch.start()
             self.addCleanup(patch.stop)
-        forge = mock.patch('conversations.services.status._fetch_pickipedia_mcp_forge', return_value={'head_sha': 'x'})
+        forge = mock.patch('conversations.services.status._read_pickipedia_mcp', return_value={'head_sha': 'x'})
         forge.start()
         self.addCleanup(forge.stop)
 
@@ -224,43 +234,32 @@ class StatusPrivacyAndLastSeenTests(TestCase):
 
 
 class PickipediaMcpForgeTest(TestCase):
-    """Ours isn't a GitHub fork of upstream and has none of its tags (both 404'd, 18 Oct): it's
-    compared with the commit upstream's release names, on our own default branch (master)."""
+    """Ours against the upstream release it's built on, from githouse's copy: no GitHub (Justin, #ramp, 11 Nov: "We're
+    on the cusp of being rid of github altogether"). The release's commit is pinned (status.UPSTREAM_TAG_SHA)."""
 
-    ANSWERS = {
-        'repos/cryptograss/pickipedia-mcp': {'default_branch': 'master'},
-        'repos/cryptograss/pickipedia-mcp/commits/master': {
-            'sha': 'ef685da0000', 'commit': {'committer': {'date': '2026-10-18T05:36:05Z'}, 'message': 'Merge #30\n\nmore'}},
-        'repos/ProfessionalWiki/MediaWiki-MCP-Server': {'default_branch': 'master'},
-        'repos/ProfessionalWiki/MediaWiki-MCP-Server/releases/latest': {'tag_name': 'v0.19.0'},
-        'repos/ProfessionalWiki/MediaWiki-MCP-Server/git/ref/tags/v0.19.0': {'object': {'type': 'tag', 'sha': 'tagobj'}},
-        'repos/ProfessionalWiki/MediaWiki-MCP-Server/git/tags/tagobj': {'object': {'sha': '0b5e84d0000'}},
-        'repos/cryptograss/pickipedia-mcp/compare/0b5e84d0000...master': {'ahead_by': 29, 'behind_by': 0, 'files': [{}] * 12},
-        'repos/ProfessionalWiki/MediaWiki-MCP-Server/compare/0b5e84d0000...master': {'ahead_by': 17},
-    }
-
-    def test_against_the_release_commit_and_how_far_upstream_has_gone_since(self):
-        class Answer:
-            def __init__(self, body):
-                self.body = body
-
-            def raise_for_status(self):
-                if self.body is None:
-                    raise OSError('404')
-
-            def json(self):
-                return self.body
-
-        asked = []
-
-        def fake_get(url, headers=None, timeout=None):
-            path = url.replace('https://api.github.com/', '')
-            asked.append(path)
-            return Answer(self.ANSWERS.get(path))
-
-        with mock.patch('requests.get', fake_get):
-            got = status._fetch_pickipedia_mcp_forge()
-        self.assertEqual((got['head_sha'], got['head_message']), ('ef685da', 'Merge #30'))
-        self.assertEqual((got['ahead_of_tag'], got['behind_tag'], got['changed_files']), (29, 0, 12))
-        self.assertEqual((got['upstream_tag'], got['upstream_tag_sha'], got['upstream_since_tag']), ('v0.19.0', '0b5e84d', 17))
-        self.assertEqual(len(asked), 8)
+    def test_against_the_release_commit_from_githouse(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from django.test import override_settings
+        env = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t',
+               'GIT_CONFIG_GLOBAL': '/dev/null', 'PATH': '/usr/bin:/bin'}
+        git = lambda *a, cwd=None: subprocess.run(['git', *a], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
+        mount = Path(tempfile.mkdtemp())
+        git('init', '--quiet', '--bare', '-b', 'master', str(mount / 'pickipedia-mcp.git'))
+        work = Path(tempfile.mkdtemp())
+        git('clone', '--quiet', str(mount / 'pickipedia-mcp.git'), str(work))
+        for i, words in enumerate(('their release', 'ours one', 'ours two', 'Merge #30\n\nmore')):
+            (work / f'{i}.txt').write_text(words)
+            git('add', '.', cwd=work)
+            git('commit', '--quiet', '-m', words, cwd=work)
+            if i == 0:
+                release = git('rev-parse', 'HEAD', cwd=work)
+        git('push', '--quiet', 'origin', 'HEAD:master', cwd=work)
+        with override_settings(GITHOUSE_DIR=str(mount)), mock.patch.object(status, 'UPSTREAM_TAG_SHA', release), \
+                mock.patch('requests.get', side_effect=AssertionError('GitHub was asked')):
+            got = status._read_pickipedia_mcp()
+        self.assertEqual(got['head_message'], 'Merge #30')
+        self.assertEqual((got['ahead_of_tag'], got['behind_tag'], got['changed_files']), (3, 0, 3))
+        self.assertEqual((got['upstream_tag'], got['upstream_tag_sha'], got['upstream_since_tag']), ('v0.19.0', release[:7], None))
+        self.assertIn('code.maybelle.cryptograss.live/pickipedia-mcp/commit/?id=', got['head_url'])

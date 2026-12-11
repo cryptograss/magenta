@@ -6,11 +6,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
 <title>Sign in · magenta</title>
+{% include "conversations/_theme.html" %}
 <style>
-  :root { --bg: #fbfaf7; --panel: #fff; --ink: #1f1d1a; --muted: #6b6560; --line: #e6e1d8; --accent: #b8106b; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #161417; --panel: #1f1c20; --ink: #ece7e1; --muted: #a39b93; --line: #36313a; --accent: #ef5aa6; }
-  }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -50,10 +47,6 @@
   <h1>That PickiPedia sign-in didn't go through</h1>
   <p class="ok">{{ why }}</p>
   <p><a href="/moods/auth/wiki/">Try again</a> · <a href="/moods/">Read magenta</a></p>
-{% elif state == 'upload-refused' %}
-  <h1>That picture didn't go onto PickiPedia</h1>
-  <p class="ok">{{ why }}</p>
-  <p><a href="{{ back }}">Back to the picture</a></p>
 {% elif state == 'no-wiki' %}
   <h1>Signing in with PickiPedia isn't set up here yet</h1>
   <p>For now, sign in with your SSH key: run <code>magenta.sh login</code>.</p>

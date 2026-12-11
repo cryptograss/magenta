@@ -27,6 +27,7 @@ import hmac
 import json
 import re
 import uuid
+import time
 
 from django.conf import settings
 from django.http import JsonResponse
@@ -42,10 +43,10 @@ MAX_EVENTS = 500
 TURN_ENDS = {'end_turn', 'refusal', 'stop_sequence', 'max_tokens'}
 
 
-def runner_agent(request):
+def runner_emergent(request):
     """The agent a valid runner key speaks for, or None."""
-    from memory_viewer.runner_keys import agent_for
-    return agent_for(request.headers.get('Authorization', ''), getattr(settings, 'MOOD_RUNNER_KEYS', {}))
+    from memory_viewer.runner_keys import emergent_for
+    return emergent_for(request.headers.get('Authorization', ''), getattr(settings, 'MOOD_RUNNER_KEYS', {}))
 
 
 def stream_line(event, now_iso):
@@ -76,7 +77,9 @@ def stream_line(event, now_iso):
     }
     if 'tool_use_result' in event:
         line['toolUseResult'] = event['tool_use_result']
-    if event.get('isMeta'):  # the harness's own note to the agent, not the agent's words (claude_code_v2.poller_or)
+    # The harness's own note to the agent, not the agent's words (claude_code_v2.poller_or). The SDK's
+    # stream names it isSynthetic where the transcript says isMeta.
+    if event.get('isMeta') or event.get('isSynthetic'):
         line['isMeta'] = True
     return json.dumps(line)
 
@@ -101,10 +104,41 @@ def task_notice_line(event, now_iso):
                        'content': content})
 
 
+USAGE_FIELDS = ('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')
+
+
+def final_usage(session_id, agent, events):
+    """A response's real usage, over what its assistant events carried (the poller's FinalUsage): those
+    hold the count from the response's start, the output tokens in single figures. Only the posting
+    agent's rows in this session; a row not yet imported is left alone."""
+    for event in events:
+        if not isinstance(event, dict) or event.get('type') != 'usage':
+            continue
+        uuids, usage = event.get('uuids'), event.get('usage')
+        if not isinstance(uuids, list) or not isinstance(usage, dict):
+            continue
+        fields = {k: usage[k] for k in USAGE_FIELDS if isinstance(usage.get(k), int) and usage[k] >= 0}
+        ids = []
+        for u in uuids[:200]:
+            try:
+                ids.append(uuid.UUID(str(u)))
+            except ValueError:
+                pass
+        if fields and ids:
+            Message.objects.filter(id__in=ids, session_id=session_id, sender_id=agent).update(**fields)
+
+
+_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
+
+
 def finish_turn(mood, session_id, agent, result, asked=()):
     """The run is over: stamp the turn's last message, and keep what it cost; its answer to Tidings, if
     something there asked it (`asked`: what woke it)."""
     stop = result.get('stop_reason') if result.get('stop_reason') in TURN_ENDS else 'end_turn'
+    # Helpers it started in the background and that never reported: the run's end stops them (Justin, 5 Nov: an
+    # audit in #rabbithole cut off, unseen). Read before the turn-result, which would count them over.
+    from .services.mood_view import background_tasks
+    cut = [t for t in background_tasks(mood, of_session=session_id) if t['kind'] == 'helper']
     last = (Message.objects.filter(session_id=session_id, sender_id=agent, is_sidechain=False)
             .order_by('-created_at').first())
     if last is not None and last.stop_reason is None:
@@ -123,12 +157,25 @@ def finish_turn(mood, session_id, agent, result, asked=()):
         'duration_ms': result.get('duration_ms'),
         'num_turns': result.get('num_turns'),
         'stop_reason': result.get('stop_reason'),
+        # What woke it (the poller's `answers`): a task's cap counts only its own turns (tasks.spent_today).
+        **({'answers': [str(a) for a in asked][:50]} if asked else {}),
     }
     row_id = result.get('uuid') or uuid.uuid5(uuid.NAMESPACE_URL, f'turn-result:{session_id}')
     Message.objects.get_or_create(id=row_id, defaults={
         'sender': system, 'content': summary, 'mood': mood, 'session_id': session_id,
         'source_file': f'ingest-{SOURCE}',
     })
+    if cut:
+        # Said in the Mood, and to whoever woke the turn (views_moods.notices_for).
+        from conversations.models import ThinkingEntity
+        people = set(ThinkingEntity.objects.filter(is_biological_human=True).values_list('name', flat=True))
+        askers = sorted(set(Message.objects.filter(id__in=[a for a in map(str, asked) if _UUID.match(a)], sender_id__in=people)
+                            .values_list('sender_id', flat=True))) if asked else []
+        for task in cut:
+            Message.objects.get_or_create(id=uuid.uuid5(uuid.NAMESPACE_URL, f'helper-cut:{session_id}:{task["id"]}'), defaults={
+                'sender': system, 'mood': mood, 'session_id': session_id, 'source_file': 'helper',
+                'content': {'type': 'helper-cut', 'agent': agent, 'label': task['label'], 'steps': task.get('steps', 0),
+                            'took': round(time.time() - task['since']), 'for': askers}})
     if asked and not result.get('is_error'):
         from .services import tiding_links
         tiding_links.answer_asked(mood, session_id, agent, asked)
@@ -146,7 +193,7 @@ def api_stream(request, slug):
 
     if not getattr(settings, 'MOOD_RUNNER_KEYS', {}):
         return JsonResponse({'error': 'no runners are configured'}, status=503)
-    agent = runner_agent(request)
+    agent = runner_emergent(request)
     if agent is None:
         return JsonResponse({'error': 'unauthorized'}, status=401)
     mood = Mood.by_slug_or_404(slug)
@@ -203,6 +250,8 @@ def api_stream(request, slug):
     if re.fullmatch(r'[a-z]{2,12}', effort):
         Message.objects.filter(session_id=session_id, sender_id=agent, model_backend__isnull=False,
                                effort__isnull=True).update(effort=effort)
+
+    final_usage(session_id, agent, events)
 
     finished = False
     for event in events:
@@ -284,7 +333,7 @@ def api_quiet(request, slug):
 
     if not getattr(settings, 'MOOD_RUNNER_KEYS', {}):
         return JsonResponse({'error': 'no runners are configured'}, status=503)
-    agent = runner_agent(request)
+    agent = runner_emergent(request)
     if agent is None:
         return JsonResponse({'error': 'unauthorized'}, status=401)
     mood = Mood.by_slug_or_404(slug)
@@ -325,7 +374,7 @@ def api_held(request, slug):
 
     if not getattr(settings, 'MOOD_RUNNER_KEYS', {}):
         return JsonResponse({'error': 'no runners are configured'}, status=503)
-    agent = runner_agent(request)
+    agent = runner_emergent(request)
     if agent is None:
         return JsonResponse({'error': 'unauthorized'}, status=401)
     Mood.by_slug_or_404(slug)
@@ -343,6 +392,32 @@ def api_held(request, slug):
 
 @csrf_exempt  # authenticated by the runner's key
 @require_POST
+def api_degraded(request, slug):
+    """The runner's agent's instructions bundle, as it stands: degraded, and how, or whole.
+
+    Body: {"lines": ["<layer>: <problem>, since <when>; <what stands in>", ...]}; [] when all is well.
+    In the record as a line for the people in the Mood, once per change (services/instructions_state.py).
+    """
+    from .services.instructions_state import say_degraded
+
+    if not getattr(settings, 'MOOD_RUNNER_KEYS', {}):
+        return JsonResponse({'error': 'no runners are configured'}, status=503)
+    agent = runner_emergent(request)
+    if agent is None:
+        return JsonResponse({'error': 'unauthorized'}, status=401)
+    Mood.by_slug_or_404(slug)
+    try:
+        lines = json.loads(request.body).get('lines') or []
+        if not isinstance(lines, list) or not all(isinstance(l, str) for l in lines):
+            raise ValueError
+    except (ValueError, AttributeError, TypeError):
+        return JsonResponse({'error': 'expected {"lines": [...]}'}, status=400)
+    row = say_degraded(slug, agent, [re.sub(r'<[^>]*>|[<>]', '', l) for l in lines])
+    return JsonResponse({'id': str(row.id) if row else None, 'said': row is not None})
+
+
+@csrf_exempt  # authenticated by the runner's key
+@require_POST
 def api_running(request, slug):
     """The runner's agent has a turn running here, since when -- or no longer.
 
@@ -354,7 +429,7 @@ def api_running(request, slug):
 
     if not getattr(settings, 'MOOD_RUNNER_KEYS', {}):
         return JsonResponse({'error': 'no runners are configured'}, status=503)
-    agent = runner_agent(request)
+    agent = runner_emergent(request)
     if agent is None:
         return JsonResponse({'error': 'unauthorized'}, status=401)
     Mood.by_slug_or_404(slug)
@@ -377,7 +452,7 @@ def api_plan(request):
 
     if not getattr(settings, 'MOOD_RUNNER_KEYS', {}):
         return JsonResponse({'error': 'no runners are configured'}, status=503)
-    agent = runner_agent(request)
+    agent = runner_emergent(request)
     if agent is None:
         return JsonResponse({'error': 'unauthorized'}, status=401)
     try:
@@ -397,7 +472,8 @@ def api_deploys(request):
     """A deploy script says a server's redeploy started, finished or failed.
 
     Body: {"server": "hunter", "state": "started"|"finished"|"failed",
-           "commit": "<sha>", "by": "<who ran it>", "note": "..."}.
+           "commit": "<sha>", "by": "<who ran it>", "note": "...",
+           "commits": {"magenta": "<sha>"}}: the last, what the deploy put on the server.
     Announced in the Moods it concerns (services/servers.py).
     """
     from .services import servers
@@ -415,8 +491,40 @@ def api_deploys(request):
     if name not in servers.NAMES or state not in servers.STATES:
         return JsonResponse({'error': f'server: one of {servers.NAMES}; state: one of {servers.STATES}'}, status=400)
     told = servers.record_deploy(name, state, commit=str(body.get('commit') or ''), by=str(body.get('by') or ''),
-                                 note=str(body.get('note') or ''))
+                                 note=str(body.get('note') or ''),
+                                 commits=servers.deployed_commits(body.get('commits')))
     return JsonResponse({'server': name, 'state': state, 'moods': told}, status=201)
+
+
+@csrf_exempt  # authenticated by the alarm key, not a browser session
+@require_POST
+def api_alarms(request):
+    """A Jenkins job on maybelle says one of its checks turned red, or green again.
+
+    Body: {"job": "cron-health", "stage": "maybelle disk", "state": "red"|"green",
+           "url": "<the build>", "note": "..."}. Said in #ops (services/alarms.py).
+    """
+    from .services import alarms
+
+    key = getattr(settings, 'MOOD_ALARM_KEY', '')
+    if not key:
+        return JsonResponse({'error': 'no alarm key is configured'}, status=503)
+    if not hmac.compare_digest(request.headers.get('Authorization', '').encode(), f'Bearer {key}'.encode()):
+        return JsonResponse({'error': 'unauthorized'}, status=401)
+    try:
+        body = json.loads(request.body)
+        job, stage, state = str(body['job']).strip(), str(body['stage']).strip(), str(body['state'])
+    except (ValueError, KeyError, TypeError):
+        return JsonResponse({'error': 'expected {"job": ..., "stage": ..., "state": ...}'}, status=400)
+    if not job or not stage or state not in alarms.STATES:
+        return JsonResponse({'error': f'job and stage: words; state: one of {alarms.STATES}'}, status=400)
+    url = str(body.get('url') or '')
+    if url and not url.startswith('https://'):
+        return JsonResponse({'error': 'url: https:// only'}, status=400)
+    row = alarms.record(job, stage, state, url=url, note=str(body.get('note') or ''))
+    if row is None:
+        return JsonResponse({'error': 'no #ops to say it in'}, status=503)
+    return JsonResponse({'job': job, 'stage': stage, 'state': state}, status=201)
 
 
 _SSH_NAME = re.compile(r'^[a-z0-9][a-z0-9_-]{0,39}$')
@@ -465,7 +573,13 @@ def api_servers(request):
     """
     from .services import servers
     from .views_moods import page_version
-    return JsonResponse({'servers': servers.status(), 'page': page_version()})
+    from .services import bloom_notes
+    # The current bloom rides along, for the header's menu (Justin, 3 Nov): asked every minute, kept ten.
+    from .views_moods import LookClock
+    clock = LookClock()
+    body = {'servers': clock('servers', servers.status), 'page': clock('page', page_version),
+            'bloom': clock('bloom', bloom_notes.shown)}
+    return clock.report(JsonResponse(body), 'servers')
 
 
 VENDOR_NAME = re.compile(r'[A-Za-z0-9._\-]{1,60}')
@@ -495,7 +609,7 @@ def clean_vendors(vendors):
 
 
 @csrf_exempt  # a POST is authenticated by the runner's key; reading is open, like the Moods
-def api_agent_models(request, name):
+def api_emergent_models(request, name):
     """What `name`'s harness can run, for the model menu: GET it, or (its
     runner, with its key) POST it.
 
@@ -506,19 +620,19 @@ def api_agent_models(request, name):
     """
     from .models import HarnessModels, ThinkingEntity
     if request.method == 'GET':
-        found = HarnessModels.objects.filter(agent_id=name).first()
+        found = HarnessModels.objects.filter(emergent_id=name).first()
         if found is None:
             return JsonResponse({'error': f'{name} has reported no models'}, status=404)
         from .services import settings as knobs
         # Less what's switched off (settings: models offered); ?all=1, everything, for that very list.
         vendors = found.vendors if request.GET.get('all') == '1' else knobs.offered(found.vendors)
-        return JsonResponse({'agent': name, 'harness': found.harness, 'vendors': vendors,
+        return JsonResponse({'emergent': name, 'harness': found.harness, 'vendors': vendors,
                              'reported_at': found.reported_at.isoformat()})
     if request.method != 'POST':
         return JsonResponse({'error': 'GET or POST'}, status=405)
     if not getattr(settings, 'MOOD_RUNNER_KEYS', {}):
         return JsonResponse({'error': 'no runners are configured'}, status=503)
-    if runner_agent(request) != name:
+    if runner_emergent(request) != name:
         return JsonResponse({'error': 'unauthorized'}, status=401)
     agent = ThinkingEntity.objects.filter(name=name).first()
     if agent is None:
@@ -529,5 +643,17 @@ def api_agent_models(request, name):
         vendors = clean_vendors(body.get('vendors'))
     except (ValueError, AttributeError, TypeError) as e:
         return JsonResponse({'error': str(e) or 'expected {"harness": ..., "vendors": [...]}'}, status=400)
-    HarnessModels.objects.update_or_create(agent=agent, defaults={'harness': harness, 'vendors': vendors})
-    return JsonResponse({'agent': name, 'vendors': len(vendors), 'models': sum(len(v['models']) for v in vendors)})
+    HarnessModels.objects.update_or_create(emergent=agent, defaults={'harness': harness, 'vendors': vendors})
+    return JsonResponse({'emergent': name, 'vendors': len(vendors), 'models': sum(len(v['models']) for v in vendors)})
+
+
+@require_GET
+def api_candidates(request):
+    """The open candidate branches, for a wake (services/ramp.candidates; Justin, 9 Nov: each emergent told of
+    them on each wake, so as not to duplicate one, and to take a conflict to #ramp). For a runner's key."""
+    from .services import ramp
+    if not getattr(settings, 'MOOD_RUNNER_KEYS', {}):
+        return JsonResponse({'error': 'no runners are configured'}, status=503)
+    if runner_emergent(request) is None:
+        return JsonResponse({'error': 'unauthorized'}, status=401)
+    return JsonResponse({'candidates': ramp.candidates()})

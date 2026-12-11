@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>instructions bundles · magenta</title>
+{% include "conversations/_theme.html" %}
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--bg); }
+  header { display: flex; align-items: center; gap: 14px; padding: 8px 18px; border-bottom: 1px solid var(--line);
+           background: var(--panel); flex-wrap: wrap; }
+  header .brand { font-weight: 700; color: var(--accent); text-decoration: none; }
+  header nav { display: flex; gap: 12px; font-size: 13px; }
+  header nav a { color: var(--muted); text-decoration: none; }
+  header nav a:hover, header nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+  main { max-width: 960px; margin: 0 auto; padding: 18px 16px 60px; }
+  h1 { font-size: 20px; margin: 4px 0 4px; }
+  .lede { color: var(--muted); margin: 0 0 14px; font-size: 13px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+                                   border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); }
+  .chip { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px;
+          border: 1px solid var(--line); background: var(--bg); color: var(--muted); line-height: 1.2; }
+  .chip.moodchip { font-weight: 600; color: var(--ink); text-decoration: none; }
+  .chip.moodchip:hover { border-color: var(--accent); color: var(--accent); }
+  .recent { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--panel); border: 1px solid var(--line);
+            border-radius: 8px; margin: 0 0 6px; }
+  .recent th, .recent td { text-align: left; padding: 5px 8px; border-top: 1px solid var(--line); }
+  .recent th { color: var(--muted); font-weight: 600; font-size: 12px; border-top: none; }
+  .recent .num { font-variant-numeric: tabular-nums; }
+  .recent .undelivered { color: var(--muted); }
+  .more { font-size: 13px; margin: 0 0 22px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; }
+  .pages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .pages li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line);
+              border-radius: 8px; background: var(--panel); font-size: 13.5px; }
+  .pages .icon { flex: none; width: 20px; text-align: center; }
+  .pages .verified .icon { color: var(--ok); }
+  .pages .waiting .icon { color: var(--warn); }
+  .pages .untrusted .icon, .pages .missing .icon { color: var(--err); }
+  .pages .verified { opacity: .75; }
+  .pages .title { font-weight: 500; overflow-wrap: anywhere; }
+  .pages .what { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .error { color: var(--err); font-size: 13px; margin-bottom: 10px; }
+</style>
+{% if embed %}<!-- Inside the one page (views_settings.section): its bar is that page's; a link here into magenta
+     goes there, which opens it without loading anything again. -->
+<style>body > header { display: none; }</style>
+<script>
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || a.target === '_blank') return;
+    const to = new URL(a.href, location.href);
+    if (to.origin !== location.origin) { a.target = '_top'; return; }
+    if (to.pathname === location.pathname && to.hash) return;  // within this page
+    e.preventDefault();
+    parent.postMessage({ magentaGo: to.pathname + to.search + to.hash }, location.origin);
+  });
+</script>{% endif %}
+</head>
+<body>
+<header>
+  <a class="brand" href="/moods/">magenta</a>
+  <nav>
+    <a href="/status/">status</a>
+    <a href="/tidings/">tidings</a>
+    <a href="/polls/">polls</a>
+    <a href="/prompts/">prompts</a>
+    <a href="/todo/">todo</a>
+    <a href="/deploys/">deploys</a>
+    <a href="/ramp/">ramp</a>
+    <a href="/tasks/">tasks</a>
+    <a href="/journals/">journals</a>
+    <a href="/verify/" aria-current="page">bundles</a>
+    <a href="/hooks/">wiki hooks</a>
+    <a href="/traffic/">stats</a>
+    <a href="/settings/">settings</a>
+  </nav>
+</header>
+<main>
+  <h1>Instructions bundles</h1>
+  <h2>Made lately</h2>
+  {% if recent %}
+  <table class="recent">
+    <tr><th>made</th><th>block</th><th>emergent</th><th>Mood</th><th>harness</th><th>bundle</th></tr>
+    {% for b in recent %}
+    <tr{% if not b.delivered_at %} class="undelivered" title="made, but no harness started with it"{% endif %}>
+      <td class="num">{{ b.produced_at|date:"j M H:i" }}Z</td>
+      <td class="num">{% if b.block %}{{ b.block }}{% endif %}</td>
+      <td>{{ b.emergent }}</td>
+      <td>{% if b.mood %}<a href="/moods/{{ b.mood }}/">#{{ b.mood }}</a>{% endif %}</td>
+      <td>{{ b.harness }}</td>
+      <td><a href="{{ bundles_url }}/{{ b.id }}" target="_blank" rel="noopener"><code>{{ b.id|stringformat:"s"|slice:":8" }}</code></a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="lede">None made yet.</p>{% endif %}
+  <p class="more">Every bundle, with its pages and revisions: <a href="{{ bundles_url }}" target="_blank" rel="noopener">Special:EmergentBundles</a>.</p>
+  <h2>The pages they're made from</h2>
+  <p class="lede">Every PickiPedia page the emergents were told from this week, and the wake's own pages. They are told
+    a page's newest revision by a verifier ({{ verify.editors|join:", " }}); an edit by anyone else waits here until one
+    verifies it. {% if verify.waiting %}<strong>{{ verify.waiting }} need{{ verify.waiting|pluralize:"s," }} a look.</strong>{% else %}All verified.{% endif %}</p>
+  {% if verify.error %}<p class="error">{{ verify.error }}: the pages below are listed, not checked.</p>{% endif %}
+  <ul class="pages">
+    {% for p in verify.pages %}
+    <li class="{{ p.state }}">
+      <span class="icon">{% if p.state == 'verified' %}✓{% elif p.state == 'waiting' %}●{% elif p.state == 'unread' %}?{% else %}✗{% endif %}</span>
+      <div>
+        <a class="title" href="{{ p.url }}" target="_blank" rel="noopener">{{ p.page }}</a>
+        <div class="what">
+          {% if p.state == 'verified' %}revision {{ p.revision }}, by {{ p.by }}
+          {% elif p.state == 'waiting' %}{{ p.edits }} edit{{ p.edits|pluralize }} by {{ p.editors|join:", " }} since revision {{ p.trusted }}:
+            <a href="{{ p.diff }}" target="_blank" rel="noopener">see the change and verify</a>
+          {% elif p.state == 'untrusted' %}no revision by a verifier in its recent history: nothing from it reaches the emergents
+          {% elif p.state == 'missing' %}the page does not exist
+          {% else %}not checked{% endif %}
+        </div>
+      </div>
+    </li>
+    {% empty %}
+    <li>No pages read lately.</li>
+    {% endfor %}
+  </ul>
+</main>
+</body>
+</html>

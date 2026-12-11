@@ -155,7 +155,7 @@ class PollerRecordsTest(SimpleTestCase):
         given = poller.waker.options['system']
         self.assertNotIn(record['id'], given)
         self.assertTrue(poller.waker.woken[0][1].endswith(
-            f"It's block 26,260,600. Your instructions this turn are bundle {record['id']} (Special:AgentBundles)."))
+            f"It's block 26,260,600. Your instructions this turn are bundle {record['id']} (Special:EmergentBundles)."))
         self.assertTrue(record['session_id'])  # the session the turn ran as
         self.assertEqual(sorted(record['stamps']['greeting']['roster']), ['blu', 're'])  # magenta's list, less magent
         self.assertTrue(record['requested_at'] <= record['produced_at'] <= record['delivered_at'])
@@ -192,12 +192,15 @@ class BundleAPITest(TestCase):
         record, _ = a_record()
         self.assertEqual(self.post(record).status_code, 201)
         self.assertEqual(self.post(record).status_code, 200)  # sent twice: kept once
-        listed = self.client.get('/api/bundles/', {'agent': 're'}).json()['bundles']
+        listed = self.client.get('/api/bundles/', {'emergent': 're'}).json()['bundles']
         self.assertEqual(len(listed), 1)
         self.assertEqual(listed[0]['id'], record['id'])
         self.assertEqual(listed[0]['delivered_at'], '2026-10-24T06:30:03+00:00')
         self.assertEqual([p['revision'] for p in listed[0]['pages']], [101, 104, 103])
-        self.assertEqual(self.client.get('/api/bundles/', {'agent': 'blu'}).json()['bundles'], [])
+        self.assertEqual(self.client.get('/api/bundles/', {'emergent': 'blu'}).json()['bundles'], [])
+        # the old name is refused, never read as no filter (pickipedia#171 asks with ?emergent=)
+        self.assertEqual(self.client.get('/api/bundles/', {'agent': 're'}).status_code, 400)
+        self.assertEqual(self.client.get('/api/bundles/', {'emergent': 'blu'}).json()['bundles'], [])
         one = self.client.get(f'/api/bundles/{record["id"]}/').json()
         self.assertEqual(one['parts'], record['parts'])
 
@@ -258,7 +261,7 @@ class EveryMoodTest(SimpleTestCase):
             self.assertNotIn(gone, wake)
         self.assertIn('This turn has your full tools', wake)
         self.assertIn('[justin] hi', wake)
-        self.assertTrue(wake.endswith('(Special:AgentBundles).\n</mood-wake>'))  # inside the wake, last
+        self.assertTrue(wake.endswith('(Special:EmergentBundles).\n</mood-wake>'))  # inside the wake, last
         self.assertNotIn('\n\n\n', wake)
 
     def test_untrusted_it_is_left_out(self):

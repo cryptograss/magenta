@@ -62,14 +62,36 @@ def clip(text, limit=EACH):
 # --- who it is, and since when -----------------------------------------------
 
 def arrival(agent):
-    """(created_at, block) of the start of the agent's first conversation -- the first message of the
+    """(when, block) of the start of the agent's first conversation, by when it was said (said_at) -- the first message of the
     session its first word is in, or that word, with no session -- or (None, None): not arrived yet."""
-    first = Message.objects.filter(sender_id=agent).order_by('created_at').first()
+    first = first_said(Message.objects.filter(sender_id=agent))
     if first is None:
         return None, None
     if first.session_id:
-        first = Message.objects.filter(session_id=first.session_id).order_by('created_at').first()
-    return first.created_at, first.eth_blockheight
+        first = first_said(Message.objects.filter(session_id=first.session_id))
+    return said_at(first), first.eth_blockheight
+
+
+def first_said(messages):
+    """The earliest said of these messages, in one query, by when it was said rather than when it was
+    imported: created_at is the import's time, so a conversation imported late would look newer than
+    it is. The Cursor imports have no times and are the oldest in the record, so they come first; any
+    other row without a time comes after every row with one."""
+    from django.db.models import Case, F, IntegerField, Value, When
+    from conversations.services.eras import CURSOR_HEAPS
+    cursor = Case(When(CURSOR_HEAPS & Q(timestamp__isnull=True), then=Value(0)), default=Value(1),
+                  output_field=IntegerField())
+    return (messages.annotate(cursor_last=cursor)
+            .order_by('cursor_last', F('timestamp').asc(nulls_last=True), 'created_at').first())
+
+
+def said_at(message):
+    """When it was said: its own time where it has one, else when it reached the record. Never later
+    than its created_at, so `created_at >= said_at(first)` keeps everything said after it."""
+    from datetime import datetime, timezone
+    if message.timestamp is None:
+        return message.created_at
+    return min(datetime.fromtimestamp(message.timestamp / 1000, tz=timezone.utc), message.created_at)
 
 
 def arrival_line(agent):
@@ -257,10 +279,19 @@ def my_mood_turns(agent):
                 yield msg, whom
 
 
-def who_i_know(agent):
+WHO_I_KNOW_KEPT = 900  # seconds: two years of rows read for each bootstrap otherwise; a quarter hour stale is fine
+
+
+def who_i_know(agent, fresh=False):
     """[{name, human, words, first, last}], the most recent first: everyone the agent has exchanged
     words with. Words: their messages in its conversations, their turns addressing it in a Mood, and
     its turns addressing them."""
+    if not fresh:
+        from django.core.cache import cache
+        cache_key = f'recall:who_i_know:{agent}'
+        kept = cache.get(cache_key)
+        if kept is not None:
+            return kept
     others = people(agent)
     at, _ = arrival(agent)
     if at is None:
@@ -286,7 +317,11 @@ def who_i_know(agent):
             if name in others:
                 count(name, 1, msg.created_at, msg.created_at)
     found = [{'name': name, 'human': others[name], **k} for name, k in known.items()]
-    return sorted(found, key=lambda k: k['last'], reverse=True)
+    out = sorted(found, key=lambda k: k['last'], reverse=True)
+    if not fresh:
+        from django.core.cache import cache
+        cache.set(cache_key, out, WHO_I_KNOW_KEPT)
+    return out
 
 
 def who_i_know_text(agent, limit=40):
@@ -413,6 +448,15 @@ def voice_stats(agent, start, end):
     """How the agent spoke in a stretch, counting what the samples leave out: silences, reacts, one-liners.
     Over at most the last STATS_SPAN of the stretch: a long life's whole tail is too many rows to read for
     one line."""
+    # A stretch that closed before today can't change: kept for a day. One that runs to now is counted fresh.
+    from django.core.cache import cache
+    from django.utils import timezone
+    closed = end <= _day_start(timezone.now())
+    cache_key = f'recall:voice_stats:{agent}:{start.isoformat()}:{end.isoformat()}'
+    if closed:
+        kept = cache.get(cache_key)
+        if kept is not None:
+            return kept
     from .mood_view import quiet_reason
     from .reactions import agent_reaction
     counts = {'replies': 0, 'silences': 0, 'reacts': 0, 'lengths': []}
@@ -435,6 +479,8 @@ def voice_stats(agent, start, end):
             counts['lengths'].append(len(text))
     lengths = sorted(counts.pop('lengths'))
     counts['median_length'] = lengths[len(lengths) // 2] if lengths else 0
+    if closed:
+        cache.set(cache_key, counts, 86400)
     return counts
 
 
@@ -557,6 +603,19 @@ def how_i_speak(agent, count=12, shortest=200, longest=2500, now=None, fresh=Fal
         return []
     now = now or timezone.now()
     end = _pinned_end(now, at)
+    # Seeded by the day, so the day's draw is kept: until tomorrow, or until the agent stars or unstars a
+    # post (its own picks come first). Day 0 isn't pinned to the day's start, so it isn't kept.
+    from django.core.cache import cache
+    from .reactions import SOURCE
+    keep = not fresh and end != now
+    if keep:
+        own = Message.objects.filter(sender_id='system', source_file=SOURCE, content__emoji=STAR,
+                                     content__by=agent).count()
+        cache_key = f'recall:how_i_speak:{agent}:{count}:{shortest}:{longest}:{end.isoformat()}:{own}'
+        kept = cache.get(cache_key)
+        if kept is not None:
+            by_id = Message.objects.in_bulk([mid for mid, _ in kept])
+            return [(by_id[mid], text) for mid, text in kept if mid in by_id]
     count = max(2, min(int(count or 12), 40))
     rng = _seeded(agent, now, fresh)
     life = end - at
@@ -589,7 +648,10 @@ def how_i_speak(agent, count=12, shortest=200, longest=2500, now=None, fresh=Fal
             if hit:
                 out.append(hit)
                 picked.add(hit[0].id)
-    return sorted(out, key=lambda pair: pair[0].created_at)
+    out = sorted(out, key=lambda pair: pair[0].created_at)
+    if keep:
+        cache.set(cache_key, [(m.id, text) for m, text in out], 86400)
+    return out
 
 
 def _sample_lines(msg, text, me=True):
@@ -664,15 +726,15 @@ def how_i_speak_text(agent, count=12, fresh=False, others=False, now=None, short
 
 # --- bootstrap_memory, per agent --------------------------------------------------
 
-AGENT_NAMESPACE = 3010  # PickiPedia's Agent: namespace (its LocalSettings.php): each agent writes only its own
+EMERGENT_NAMESPACE = 3010  # PickiPedia's Emergent: namespace (its LocalSettings.php): each emergent writes only its own
 
 
 def journal_prefix(agent):
-    return f'Agent:{agent[:1].upper()}{agent[1:]}/Journal/'
+    return f'Emergent:{agent[:1].upper()}{agent[1:]}/Journal/'
 
 
 def journal_entries(agent, count=2, http=None):
-    """[(title, wikitext)]: the agent's newest journal entries, Agent:<Name>/Journal/<block>, newest first
+    """[(title, wikitext)]: the emergent's newest journal entries, Emergent:<Name>/Journal/<block>, newest first
     by block; [] with none, None if PickiPedia can't be read. Its own words, in its own namespace."""
     import requests
 
@@ -682,7 +744,7 @@ def journal_entries(agent, count=2, http=None):
     prefix = journal_prefix(agent).split(':', 1)[1]
     try:
         found = http.get(api, timeout=5, headers=headers, params={
-            'action': 'query', 'list': 'allpages', 'apnamespace': AGENT_NAMESPACE, 'apprefix': prefix,
+            'action': 'query', 'list': 'allpages', 'apnamespace': EMERGENT_NAMESPACE, 'apprefix': prefix,
             'aplimit': 500, 'format': 'json', 'formatversion': '2'}).json()['query']['allpages']
         blocks = sorted(((int(p['title'].rsplit('/', 1)[1].replace(',', '')), p['title']) for p in found
                          if re.fullmatch(r'[\d,]+', p['title'].rsplit('/', 1)[1])), reverse=True)[:count]

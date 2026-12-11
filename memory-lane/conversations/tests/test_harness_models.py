@@ -1,5 +1,5 @@
 """What an agent's harness can run, reported by its runner, for the Mood's
-model menu (views_runner.api_agent_models, poller/pi_harness.py)."""
+model menu (views_runner.api_emergent_models, poller/pi_harness.py)."""
 
 import json
 from unittest import mock
@@ -27,14 +27,14 @@ class ReportTest(TestCase):
         ThinkingEntity.objects.get_or_create(name='magent', defaults={'is_biological_human': False})
 
     def post(self, body, key=KEY, agent='re'):
-        return self.client.post(f'/api/agents/{agent}/models/', data=json.dumps(body), content_type='application/json',
+        return self.client.post(f'/api/emergents/{agent}/models/', data=json.dumps(body), content_type='application/json',
                                 HTTP_AUTHORIZATION=f'Bearer {key}')
 
     def test_a_runner_reports_and_the_menu_reads_it(self):
-        self.assertEqual(self.client.get('/api/agents/re/models/').status_code, 404)
+        self.assertEqual(self.client.get('/api/emergents/re/models/').status_code, 404)
         r = self.post(REPORT)
         self.assertEqual((r.status_code, r.json()['models']), (200, 3))
-        got = self.client.get('/api/agents/re/models/').json()
+        got = self.client.get('/api/emergents/re/models/').json()
         self.assertEqual(got['harness'], 'pi 1.1.0')
         self.assertEqual([(v['name'], v['usable']) for v in got['vendors']], [('anthropic', False), ('openrouter', True)])
         self.assertEqual(got['vendors'][1]['models'][1], ['~anthropic/claude-fable-latest', None])
@@ -59,7 +59,7 @@ class ReportTest(TestCase):
     def test_the_mood_says_which_agents_have_a_menu_of_their_own(self):
         Mood.objects.create(slug='docs-tests-qa')
         self.post(REPORT)
-        agents = self.client.get('/api/moods/docs-tests-qa/turns/').json()['agents']
+        agents = self.client.get('/api/moods/docs-tests-qa/turns/').json()['emergents']
         self.assertEqual((agents['re']['catalog'], agents['magent']['catalog']), ('pi 1.1.0', None))
 
 
@@ -79,7 +79,7 @@ class PiCatalogTest(TestCase):
 
     def test_the_menus_names_mean_anthropics_models_on_pi(self):
         waker = PiWaker(pi='pi')
-        model_of = lambda m: (lambda c: c[c.index('--model') + 1])(waker.command(None, 'n', 'hi', model=m))
+        model_of = lambda m: (lambda c: c[c.index('--model') + 1])(waker.command(None, 'n', model=m))
         self.assertEqual(model_of('opus'), 'anthropic/claude-opus-5-5')  # never Bedrock's, by fuzzy match
         self.assertEqual(model_of('sonnet'), 'anthropic/claude-sonnet-5-5')
         self.assertEqual(model_of('openrouter/moonshotai/kimi-k3'), 'openrouter/moonshotai/kimi-k3')
@@ -100,6 +100,42 @@ class PiCatalogTest(TestCase):
             ('openrouter', True, [['moonshotai/kimi-k3', 1000000]]),
         ])
 
+    def test_refreshes_the_store_and_sorts_new_models_with_their_maker(self):
+        waker = PiWaker(pi='pi', version='1.5.2')
+        known = json.dumps({'openrouter': [
+            ['~google/gemini-pro-latest', 1048576],
+            ['google/gemini-4-argon', 1048576],
+            ['z-ai/glm-5.3-flash', 1048576],
+        ]})
+        listed = ('provider    model                   context  max-out  thinking  images\n'
+                  'openrouter  google/gemini-4-carbon  1.0M     943.7K   yes       yes\n')
+        calls = []
+
+        def fake_run(cmd, cwd=None):
+            calls.append(cmd)
+            if cmd[0] == 'node':
+                return known
+            if cmd == ['pi', '--list-models']:
+                return listed
+            return ''
+
+        with mock.patch.object(PiWaker, 'package', return_value='/opt/pi'), \
+                mock.patch.object(PiWaker, 'run_quietly', side_effect=fake_run):
+            got = waker.catalog()
+        self.assertLess(calls.index(['pi', 'update', '--models']), calls.index(['pi', '--list-models']))
+        self.assertEqual([m[0] for m in got['vendors'][0]['models']], [
+            '~google/gemini-pro-latest',
+            'google/gemini-4-argon',
+            'google/gemini-4-carbon',
+            'z-ai/glm-5.3-flash',
+        ])
+
+    def test_settings_page_groups_vendor_models_by_maker_and_keeps_slots_apart(self):
+        html = self.client.get('/settings/?embed=1').content.decode()
+        self.assertIn('<optgroup label="', html)
+        self.assertIn("'default:' + (agent || '')", html)
+        self.assertIn("'wide:' + a", html)
+
     def test_nothing_to_say_when_pi_says_nothing(self):
         with mock.patch.object(PiWaker, 'package', return_value=None), \
                 mock.patch.object(PiWaker, 'run_quietly', return_value='No models available.\n'):
@@ -115,7 +151,7 @@ class PiCatalogTest(TestCase):
                 return mock.Mock(status_code=200)
 
         self.assertTrue(MoodAPI('http://ml', http=HTTP, key=KEY).report_models('re', REPORT))
-        self.assertEqual(sent['url'], 'http://ml/api/agents/re/models/')
+        self.assertEqual(sent['url'], 'http://ml/api/emergents/re/models/')  # /api/emergents/... answers too, until the rename's last step
         self.assertEqual(sent['headers'], {'Authorization': f'Bearer {KEY}'})
         self.assertFalse(MoodAPI('http://ml', http=HTTP).report_models('re', REPORT))  # no key, no report
 
@@ -138,7 +174,7 @@ class ModelsOffTest(TestCase):
         from conversations.models import HarnessModels
         re_ = ThinkingEntity.objects.update_or_create(name='re', defaults={'is_biological_human': False})[0]
         self.justin = ThinkingEntity.objects.update_or_create(name='justin', defaults={'is_biological_human': True})[0]
-        HarnessModels.objects.update_or_create(agent=re_, defaults=dict(harness='pi 1.1.0', vendors=[
+        HarnessModels.objects.update_or_create(emergent=re_, defaults=dict(harness='pi 1.1.0', vendors=[
             {'name': 'openrouter', 'usable': True, 'models': [['anthropic/claude-opus-5-5', 1000000],
                                                               ['~anthropic/claude-fable-latest', 1000000],
                                                               ['moonshotai/kimi-k3', 256000]]},
@@ -147,9 +183,9 @@ class ModelsOffTest(TestCase):
     def test_off_through_openrouter_only(self):
         from conversations.services import settings as knobs
         knobs.change('models_off', knobs.clean('models_off', {'openrouter': ['anthropic']}), by=self.justin)
-        got = self.client.get('/api/agents/re/models/').json()['vendors']
+        got = self.client.get('/api/emergents/re/models/').json()['vendors']
         self.assertEqual([[m[0] for m in v['models']] for v in got], [['moonshotai/kimi-k3'], ['claude-opus-5-5']])
-        self.assertEqual(len(self.client.get('/api/agents/re/models/?all=1').json()['vendors'][0]['models']), 3)
+        self.assertEqual(len(self.client.get('/api/emergents/re/models/?all=1').json()['vendors'][0]['models']), 3)
         with self.assertRaises(knobs.Invalid):
             knobs.clean('model', 'openrouter/anthropic/claude-opus-5-5')
         self.assertEqual(knobs.clean('model', 'anthropic/claude-opus-5-5'), 'anthropic/claude-opus-5-5')

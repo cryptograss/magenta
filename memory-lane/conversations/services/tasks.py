@@ -36,7 +36,7 @@ agent as a mention does (views_moods.api_mentions), so its runner wakes it
 there with the filled-in prompt (poller: via 'task'). Refused -- over its
 cap, a blank unfilled -- it is a line too, waking nobody. Two ways in:
 
-    POST /api/agents/<agent>/tasks/<task>/  {"params": {...}, "mood": ...}
+    POST /api/emergents/<emergent>/tasks/<task>/  {"params": {...}, "mood": ...}
         a person, by their enrolled key (mood_auth.key_device)
     manage.py run_due_tasks
         every minute, from cron: each task whose schedule has come round
@@ -267,9 +267,14 @@ def slots(schedule):
 
 
 def head(now, anchors=None):
-    """The chain's height at `now`, from the newest block anchor (eth_blocks, synced every five
-    minutes with the head) and 12-second slots after it; None if the newest is over an hour old."""
+    """The chain's height at `now`: the watcher's, block by block (services/chain_head), while it's feeding
+    us. Else from the newest block anchor (eth_blocks, synced every five minutes with the finalized head)
+    and 12-second slots after it; None if the newest is over an hour old."""
+    from . import chain_head
     from .eth_blocks import SECONDS_PER_SLOT, BlockClock
+    live = chain_head.height_at(now)
+    if live is not None:
+        return live
     clock = BlockClock(anchors)
     if not clock.numbers:
         return None
@@ -306,13 +311,21 @@ def last_slot(schedule, now, block=None):
 
 # --- what it has cost --------------------------------------------------------------
 
-def spent_today(agent, mood, now):
-    """Dollars the agent's turns in this Mood cost over the past day (the runner's turn-result rows)."""
+def spent_today(agent, mood, now, task=None):
+    """Dollars the agent's turns in this Mood cost over the past day (the runner's turn-result rows). With
+    `task`, only the turns that task's own lines woke (the row's `answers`): the cap is the task's, and the
+    Mood's conversation mustn't spend it (magent, #ops 1 Nov: a busy Mood refused every journal for days)."""
     from conversations.models import Message
+    since = now - timedelta(days=1)
     rows = Message.objects.filter(mood=mood, sender_id='system', content__type='turn-result',
-                                  content__agent=agent, created_at__gte=now - timedelta(days=1))
-    return sum(float(c.get('cost_usd') or 0) for c in rows.values_list('content', flat=True)
-               if isinstance(c, dict))
+                                  content__agent=agent, created_at__gte=since)
+    costs = [c for c in rows.values_list('content', flat=True) if isinstance(c, dict)]
+    if task is not None:
+        lines = {str(i) for i in Message.objects.filter(
+            source_file=SOURCE, mood=mood, content__for=agent, content__task=task,
+            created_at__gte=since - timedelta(hours=1)).values_list('id', flat=True)}
+        costs = [c for c in costs if lines & {str(a) for a in c.get('answers') or []}]
+    return sum(float(c.get('cost_usd') or 0) for c in costs)
 
 
 # --- starting it --------------------------------------------------------------------
@@ -334,9 +347,9 @@ def start(task, by, params=None, mood=None, slot=None, now=None):
     try:
         content['text'] = fill(task, params)
         if task.cap is not None:
-            spent = spent_today(task.agent, where, now)
+            spent = spent_today(task.agent, where, now, task=task.name)
             if spent >= task.cap:
-                raise Refused(f"{task.agent} has spent ${spent:.2f} here in the past day; its cap is ${task.cap:.2f}")
+                raise Refused(f"{task.agent}'s {task.name} has spent ${spent:.2f} here in the past day; its cap is ${task.cap:.2f}")
         content['state'] = 'asked'
     except Refused as e:
         content.update(state='refused', reason=str(e))
@@ -417,3 +430,55 @@ def line(c):
     if c.get('state') == 'refused':
         return f"✗ {who} didn't start ({how}): {c.get('reason', '')}"
     return f"▶ {who}, started {how}"
+
+
+# --- the tasks section (/tasks/) ---------------------------------------------
+
+BOARD = 'tasks:board'
+BOARD_FOR = 300   # seconds the board is kept; a task page's change forgets it at once (wiki_hooks.yml: tasks)
+RECENT = 15       # the newest task lines shown
+
+
+def board(now=None, get=None, search=None):
+    """Every emergent's tasks as their pages say, each with its last run, and the newest runs: for the tasks
+    section (Justin, 7 Nov: "another page in that list: Tasks"). Read from the wiki at most every BOARD_FOR
+    seconds; what each did, from the record, every time."""
+    from django.core.cache import cache
+    from conversations.models import Message, ThinkingEntity
+    pages = cache.get(BOARD)
+    if pages is None:
+        pages = []
+        for agent in sorted(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True)):
+            try:
+                names = listed(agent, search=search)
+            except Exception as e:  # noqa: BLE001 -- the wiki down: said, and asked again next time
+                pages.append({'agent': agent, 'name': '', 'error': f'could not list its tasks: {e}'})
+                continue
+            for name in names:
+                row = {'agent': agent, 'name': name, 'page': title(agent, name)}
+                try:
+                    t = read(agent, name, get=get)
+                    row.update(revision=t.revision, editor=t.editor, mood=t.mood, schedule=t.schedule, cap=t.cap,
+                               tools=t.tools, blanks=t.blanks, shared=t.shared)
+                except Refused as e:
+                    row['error'] = str(e)
+                pages.append(row)
+        cache.set(BOARD, pages, BOARD_FOR)
+    lines = Message.objects.filter(source_file=SOURCE).order_by('-created_at')
+    last = {}
+    for m in lines.only('content', 'created_at', 'mood_id')[:500]:
+        c = m.content if isinstance(m.content, dict) else {}
+        last.setdefault((c.get('for'), c.get('task')), m)
+    def run(m):
+        c = m.content if isinstance(m.content, dict) else {}
+        return {'at': m.created_at, 'agent': c.get('for', ''), 'task': c.get('task', ''), 'mood': m.mood_slug,
+                'state': c.get('state', ''), 'reason': c.get('reason', ''), 'by': c.get('by', ''),
+                'slot': c.get('slot', ''), 'id': str(m.id)}
+    rows = [dict(r, last=run(last[(r['agent'], r.get('name'))]) if (r['agent'], r.get('name')) in last else None)
+            for r in pages]
+    return {'tasks': rows, 'recent': [run(m) for m in lines[:RECENT]], 'kept_for': BOARD_FOR}
+
+
+def forget_board():
+    from django.core.cache import cache
+    cache.delete(BOARD)

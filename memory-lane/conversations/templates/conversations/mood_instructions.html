@@ -5,15 +5,8 @@
 <meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{ agent }}'s instructions in {{ mood.title|default:mood.slug }} · magenta</title>
+{% include "conversations/_theme.html" %}
 <style>
-  :root {
-    --bg: #fbfaf7; --panel: #ffffff; --ink: #1f1d1a; --muted: #6b6560;
-    --line: #e6e1d8; --accent: #b8106b; --code: #f3efe8;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #161417; --panel: #1f1c20; --ink: #ece7e1; --muted: #a39b93;
-            --line: #36313a; --accent: #ef5aa6; --code: #29252c; }
-  }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
          font-size: 14.5px; line-height: 1.5; color: var(--ink); background: var(--bg); }
@@ -44,20 +37,20 @@
 <header>
   <a class="brand" href="/moods/{{ mood.slug }}/">magenta</a>
   <a href="/moods/{{ mood.slug }}/">back to {{ mood.title|default:mood.slug }}</a>
-  <a href="/moods/settings/">settings</a>
+  <a href="/settings/">settings</a>
 </header>
 <main>
   <h1>How {{ agent }} is told to be, in {{ mood.title|default:mood.slug }}</h1>
   <p class="lede">What reaches {{ agent }} here, read from the code that sends it, so it can't drift from what's sent.
     Its instructions are changed on PickiPedia, on the pages below; the settings on the
-    <a href="/moods/settings/">settings page</a>; the wording of each wake lives in memory-lane's
+    <a href="/settings/">settings page</a>; the wording of each wake lives in memory-lane's
     <code>poller/mood_poller.py</code>.</p>
 
   <h2>Its instructions</h2>
   <p class="lede">Its system prompt for each turn here, gathered just now as its runner gathers them
     (<code>poller/instructions.py</code>): each page's newest revision by a trusted editor. Every set it was
     actually given is listed, and can be rebuilt and read, at
-    <a href="{{ bundles_url }}">Special:AgentBundles</a>.</p>
+    <a href="{{ bundles_url }}">Special:EmergentBundles</a>.</p>
   {% if instructions %}
   <div class="layers">
     {% for layer in instructions.layers %}

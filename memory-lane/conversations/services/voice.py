@@ -150,34 +150,50 @@ def _direction(body):
 SPOKEN_SYMBOLS = {'▶': 'play', '■': 'stop', '✎': 'the pencil', '⚙': 'the gear', '🎙': 'the microphone',
                   '📌': 'the pin', '⌕': 'search', '＋': 'plus', '✓': '', '✗': '', '✦': '', '⟲': '', '→': 'to',
                   '←': 'from', '≥': 'at least', '≤': 'at most', '≈': 'about', '×': 'times', '…': '...'}
-_MOOD_LINK = re.compile(r'(?:https?://\S+?)?/moods/([\w-]+)/#m-[0-9a-f-]{36}', re.I)
+_MOOD_LINK = re.compile(r'(?:https?://\S+?)?/moods/([\w.-]+)/#m-[0-9a-f-]{36}', re.I)
 _UUID = re.compile(r'(?:#m-)?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', re.I)
 _HASH = re.compile(r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b', re.I)  # commits, digests
 _LONG_TOKEN = re.compile(r'(?<!\S)[^\s]{33,}(?!\S)')  # keys, base64, anything nobody would read out
 _PATH = re.compile(r'(?<![\w/.:])(?:~|\.{1,2})?(?:/?[\w.-]+/){1,}([\w.-]+)')  # a path: its last part
 
 
-def _spoken_link(match):
-    from urllib.parse import urlparse
-    host = urlparse(match.group(0)).netloc.lower().removeprefix('www.')
-    return f' a link to {host} ' if host else ' a link '
+# What's named rather than read ("a hash", "a link to github.com"): an aside, said by the narrator, not by whoever
+# wrote it (Justin, 9 Nov). plain(..., asides=True) marks each; pieces() gives each a piece of its own.
+ASIDE_OPEN, ASIDE_CLOSE = '\ue000', '\ue001'
+_ASIDE = re.compile(f'{ASIDE_OPEN}([^{ASIDE_CLOSE}]*){ASIDE_CLOSE}')
 
 
-def plain(text):
+_TAG = re.compile(r'<(?:merge|deploy|tools|react|wait|take|silent)\b[^<>]*/>', re.I)  # an ask or a gesture
+
+
+def unmarked(text):
+    """`text` with its asides as plain words."""
+    return _ASIDE.sub(r'\1', text or '')
+
+
+def plain(text, asides=False):
     """A message as it would be read out: markdown taken away; code, links, ids,
-    hashes and paths named rather than spelled; the page's symbols said in words."""
-    text = re.sub(r'```.*?```', ' (some code) ', text or '', flags=re.S)
+    hashes and paths named rather than spelled; the page's symbols said in words.
+    With `asides`, what's named is marked as the narrator's (ASIDE_OPEN ... ASIDE_CLOSE)."""
+    def named(words):
+        return f' {ASIDE_OPEN}{words}{ASIDE_CLOSE} ' if asides else f' {words} '
+
+    def _spoken_link(match):
+        from urllib.parse import urlparse
+        host = urlparse(match.group(0)).netloc.lower().removeprefix('www.')
+        return named(f'a link to {host}' if host else 'a link')
+    text = re.sub(r'```.*?```', named('(some code)'), text or '', flags=re.S)
     text = re.sub(r'!\[[^\]]*\]\([^)]*\)', ' ', text)               # images
     text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', text)             # links: their words
-    text = _MOOD_LINK.sub(r' a message in \1 ', text)
+    text = _MOOD_LINK.sub(lambda m: named(f'a message in {m.group(1)}'), text)
     text = re.sub(r'https?://[^\s)>\]]+', _spoken_link, text)
-    text = _UUID.sub(lambda m: ' a message link ' if m.group(0).startswith('#m-') else ' an ID ', text)
+    text = _UUID.sub(lambda m: named('a message link' if m.group(0).startswith('#m-') else 'an ID'), text)
     text = re.sub(r'`([^`]*)`', lambda m: re.sub(r'(?<!\[)\[([^\[\]\n]+)\](?!\])', r'\1', m.group(1)), text)
-    text = _HASH.sub(' a hash ', text)
+    text = _HASH.sub(named('a hash'), text)
     text = _PATH.sub(lambda m: m.group(1), text)
-    text = _LONG_TOKEN.sub(' a long string ', text)
+    text = _LONG_TOKEN.sub(named('a long string'), text)
     text = re.sub(r'(?<![\w&])#(\d+)\b', r'number \1', text)             # #69: "number 69", not "hashtag"
-    text = re.sub(r'(?<![\w&/#])#([A-Za-z][\w-]*)', lambda m: f' {said_mood(m.group(1))} ', text)  # a Mood: "pound general"
+    text = re.sub(r'(?<![\w&/#.])#([A-Za-z][\w-]*(?:\.[A-Za-z0-9][\w-]*)*)', lambda m: f' {said_mood(m.group(1))} ', text)  # a Mood: "pound general"
     for symbol, words in SPOKEN_SYMBOLS.items():
         text = text.replace(symbol, f' {words} ' if words else ' ')
     text = re.sub(r'^\s{0,3}#{1,6}\s*', '', text, flags=re.M)        # headings
@@ -339,7 +355,7 @@ def chosen_voices():
     'speaker_voice' setting), and the narrator's ('narrator_voice')."""
     from conversations.models import Setting
     from conversations.services import settings as knobs
-    rows = Setting.objects.filter(key='speaker_voice', mood=None, agent__isnull=False)
+    rows = Setting.objects.filter(key='speaker_voice', mood=None, emergent__isnull=False)
     chosen = {agent: row.value for (_, agent, _), row in knobs.latest(rows).items() if row.value}
     if knobs.global_value('narrator_voice'):
         chosen[NARRATOR] = knobs.global_value('narrator_voice')
@@ -384,8 +400,8 @@ def spoken_name(name):
 
 
 def said_mood(slug):
-    """A Mood as it's said: #magenta-interface is "pound magenta interface"."""
-    return 'pound ' + (slug or '').replace('-', ' ').replace('_', ' ')
+    """A Mood as it's said: #magenta-interface is "pound magenta interface"; #interfaces.threads, "pound interfaces dot threads"."""
+    return 'pound ' + (slug or '').replace('.', ' dot ').replace('-', ' ').replace('_', ' ')
 
 
 def _where(mood):
@@ -411,12 +427,13 @@ def intro(message, by, where=False, http=requests):
 
 def narrate_thinking(mood, agent, by, where=False, still=None, waiting='', waiting_to='', http=requests):
     """The URL of the narrator saying `agent` has started work ("Magent is
-    thinking." -- with `where`, the Mood first: "Pound magenta interface. ..."). With `still`, (minutes, steps):
-    that it's still at it, a minute or more on, and how far (Justin, 22 Oct: "are they still thinking?").
+    thinking." -- with `where`, the Mood first: "Pound magenta interface. ..."). With `still`, (blocks, steps):
+    that it's still at it, a minute or more on, and how far (Justin, 22 Oct: "are they still thinking?"), in
+    blocks since it began (Justin, 17 Nov).
     Made once per wording, and kept."""
     if still:
-        minutes, steps = still
-        how = [f"{minutes} minute{'s' if minutes != 1 else ''} in"]
+        blocks, steps = still
+        how = [f"{blocks} block{'s' if blocks != 1 else ''} in"]
         if steps:
             how.append(f"{steps} step{'s' if steps != 1 else ''} so far")
         script = (_where(mood) if where else '') + f"{spoken_name(agent)} is still thinking: {', '.join(how)}."
@@ -446,6 +463,26 @@ def narrate_switch(mood, by, found=True, already=False, listeners=(), http=reque
                    http, narrated='switch')
 
 
+def narrate_read(mood, by, back, only, found=True, http=requests, blocks=None, quiet=False):
+    """The URL of the narrator saying where reading aloud starts, asked by voice ("Reading from two messages
+    back in pound general, then every Mood."; "Reading every Mood from 300 blocks back."), or that the Mood
+    wasn't caught. `quiet`: nothing's been said there since. Made once per wording, and kept."""
+    where = said_mood(mood.slug)
+    if not found:
+        script = f"I didn't catch which Mood to read. Still in {where}."
+    elif blocks:
+        script = (f"Reading {where} from {blocks:,} blocks back, only there." if only
+                  else f"Reading every Mood from {blocks:,} blocks back.")
+        if quiet:
+            script += " Nothing said since; reading as it comes."
+    else:
+        words = {1: 'the last message', 2: 'two messages back', 3: 'three messages back'}
+        start = words.get(back, f'{back} messages back')
+        script = f"Reading from {start} in {where}" + (', only there.' if only else ', then every Mood.')
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='read')
+
+
 DEPLOY_SAID = {'finished': '{server} redeployed{who}.', 'failed': "{server}'s redeploy failed{who}."}
 
 
@@ -469,13 +506,22 @@ def script_for(text, part=0):
     """(what to say, voice name, settings) for a message's text: its `part`th
     voice block, or, with none, the message as written."""
     from .handoff import split as split_handoffs
+    from .mood_view import trailing_asks
     rest, directions = split_voices(text)
     rest, _ = split_handoffs(rest)  # what went to another Mood isn't read out here
     if directions:
         direction = directions[min(max(part, 0), len(directions) - 1)]
         if direction['script']:
             return direction['script'][:MAX_SCRIPT_CHARS], direction['voice'], direction['settings']
-    return plain(rest)[:MAX_SCRIPT_CHARS], '', {}
+    # Its asks (<merge to="..."/>), as the page shows them: "requested a merge for ...", the narrator's. Read as a
+    # tag, ElevenLabs said none of it but its words were counted, so the page took the piece for a fast one and
+    # slowed it (Justin, 9 Nov: "the message after that read slowly"; heard at 0.92x, its pace taken as 240).
+    rest, asks = trailing_asks(rest)
+    said = _TAG.sub(' ', rest)  # any other, mid-message: not read
+    for ask in asks:
+        reason = re.sub(r'(\w)#(\d+)', r'\1 number \2', ask['reason'])  # magenta#455: "magenta number 455"
+        said += f"\n\n{ASIDE_OPEN}{plain(reason)}{ASIDE_CLOSE}"
+    return plain(said, asides=True)[:MAX_SCRIPT_CHARS], '', {}
 
 
 def _cut(text, limit):
@@ -524,7 +570,27 @@ def pieces(script):
             paragraphs.insert(0, rest)
     if current:
         out.append(current)
+    return [p for piece in out for p in _with_asides(piece)]
+
+
+def _with_asides(piece):
+    """A piece, its asides each a piece of their own (the narrator's: aside()); what's between them that has no
+    words to say -- a comma, a full stop -- goes. Asides side by side are one."""
+    out = []
+    for i, chunk in enumerate(_ASIDE.split(piece)):
+        if i % 2:
+            if out and aside(out[-1]):
+                out[-1] = out[-1][:-1] + ', ' + chunk + ASIDE_CLOSE
+            else:
+                out.append(ASIDE_OPEN + chunk + ASIDE_CLOSE)
+        elif re.search(r'\w', chunk):  # an aside a cut split in two (_cut) is read as their words, unmarked
+            out.append(re.sub(r'^[\s,;:.]+', '', chunk.replace(ASIDE_OPEN, '').replace(ASIDE_CLOSE, '')).strip())
     return out
+
+
+def aside(piece):
+    """True if `piece` is an aside, said by the narrator."""
+    return piece.startswith(ASIDE_OPEN) and piece.endswith(ASIDE_CLOSE)
 
 
 def speak(message, by, http=requests, part=0, piece=0):
@@ -539,6 +605,22 @@ def _whose(name):
     return 'agent' if ThinkingEntity.objects.filter(name=name, is_biological_human=False).exists() else 'person'
 
 
+# A tag the voice performs rather than says ([sighs], [whispers]): a script of nothing else says nothing.
+AUDIO_TAG = re.compile(r'\[[^\]\n]*\]')
+
+
+NOTHING_TO_SAY = 'nothing in that message to read aloud'
+
+
+def has_words(message, part=0):
+    """Whether `message` (its `part`th voice block) has anything to say aloud. A picture alone, or words
+    only inside [brackets], has none: asked for, the narrator said "Magent, with tools, says:" and then
+    nothing, again on every retry (Justin, 8 Nov)."""
+    from conversations.services.mood_view import prose
+    script, _, _ = script_for(prose(message.content), part)
+    return any(AUDIO_TAG.sub('', p).strip() for p in pieces(script))
+
+
 def speak_piece(message, by, http=requests, part=0, piece=0):
     """{'url', 'pieces'}: the `piece`th piece of `message` read aloud, and how many
     there are. Made once and kept; made knowing the pieces before it, if they
@@ -546,8 +628,8 @@ def speak_piece(message, by, http=requests, part=0, piece=0):
     from conversations.services.mood_view import prose
     script, voice_name, voice_settings = script_for(prose(message.content), part)
     parts = pieces(script)
-    if not parts:
-        raise VoiceError('nothing in that message to read aloud', status=400)
+    if not any(AUDIO_TAG.sub('', p).strip() for p in parts):
+        raise VoiceError(NOTHING_TO_SAY, status=400)
     piece = min(max(piece, 0), len(parts) - 1)
     # A voice its writer named; else the writer's own.
     voice_id = voice_id_for(voice_name, http) if voice_name else voice_of(message.sender_id, http)
@@ -558,7 +640,13 @@ def speak_piece(message, by, http=requests, part=0, piece=0):
             names = {'similarity': 'similarity_boost'}
             body['voice_settings'] = {names.get(k, k): v for k, v in voice_settings.items()}
         return body
-    before = [_request_id(_key(voice_id, _said(body_for(text)))) for text in parts[max(0, piece - 3):piece]]
+    if aside(parts[piece]):  # "a hash", "a link to github.com": the narrator's, as an intro is (Justin, 9 Nov)
+        words = unmarked(parts[piece])
+        url = _spoken(message.mood, by, voice_of(NARRATOR, http), {'text': words, 'model_id': TTS_MODEL}, words,
+                      http, message=str(message.id), piece=piece, narrated='aside')
+        return {'url': url, 'pieces': len(parts)}
+    theirs = [text for text in parts[:piece] if not aside(text)][-3:]  # stitched onto their own voice's pieces
+    before = [_request_id(_key(voice_id, _said(body_for(text)))) for text in theirs]
     stitch = {'previous_request_ids': [r for r in before if r]} if any(before) else {}
     url = _spoken(message.mood, by, voice_id, body_for(parts[piece]), parts[piece], http, extra=stitch,
                   who=_whose(message.sender_id), message=str(message.id), **({'piece': piece} if piece else {}))
@@ -667,8 +755,9 @@ def keyterms():
               for kind in ('emergent', 'agent')]  # either, as people say it (emergent since 25 Oct)
     moods = [t for t in Mood.objects.values_list('title', flat=True) if t and len(t) <= 50]
     seen, out = set(), []
+    from . import voice_aliases
     from .voice_words import words
-    for term in words()['keyterms'] + names + moods:
+    for term in words()['keyterms'] + voice_aliases.keyterms() + names + moods:
         if term and term.lower() not in seen and len(term) <= 50:
             seen.add(term.lower())
             out.append(term)
@@ -709,7 +798,8 @@ def hear(data, mime, mood, by, http=requests, sha='', budget_minutes=10):
 HEARD_FOR = 86400       # seconds a memo's words are kept, waiting for it to be sent
 HEARING_FOR = 300       # seconds one transcription may take before another may try
 WAIT_TO_POST = 240      # seconds a sent memo waits for its words before going without
-_MEMO = re.compile(r'🎙 \[voice memo[^\]]*\]\(/(?:moods|motions)/media/([0-9a-f]{64})\.[a-z0-9]+\)')
+# 🎙 [voice memo · 0:12](...) as recorded here, or 🎙 [audio · take-3.mp3](...) as uploaded and asked to be heard.
+_MEMO = re.compile(r'🎙 \[(?:voice memo|audio)[^\]]*\]\(/(?:moods|motions)/media/([0-9a-f]{64})\.[a-z0-9]+\)')
 
 
 def _in_background(fn, *args):
@@ -807,17 +897,39 @@ def not_heard(text):
     return match.group(1) if match and _NOT_HEARD.match(text, match.end()) else None
 
 
+def untranscribed(text):
+    """The sha of audio in `text` that has no words under it, or None (Justin, #interfaces, 28 Nov
+    2026: "put it on all audio that hasn't yet been transcribed"). Two kinds have none: a memo whose
+    words were asked for and refused ("(not transcribed: ...)"), and audio posted as it was, which is
+    what an uploaded file is (api_memo?hear=no) unless its sender asked for words before sending.
+
+    Audio posted with words beside it is left alone: a transcript is prose under the link, and so is
+    anything its sender typed there, and nothing in the text tells one from the other. One link to a
+    message, too -- the words go under the link they are of, and with two there is no saying which.
+    """
+    text = text or ''
+    sha = not_heard(text)
+    if sha:
+        return sha
+    found = _MEMO.findall(text)
+    return found[0] if len(found) == 1 and not _MEMO.sub('', text).strip() else None
+
+
 def hear_again(message, by, mentionable, aliases=None):
-    """A memo posted without its words (ElevenLabs out of credit, say: Justin, 20 Oct), heard again in
-    the background; when its words come, they take the place of the "(not transcribed: ...)", as an
-    edit by its author (services/retract.edit). An edit wakes nobody: a name said in it is an @mention
-    on the page, but an agent it names isn't woken by it."""
+    """Audio posted without its words, transcribed in the background; when its words come they go
+    under the link, in the place of the "(not transcribed: ...)" where there is one, as an edit by its
+    author (services/retract.edit). An edit wakes nobody: a name said in it is an @mention on the
+    page, but an agent it names isn't woken by it.
+
+    For a memo whose words were refused (ElevenLabs out of credit: Justin, 20 Oct) and, since 28 Nov
+    2026, for a file posted as it was (untranscribed): "I uploaded audio ... I don't see Write in its
+    words" -- that button is under the box, and goes with the send."""
     from django.core.cache import cache
     from conversations.models import Media
     from .mood_view import prose
-    sha = not_heard(prose(message.content))
+    sha = untranscribed(prose(message.content))
     if sha is None:
-        raise VoiceError('this has no memo waiting for its words', status=400)
+        raise VoiceError('this has no audio waiting for its words', status=400)
     if not Media.objects.filter(sha256=sha).exists():
         raise VoiceError('the recording itself is gone', status=404)
     if not cache.add(f'memo:again:{message.id}', 1, HEARING_FOR):
@@ -838,9 +950,14 @@ def _hear_again(message_id, sha, by, mentionable, aliases):
         if not words:
             raise VoiceError('no words heard')
         text = prose(message.content)
-        if not_heard(text) != sha:
+        if untranscribed(text) != sha:
             raise VoiceError('the message changed meanwhile')
-        retract.edit(message, _NOT_HEARD.sub(lambda _: '\n\n' + words, text, count=1), by)
+        if _NOT_HEARD.search(text):
+            said_now = _NOT_HEARD.sub(lambda _: '\n\n' + words, text, count=1)
+        else:                                   # posted as it was: the words go under its link
+            at = _MEMO.search(text).end()
+            said_now = text[:at] + '\n\n' + words + text[at:]
+        retract.edit(message, said_now, by)
         said = {'done': True}
     except (VoiceError, retract.Refused) as e:
         said = {'error': str(e)}
@@ -879,8 +996,17 @@ def spoken_mentions(text, mentionable, aliases=None):
     `aliases`: {lowercased other name (a PickiPedia name): name here}."""
     names = {n.lower(): n.lower() for n in mentionable}
     names.update({k.lower(): v.lower() for k, v in (aliases or {}).items() if v.lower() in names})
+    from . import voice_aliases
     from .voice_words import words
+    for k, v in voice_aliases.aliases().items():
+        if v.lower() in names and k.lower() not in names:
+            names[k.lower()] = v.lower()
     names.update({k: v for k, v in words()['heard_as'].items() if v in names and k not in names})
+    colour_stems = {c[:-1] for c in COLOURS}
+    for k, v in list(names.items()):
+        if k not in colour_stems:
+            for variant in voice_aliases.initial_variants(k):
+                names.setdefault(variant, v)
     if not names or not text:
         return text
     # "the red emergent" or "the red agent" (or without "the") is re: said by its colour. Then "at the red agent" is "at re", which

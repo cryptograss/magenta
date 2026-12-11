@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ramp · magenta</title>
+{% include "conversations/_theme.html" %}
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--bg); }
+  main { max-width: 1100px; margin: 0 auto; padding: 18px 16px 60px; }
+  h1 { font-size: 20px; margin: 4px 0 4px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; }
+  .lede { color: var(--muted); margin: 0 0 14px; font-size: 13px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; background: var(--code); padding: 1px 4px; border-radius: 3px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  th, td { text-align: left; padding: 6px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); border-top: 0; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); }
+  tr.failed td { color: var(--err); }
+  .via { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+  .via.push { color: var(--ok); border-color: var(--ok); }
+  .push { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 13px; }
+  .push .no { color: var(--warn); }
+  .push .bad { color: var(--err); }
+  header { display: flex; align-items: center; gap: 14px; padding: 8px 18px; border-bottom: 1px solid var(--line);
+           background: var(--panel); flex-wrap: wrap; }
+  header .brand { font-weight: 700; color: var(--accent); text-decoration: none; }
+  header nav { display: flex; gap: 12px; font-size: 13px; }
+  header nav a { color: var(--muted); text-decoration: none; }
+  header nav a:hover, header nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+  .state { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+  .state.asked { color: var(--ok); border-color: var(--ok); }
+  .state.refused { color: var(--warn); border-color: var(--warn); }
+  tr.broken td { color: var(--err); }
+  .why { color: var(--muted); font-size: 12px; }
+  .temp { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
+  .temp.hot { background: #e0452b; } .temp.warm { background: #e8a33a; } .temp.cool { background: #4a90c8; }
+  .temp.cold { background: transparent; border: 1px solid var(--muted); }
+  .work .title { color: var(--ink); font-weight: 600; }
+  .work a.title:hover { color: var(--accent); }
+  .work .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .work a.see { font-size: 12px; padding: 1px 9px; border-radius: 4px; border: 1px solid var(--ink); color: var(--ink); }
+  .work a.see:hover { background: var(--hover); text-decoration: none; }
+  .work .ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .work .branch { color: var(--muted); font-size: 12px; }
+  .size .add { color: var(--ok); } .size .rm { color: var(--err); }
+  .state.draft { color: var(--muted); } .state.pushed { color: var(--accent); border-color: var(--accent); }
+  .state.merged { color: #8250df; border-color: #8250df; }
+  .asks { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; padding: 1px 6px; border-radius: 4px;
+          border: 1px solid var(--ok); color: var(--ok); vertical-align: 1px; }
+  .askdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--who); }
+  .askdot:hover { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--who); }
+  .work .gh { font-size: 11px; color: var(--muted); }
+  tr.merged td { opacity: .65; }
+  .ment { display: block; font-size: 12px; white-space: nowrap; }
+  th button.sort { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0;
+                   padding: 0; cursor: pointer; border-bottom: 1px dotted currentColor; }
+  th button.sort:hover, th button.sort[aria-pressed="true"] { color: var(--ink); }
+  th button.sort[aria-pressed="true"]::after { content: ' ▾'; }
+  th button.sort[aria-pressed="true"].up::after { content: ' ▴'; }
+  /* Who's on it (Justin, 9 Nov, #ramp): a button each; pressed once, only theirs; twice, theirs hidden. */
+  .moodfilter { font-size: 12.5px; color: var(--muted); margin: 0 0 8px; }
+  .moodfilter b { color: var(--accent); }
+  a[data-filter-mood].on { font-weight: 700; color: var(--accent); }
+  .moodfilter button { font: inherit; background: none; border: 1px solid var(--line); border-radius: 12px; padding: 1px 9px; color: var(--muted); cursor: pointer; }
+  .people { font-size: 12.5px; color: var(--muted); margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+  .people button { font: inherit; background: none; border: 1px solid var(--line); border-radius: 12px; padding: 1px 9px;
+                   color: var(--muted); cursor: pointer; }
+  .people button .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--who); margin-right: 4px; }
+  .people button small { opacity: .7; margin-left: 3px; }
+  .people button[data-state="in"] { color: var(--ink); border-color: var(--accent); background: var(--accent-soft); }
+  .people button[data-state="in"]::before { content: '✓ '; }
+  .people button[data-state="out"] { text-decoration: line-through; opacity: .55; }
+  .people .clear[hidden], .people .count:empty { display: none; }
+  #open tr[hidden] { display: none; }
+  pre.log { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+            font-size: 12px; overflow-x: auto; white-space: pre; margin: 0; }
+  .err { color: var(--err); }
+  a.said { opacity: .7; font-style: italic; }
+  .tests { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line);
+           color: var(--muted); text-decoration: none; }
+  .tests.passed { color: var(--ok); border-color: var(--ok); }
+  .tests.failed { color: var(--err); border-color: var(--err); }
+  .tests.testing { color: var(--warn); border-color: var(--warn); }
+  /* Conflicts (services/ramp.clashes; Skyler and Justin, 10 Nov): with its base, and with another open candidate. */
+  .clash { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--warn);
+           color: var(--warn); cursor: help; }
+  .clash.base { border-color: var(--err); color: var(--err); }
+  button.merge { font: inherit; font-size: 12px; padding: 1px 9px; border-radius: 4px; cursor: pointer;
+                 border: 1px solid var(--accent); background: none; color: var(--accent); }
+  button.merge:hover { background: var(--accent-soft); }
+  .talk { font: inherit; font-size: 12px; padding: 0 7px; border-radius: 4px; border: 1px solid var(--line); background: none;
+          color: var(--muted); cursor: pointer; text-decoration: none; }
+  a.talk:hover, button.talk:hover { color: var(--ink); border-color: var(--accent); text-decoration: none; }
+</style>
+{% if embed %}<!-- Inside the one page (views_settings.section): its bar is that page's; a link here into magenta
+     goes there, which opens it without loading anything again. -->
+<style>body > header { display: none; }</style>
+<script>
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || a.target === '_blank') return;
+    const to = new URL(a.href, location.href);
+    if (to.origin !== location.origin) { a.target = '_top'; return; }
+    if (to.pathname === location.pathname && to.hash) return;  // within this page
+    e.preventDefault();
+    parent.postMessage({ magentaGo: to.pathname + to.search + to.hash }, location.origin);
+  });
+</script>{% endif %}
+</head>
+<body>
+<header>
+  <a class="brand" href="/moods/">magenta</a>
+  <nav>
+    <a href="/status/">status</a>
+    <a href="/tidings/">tidings</a>
+    <a href="/polls/">polls</a>
+    <a href="/prompts/">prompts</a>
+    <a href="/todo/">todo</a>
+    <a href="/deploys/">deploys</a>
+    <a href="/ramp/" aria-current="page">ramp</a>
+    <a href="/tasks/">tasks</a>
+    <a href="/journals/">journals</a>
+    <a href="/verify/">bundles</a>
+    <a href="/hooks/">wiki hooks</a>
+    <a href="/traffic/">stats</a>
+    <a href="/settings/">settings</a>
+  </nav>
+</header>
+<main>
+  <h1>The ramp</h1>
+  <p class="lede">Every candidate branch open across our repositories: each branch pushed to githouse for merging, with
+    or without a pull request (GitHub's page for it); the last {{ board.merged|length }} merged. Who worked on it and where come
+    from the foot of its description, by way of its
+    <a href="https://pickipedia.xyz/wiki/Category:Pull_requests" target="_blank" rel="noopener">card</a>; heads, sizes and
+    merges from githouse's copy; mentions and 🪢 asks from the record. The dot is its temperature: the last push or
+    mention, within a day, three, two weeks, or longer. A 👍 is a person saying "I like this" of the head commit: it
+    merges nothing, and once the branch moves it shows as on an older commit.
+    <a href="https://pickipedia.xyz/wiki/Cryptograss:Moods/ramp/Plan" target="_blank" rel="noopener">The plan</a>.</p>
+  {% if board.error %}<p class="err">{{ board.error }}</p>{% endif %}
+  {% if board.mentions_missing %}<p class="why">Reading the record for where each was mentioned: "last said" fills in within a minute.</p>{% endif %}
+
+  <h2>Open candidate branches</h2>
+  <p class="moodfilter" hidden>Only candidates from <b></b>, open and merged: <span class="count"></span> <button type="button" class="clear">every Mood</button></p>
+  {% if everyone %}<p class="people" title="Click: only theirs. Again: theirs hidden. Again: everyone.">Who:
+    {% for p in everyone %}<button type="button" data-person="{{ p.name }}" data-state="">{% if p.colour %}<span class="dot" style="--who: {{ p.colour }}"></span>{% endif %}{{ p.name }}<small>{{ p.count }}</small></button>{% endfor %}
+    <span class="count"></span><button type="button" class="clear" hidden>everyone</button></p>{% endif %}
+  <table id="open">
+    {% comment %}Its heads sort it (Justin, 9 Nov, #ramp): the dot by last activity (as it opens), where by Mood, pushed and
+       last said by when; pressed again, the other way.{% endcomment %}
+    <thead><tr><th><button type="button" class="sort" data-sort="active" aria-pressed="true" title="Sort by last activity">●</button></th><th>candidate</th><th>who</th>
+      <th><button type="button" class="sort" data-sort="mood" aria-pressed="false" title="Sort by Mood, A to Z; each Mood's newest first">where</button></th><th>size</th>
+      <th><button type="button" class="sort" data-sort="pushed" aria-pressed="false" title="Sort by last push">pushed</button></th>
+      <th><button type="button" class="sort" data-sort="mentioned" aria-pressed="false" title="Sort by last mention">last said</button></th><th>deploy</th></tr></thead>
+    <tbody>
+    {% for i in open %}
+    <tr class="{{ i.state }}" data-active="{{ i.active|date:'U'|default:0 }}" data-pushed="{{ i.pushed|date:'U'|default:0 }}"
+        data-mentioned="{% if i.mentions %}{{ i.mentions.0.at|date:'U' }}{% else %}0{% endif %}"
+        data-mood="{{ i.where.0|default:'' }}" data-moods="{{ i.where|join:' ' }}" data-people="{{ i.people|join:' ' }}">
+      <td><span class="temp {{ i.temperature }}" title="{{ i.temperature }}{% if i.active %}: {{ i.active|timesince }} ago{% endif %}"></span></td>
+      <td class="work">
+        {% comment %}Every candidate is named and linked the same way, pull request or not (Justin, 9 Nov, #ramp: "convert all the
+           existing PRs to branch candidates, and link to them"): its title goes to its page here; its name is
+           repo:branch; a pull request is only a small link to GitHub's page for it.{% endcomment %}
+        {% if i.branch and i.state != 'merged' and i.page or i.branch and i.state != 'merged' and can_thumb %}<a class="title" href="/ramp/{{ i.repo|urlencode:'' }}/{{ i.branch|urlencode }}/" title="Its page: what it changes, its commits, what's been said">{{ i.title|default:i.branch }}</a>{% elif i.url %}<a class="title" href="{{ i.url }}" target="_blank" rel="noopener">{{ i.title|default:i.branch }}</a>{% else %}<span class="title">{{ i.title|default:i.branch }}</span>{% endif %}
+        {% if i.state != 'open' and i.state != 'pushed' %}<span class="state {{ i.state }}"{% if i.state == 'merged' %} title="githouse has it merged; its card hasn't caught up"{% endif %}>{{ i.state }}</span>{% endif %}
+        {% if i.tests %}<a class="tests {{ i.tests.state|slugify }}" href="{{ i.tests.url }}console" target="_blank" rel="noopener" title="branch-tests #{{ i.tests.number }} on Jenkins, for this head">{% if i.tests.state == 'passed' %}✓ tests{% elif i.tests.state == 'failed' %}✗ tests{% elif i.tests.state == 'testing' %}… testing{% else %}{{ i.tests.state }}{% endif %}</a>{% endif %}
+        {% if i.conflicts %}<span class="clash base" title="Merging it into {{ i.base|default:'its base' }} as githouse has it now conflicts in: {{ i.conflicts|join:', ' }}. Its author merges or rebases onto it first.">⚠ conflicts with {{ i.base|default:'its base' }}</span>{% endif %}
+        {% for c in i.clashes %}<span class="clash" title="If both merged, {{ c.ref }}{% if c.branch %} ({{ c.branch }}){% endif %} would conflict with this in: {{ c.files|join:', ' }}. Whichever merges second rebases.">⇄ {{ c.ref }}</span>{% endfor %}
+        {% include "conversations/_asks.html" with w=i %}
+        {% include "conversations/_thumb.html" with w=i %}
+        <br><span class="ref">{{ i.repo }}:{{ i.branch|default:"?" }}</span>{% if i.base %}<span class="branch"> → {{ i.base }}</span>{% endif %}{% if i.number %} <a class="gh" href="{{ i.url }}" target="_blank" rel="noopener" title="GitHub's pull request page for it">PR #{{ i.number }} ↗</a>{% endif %}
+        {% if i.branch and i.state != 'merged' %}<div class="acts">
+          {% if i.page or can_thumb %}<a class="see" href="/ramp/{{ i.repo|urlencode:'' }}/{{ i.branch|urlencode }}/#diff" title="Every file it changes, each diff open">± See the diff</a>{% elif i.url %}<a class="see" href="{{ i.url }}/files" target="_blank" rel="noopener" title="On GitHub">± See the diff ↗</a>{% endif %}
+          {% if i.page or can_thumb %}<a class="talk" href="/ramp/{{ i.repo|urlencode:'' }}/{{ i.branch|urlencode }}/" title="Its page: what it changes, its commits, what's been said">💬 {% if i.page %}{{ i.page.comments }}{% else %}talk{% endif %}</a>{% endif %}
+          {% if can_merge %}<button type="button" class="merge" data-repo="{{ i.repo }}" data-branch="{{ i.branch }}"{% if i.number %} data-number="{{ i.number }}"{% endif %} title="Look at what it brings, then merge it, as you">Merge…</button>{% endif %}
+        </div>{% endif %}
+      </td>
+      <td>{{ i.worked_on_by|default:i.author }}</td>
+      <td>{% for m in i.where %}<a href="/moods/{{ m }}/" data-filter-mood="{{ m }}"{% if not i.moods %} class="said" title="not on its card: where it was said; click: only this Mood's"{% else %} title="Only this Mood's candidates (ctrl-click: open the Mood)"{% endif %}>#{{ m }}</a>{% if not forloop.last %} {% endif %}{% endfor %}</td>
+      <td class="num size">{% if i.size %}<span class="add">+{{ i.size.added }}</span> <span class="rm">−{{ i.size.removed }}</span><br>{{ i.size.commits }} commit{{ i.size.commits|pluralize }}{% elif not i.held %}<span title="githouse doesn't copy this repository">—</span>{% endif %}</td>
+      <td class="num">{% if i.pushed_ago is not None %}<span title="block {{ i.pushed_block }}, {{ i.pushed|date:"j M H:i" }}Z">{% if i.pushed_ago %}{{ i.pushed_ago_said }} block{{ i.pushed_ago|pluralize }} ago{% else %}this block{% endif %}</span>{% elif i.pushed %}{{ i.pushed|date:"j M H:i" }}Z{% endif %}</td>
+      <td>{% for m in i.mentions %}<a class="ment" href="/moods/{{ m.mood }}/#m-{{ m.id }}">#{{ m.mood }} · {{ m.who }} · {{ m.at|date:"j M H:i" }}Z</a>{% empty %}<span class="why" title="not said in any Mood in 60 days">—</span>{% endfor %}</td>
+      <td class="why">{{ i.deploy }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="8">No candidate branches open.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  {% if promotions %}
+  <h2 id="promote">main and production</h2>
+  <p class="lede">Machines run <code>production</code>; <code>main</code> is the primary branch, never force-pushed, brought up to <code>production</code> by a person when things are stable (Justin, 11 Nov). Promoting is a fast-forward, or, where <code>main</code> has commits of its own, a merge that keeps them in its history and takes <code>production</code>'s files.</p>
+  <table id="promotions">
+    <tr><th>repository</th><th>production</th><th>main</th><th>main is behind</th><th></th></tr>
+    {% for p in promotions %}
+    <tr data-repo="{{ p.repo }}">
+      <td class="ref">{{ p.repo }}</td>
+      <td class="ref" title="{{ p.production }}">{{ p.production|slice:':8' }}</td>
+      <td class="ref" title="{{ p.main }}">{{ p.main|slice:':8' }}{% if p.main_at %} <span class="why">{{ p.main_at|date:"j M Y" }}</span>{% endif %}</td>
+      <td class="num">{% if p.behind %}{{ p.behind }} commit{{ p.behind|pluralize }}{% if p.own %} <span class="why" title="main's own commits, which production hasn't: kept in main's history by the promotion">(+{{ p.own }} its own)</span>{% endif %}{% else %}<span class="state merged">level</span>{% endif %}</td>
+      <td>{% if can_merge and p.behind %}<button type="button" class="merge promote" data-repo="{{ p.repo }}" data-branch="production" title="Bring main up to production at {{ p.production|slice:':12' }}: a signed order githouse carries out">Promote…</button>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  <h2>Merged lately</h2>
+  <table id="merged">
+    <tr><th>candidate</th><th>who</th><th>where</th><th>merged</th><th>deploy</th><th>live on</th></tr>
+    {% for m in board.merged %}
+    <tr data-moods="{{ m.moods|join:' ' }}">
+      <td class="work">{% if m.page %}<a class="title" href="/ramp/{{ m.repo|urlencode:'' }}/{{ m.branch|urlencode }}/" title="Its page: what it changed, its commits, what was said">{{ m.title }}</a>{% else %}<span class="title">{{ m.title }}</span>{% endif %}
+        <br><span class="ref">{{ m.repo }}{% if m.branch %}:{{ m.branch }}{% endif %}</span>{% if m.number %} <a class="gh" href="{{ m.url }}" target="_blank" rel="noopener" title="GitHub's pull request page for it">PR #{{ m.number }} ↗</a>{% elif m.merge %} <span class="branch" title="merged by githouse: the merge commit on {{ m.base }}">→ {{ m.base }} as {{ m.merge|slice:':8' }}</span>{% endif %}</td>
+      <td>{{ m.worked_on_by|default:m.author }}</td>
+      <td>{% for mood in m.moods %}<a href="/moods/{{ mood }}/" data-filter-mood="{{ mood }}" title="Only this Mood's candidates (ctrl-click: open the Mood)">#{{ mood }}</a>{% if not forloop.last %} {% endif %}{% endfor %}</td>
+      <td class="num">{% if m.merged %}{{ m.merged|date:"j M H:i" }}Z{% endif %}</td>
+      <td class="why">{{ m.deploy }}</td>
+      <td>{% if m.live_on is None %}<span class="why" title="this repository's deploys don't record what they ran yet">—</span>{% elif m.live_on %}{{ m.live_on|join:", " }}{% else %}<span class="state">not yet</span>{% endif %}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="6">None to show.</td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>Names used</h2>
+  <p class="lede">A branch's name is used once: merged, it moves to <code>refs/merged/</code>; deleted, to <code>refs/closed/</code>, and githouse refuses it again.</p>
+  <table>
+    <tr><th>name</th><th></th><th>last commit</th><th>when</th></tr>
+    {% for n in board.names %}
+    <tr><td class="ref">{{ n.repo }}:{{ n.branch }}</td><td><span class="state {{ n.kind }}">{{ n.kind }}</span></td><td>{{ n.subject }}</td><td class="num">{% if n.at %}{{ n.at|date:"j M H:i" }}Z{% endif %}</td></tr>
+    {% empty %}
+    <tr><td colspan="4">None yet.</td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>githouse's log</h2>
+  <p class="lede">Newest first. Repositories copied: {{ board.repos|join:", "|default:"none (githouse isn't mounted here)" }}.</p>
+  {% if board.log %}<pre class="log">{% for line in board.log %}{{ line }}
+{% endfor %}</pre>{% else %}<p class="why">Nothing logged here.</p>{% endif %}
+</main>
+{% if can_merge %}{% include "conversations/_merge_sheet.html" %}
+<script>
+  document.querySelectorAll('button.merge').forEach(b => {
+    const work = () => ({ repo: b.dataset.repo, branch: b.dataset.branch, number: b.dataset.number || null });
+    // Looked at as the pointer or a finger comes to it: the sheet opens on it (Justin, 9 Nov).
+    ['pointerover', 'focus', 'touchstart'].forEach(kind => b.addEventListener(kind, () => magentaMerge.prefetch(work()), { passive: true }));
+    b.addEventListener('click', () => magentaMerge.open(work(), 'ramp'));
+  });
+</script>{% endif %}
+{% include "conversations/_thumbs_script.html" %}
+<script>
+  // Sorting the open work, here and now: no reload. By Mood: A to Z, none last, each Mood's newest first.
+  const body = document.querySelector('#open tbody');
+  // Its column heads sort it; the same head again turns it the other way (▾ newest or A first, ▴ the reverse).
+  document.querySelectorAll('#open th button.sort').forEach(b => b.addEventListener('click', () => {
+    const again = b.getAttribute('aria-pressed') === 'true';
+    document.querySelectorAll('#open th button.sort').forEach(o => { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); if (o !== b) o.classList.remove('up'); });
+    const up = again && !b.classList.contains('up');
+    b.classList.toggle('up', up);
+    const key = b.dataset.sort, sign = up ? -1 : 1;
+    const rows = [...body.querySelectorAll('tr[data-active]')];
+    const byMood = (x, y) => (!x.dataset.mood - !y.dataset.mood) || x.dataset.mood.localeCompare(y.dataset.mood);
+    const when = key === 'mood' ? 'active' : key;
+    rows.sort((x, y) => (x.classList.contains('merged') - y.classList.contains('merged'))
+                        || sign * ((key === 'mood' ? byMood(x, y) : 0) || (Number(y.dataset[when]) - Number(x.dataset[when]))));
+    rows.forEach(r => body.append(r));
+  }));
+  // Merged from here (the merge sheet's bar says so): its row says merged at once, its Merge button gone, without
+  // waiting for the board to be built again (Justin, 9 Nov: "still shows that CB in the list as unmerged").
+  window.addEventListener('magentaMerged', e => {
+    const { repo, branch } = e.detail || {};
+    if (branch === 'production') {  // a promotion: its row says level, its button gone
+      const row = document.querySelector(`#promotions tr[data-repo="${CSS.escape(repo || '')}"]`);
+      if (row) { row.querySelectorAll('button.promote').forEach(b => b.remove());
+                 row.querySelector('td.num').innerHTML = '<span class="state merged" title="promoted just now, from here">promoted ✓</span>'; }
+      return;
+    }
+    body.querySelectorAll('tr[data-active]').forEach(r => {
+      const it = r.querySelector('[data-repo][data-branch]');
+      if (!it || it.dataset.repo !== repo || it.dataset.branch !== branch) return;
+      r.classList.add('merged');
+      r.querySelectorAll('button.merge').forEach(b => b.remove());
+      if (!r.querySelector('.state.merged')) {
+        const t = r.querySelector('.work .title');
+        if (t) t.insertAdjacentHTML('afterend', ' <span class="state merged" title="merged just now, from here">merged ✓</span>');
+      }
+    });
+  });
+  // Who's on it (Justin, 9 Nov, #ramp: "buttons to include/exclude each of the participants"). A button each:
+  // once, only candidates with them (any of those so marked); twice, candidates with them hidden; again,
+  // as before. Kept in this browser.
+  (() => {
+    const bar = document.querySelector('.people');
+    if (!bar) return;
+    const KEY = 'ramp-people', buttons = [...bar.querySelectorAll('button[data-person]')];
+    let states = {};
+    try { states = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) {}
+    const here = new Set(buttons.map(b => b.dataset.person));
+    Object.keys(states).forEach(n => { if (!here.has(n) || !['in', 'out'].includes(states[n])) delete states[n]; });
+    function apply() {
+      const ins = Object.keys(states).filter(n => states[n] === 'in'), outs = Object.keys(states).filter(n => states[n] === 'out');
+      let shown = 0, total = 0;
+      body.querySelectorAll('tr[data-active]').forEach(r => {
+        const on = (r.dataset.people || '').split(' ').filter(Boolean);
+        r.dataset.notPeople = (!ins.length || on.some(p => ins.includes(p))) && !on.some(p => outs.includes(p)) ? '' : '1';
+        r.hidden = !!(r.dataset.notPeople || r.dataset.notMood);
+        total += 1; shown += r.hidden ? 0 : 1;
+      });
+      buttons.forEach(b => { b.dataset.state = states[b.dataset.person] || ''; });
+      const any = ins.length + outs.length > 0;
+      bar.querySelector('.count').textContent = any ? `${shown} of ${total} shown` : '';
+      bar.querySelector('.clear').hidden = !any;
+      try { localStorage.setItem(KEY, JSON.stringify(states)); } catch (e) {}
+    }
+    buttons.forEach(b => b.addEventListener('click', () => {
+      const n = b.dataset.person, now = states[n] || '';
+      if (now === '') states[n] = 'in'; else if (now === 'in') states[n] = 'out'; else delete states[n];
+      apply();
+    }));
+    bar.querySelector('.clear').addEventListener('click', () => { states = {}; apply(); });
+    apply();
+  })();
+  // A Mood's name in "where": only that Mood's candidates, open and merged (Justin, 10 Nov: "instead of taking me
+  // directly to that mood, I'd rather have it filter the list"). Again, or "every Mood": all of them. Ctrl- or
+  // cmd-click still opens the Mood. Not kept: a look, not a setting.
+  (() => {
+    const box = document.querySelector('.moodfilter');
+    const rows = () => document.querySelectorAll('#open tr[data-active], #merged tr[data-moods]');
+    let only = '';
+    function apply() {
+      let shown = 0, total = 0;
+      rows().forEach(r => {
+        r.dataset.notMood = !only || (r.dataset.moods || '').split(' ').includes(only) ? '' : '1';
+        r.hidden = !!(r.dataset.notPeople || r.dataset.notMood);
+        if (only) { total += 1; shown += r.dataset.notMood ? 0 : 1; }
+      });
+      box.hidden = !only;
+      box.querySelector('b').textContent = '#' + only;
+      box.querySelector('.count').textContent = only ? `${shown} of ${total}` : '';
+      document.querySelectorAll('a[data-filter-mood]').forEach(a => a.classList.toggle('on', !!only && a.dataset.filterMood === only));
+    }
+    document.addEventListener('click', e => {
+      const a = e.target.closest('a[data-filter-mood]');
+      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      e.stopPropagation();
+      only = only === a.dataset.filterMood ? '' : a.dataset.filterMood;
+      apply();
+      if (only) box.scrollIntoView({ block: 'nearest' });
+    }, true);
+    box.querySelector('.clear').addEventListener('click', () => { only = ''; apply(); });
+  })();
+</script>
+</body>
+</html>

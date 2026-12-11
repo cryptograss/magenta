@@ -12,7 +12,7 @@ the only place they are written, and queryable from there by anything else
     You are {name}, the {colour} emergent of cryptograss. {greeting}  (the Greeting page)
     {{Emergent|colour=red|greeting=...|image=...}}                    (Cryptograss:Emergents/Re)
 
-{name}, {mood} and {block} are data, filled here: the name from --agent only
+{name}, {mood} and {block} are data, filled here: the name from --emergent only
 (the agent's page is found by it, and never names it, so no page can rename
 an agent), the Mood from the wake, the block only if one was fetched and
 handed in. {colour} and {greeting} are authored, one field each (re, 04:15Z
@@ -32,6 +32,7 @@ constraints. Within them, General Orders is the standing layer that binds.
 Then its layers, each a page on PickiPedia:
 
     standing   Cryptograss:Emergents/GeneralOrders         what every emergent keeps
+    clips      Magenta:Clips                               the team's clips, and what each is for
     identity   Cryptograss:Emergents/<Name>/Instructions   who this emergent is, how it works
     moods      Cryptograss:Moods/Instructions              what it keeps in every Mood (with a Mood only)
     mood       Cryptograss:Moods/<slug>/Instructions       how it carries itself there
@@ -98,9 +99,11 @@ STANDING = 'Cryptograss:Emergents/GeneralOrders'
 # What every emergent keeps in every Mood (etiquette, silence, greeting, handoffs, settings, to-do lists), read when
 # it is woken in one; until a trusted revision is here, the wake goes on carrying the old words.
 MOODS = 'Cryptograss:Moods/Instructions'
+# The team's clips and what each is for (Justin, 1 Nov): the one place an emergent learns when to play which.
+CLIPS = 'Magenta:Clips'
 GREETING = 'Cryptograss:Emergents/Greeting'
 GREETING_FALLBACK = Path(__file__).with_name('greeting_fallback.md')
-AGENT_TEMPLATE = 'Emergent'
+EMERGENT_TEMPLATE = 'Emergent'
 EMERGENT_TEMPLATES = ('Emergent', 'Agent')  # both accepted while trusted revisions still say {{Agent|...}}
 AGENT_FIELDS = ('colour', 'hex', 'greeting', 'image')  # what an agent's own page may put in its line
 ROSTER_FIELDS = ('colour', 'for')  # what each other agent's page puts in the roster: '<name> (<colour>) <for>'
@@ -218,7 +221,7 @@ class Bundle:
 
     def record(self):
         """What is kept of this bundle: enough to rebuild it, and its sha256 to prove the rebuild."""
-        return {'id': self.id, 'agent': self.agent, 'mood': self.mood or '', 'gathered': self.gathered,
+        return {'id': self.id, 'emergent': self.agent, 'mood': self.mood or '', 'gathered': self.gathered,
                 'block': self.block, 'sha256': self.sha256, 'parts': self.parts, 'transform': TRANSFORM,
                 'stamps': self.stamps()}
 
@@ -358,7 +361,7 @@ def greeting_line(line, mine, agent, mood=None, block=None, fallback_path=GREETI
         why = line.problem or 'no trusted revision of the line yet'
     elif not fields:
         why = mine.problem or (f'no trusted revision of {mine.title} yet' if not mine.text
-                               else f'no {{{{{AGENT_TEMPLATE}}}}} on {mine.title}')
+                               else f'no {{{{{EMERGENT_TEMPLATE}}}}} on {mine.title}')
     if why:
         template, fields = ' '.join(file_text(fallback_path).split()), {}
     values = {**{k: v for k, v in fields.items() if k in AGENT_FIELDS}, **data}
@@ -430,7 +433,7 @@ def render(b, degraded_path=DEGRADED):
     # harness sends, and a provider's prompt cache matches it byte for byte, so a bundle that differed each
     # turn (its id, when it was gathered, the block) would make every wake re-read the whole session at
     # full price. Those go in the wake instead (mood_poller.MoodPoller.run_turn_for), and in the record.
-    out = [f'<instructions agent="{b.agent}"' + (f' mood="{b.mood}"' if b.mood else '') + '>']
+    out = [f'<instructions emergent="{b.agent}"' + (f' mood="{b.mood}"' if b.mood else '') + '>']
     if b.greeting_line:
         g = b.greeting
         where = f' {attrs(g)}' if g and g.revision is not None and not g.problem else ''
@@ -444,7 +447,7 @@ def render(b, degraded_path=DEGRADED):
             if layer.name == 'mood':
                 out += [f'<mood slug="{b.mood}" page="{layer.title}">This Mood has no instructions of its own.</mood>', '']
         elif layer.text:
-            tag = {'mood': f'mood slug="{b.mood}"', 'identity': f'identity agent="{b.agent}"'}.get(layer.name,
+            tag = {'mood': f'mood slug="{b.mood}"', 'identity': f'identity emergent="{b.agent}"'}.get(layer.name,
                                                                                                    layer.name)
             out += [f'<{tag} {attrs(layer)}>', layer, f'</{layer.name}>', '']
     if b.recovery:
@@ -472,6 +475,7 @@ def bundle(agent, mood=None, get=None, state_dir=STATE, now=None, editors=EDITOR
               for name in sorted({o.strip().lower() for o in others if o and o.strip().lower() != agent})
               if re.fullmatch(r'[a-z0-9-]{1,40}', name)]
     layers = [read_layer('standing', STANDING, get, cache, stamp, editors),
+              read_layer('clips', CLIPS, get, cache, stamp, editors, optional=True),
               read_layer('identity', identity_title(agent), get, cache, stamp, editors)]
     if mood:
         layers.append(read_layer('moods', MOODS, get, cache, stamp, editors, optional=True))

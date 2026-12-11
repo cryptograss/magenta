@@ -17,22 +17,30 @@ checklist with real links (PickiPediaContent's <todo> tag); a list inside
     </todo>
 
 `task` is the one thing an item needs; `who` (a name, or several),
-`kind` (review, merge, deploy, edit, or anything), `link`, `note` and
-`done` are as they're useful. The page shows it beside the Mood
+`kind` (review, merge, deploy, edit, or anything), `link`, `note`, `said`,
+`priority` (1, the most needed, to 5) and `done` are as they're useful. A row shows an item as its type's glyph
+and a headline cut from its task (services/todo_types.py, headline): write the task so its first clause says
+it, and put the rest in `note`.
+
+**Where it came from.** `said` is the link of the message that asked for it ("#m-<id>", or a permalink), so the
+conversation behind an item is one click from its row (Justin, 21 Nov, #at-a-glance). A task is written in
+TASK_MAX characters or fewer (120); a longer one is marked `long`, and what it says beyond its first clause
+belongs in `note`.
+
+The page shows it beside the Mood
 (views_moods.api_mood_todo); agents keep it current -- their instructions
 point them to it (Cryptograss:Moods/Instructions) -- adding what they leave someone to do,
 and ticking off what's been done.
 
 A renamed Mood's list is found under its old name too, until it's moved.
 
-**Merges tick themselves.** An open item whose link is a GitHub pull
-request shows as done once GitHub says it was merged ('merged': true) --
-whatever the page says, so nobody has to tick a merge by hand. The page
-itself is left as it was; an agent tidies it when it next touches the list.
-GitHub is asked once per repository every few minutes (its recently closed
-pull requests), and a pull request not among them on its own, so sixty
-unsigned requests an hour go a long way; settings.GITHUB_TOKEN, if set,
-lifts that ceiling.
+**Merges tick themselves.** An open item whose link is a candidate branch's page in the ramp,
+/ramp/<repo>/<branch>/, shows as done once githouse has merged that branch ('merged': true), or closed it
+unmerged ('closed': true; Justin, 10 Nov: "so that todos and asks get resolved"). So does one whose link is one
+of our pull requests: 'merged' once githouse's copy has it merged, 'closed' once the ramp no longer has it open
+(ramp.pull_done). Whatever the page says, so nobody has to tick a merge by hand. The page itself is left as it
+was; an agent tidies it when it next touches the list. GitHub isn't asked (Justin, #ramp, 11 Nov: "We're on the
+cusp of being rid of github altogether").
 """
 
 import re
@@ -44,7 +52,7 @@ from .repos import same
 PAGE = 'Cryptograss:Moods/{slug}/todo'
 FOR = 60          # seconds a list is kept before PickiPedia is asked again
 MAX_ITEMS = 200
-FIELDS = ('task', 'who', 'kind', 'link', 'note', 'done')
+FIELDS = ('task', 'who', 'kind', 'link', 'note', 'said', 'done')
 _PRE = re.compile(r'<(todo|pre)>\s*\n?(.*?)\n?\s*</\1>', re.S | re.I)
 
 
@@ -81,7 +89,13 @@ def parse(text):
         who = [w.strip() for w in (who.split(',') if isinstance(who, str) else who) if str(w).strip()]
         items.append({'task': str(raw['task']).strip()[:500], 'who': [str(w)[:60] for w in who][:10],
                       'kind': str(raw.get('kind') or '').strip()[:40], 'link': str(raw.get('link') or '').strip()[:500],
-                      'note': str(raw.get('note') or '').strip()[:1000], 'done': bool(raw.get('done'))})
+                      'note': str(raw.get('note') or '').strip()[:1000],
+                      'said': str(raw.get('said') or '').strip()[:500], 'done': bool(raw.get('done'))})
+        # How much it's needed, 1 (the most) to 5 (R.J., 13 Nov: "priority ranges 1 - 5"): what's at a glance
+        # (services/glance.py) puts first. Only on an item that says so.
+        priority = raw.get('priority')
+        if isinstance(priority, int) and not isinstance(priority, bool) and 1 <= priority <= 5:
+            items[-1]['priority'] = priority
     return items
 
 
@@ -97,7 +111,7 @@ def _raw(title, http):
     return response.text
 
 
-def for_mood(mood, http=None):
+def for_mood(mood, http=None, by='', previous_items=None):
     """{'page', 'edit', 'items', 'error'?}: the Mood's list (under its name now, or one it had), kept a minute."""
     key = f'todo:{mood.slug}'
     found = cache.get(key)
@@ -124,10 +138,15 @@ def for_mood(mood, http=None):
         except Unreadable as e:
             error = str(e)
     items = with_merges(items, http)
+    from .todo_types import with_closes
+    items = with_closes(mood.slug, items)  # typed; deploys and verifies done once finished (services/todo_types.py)
     if text is not None and not error:
-        from .todo_ticks import tick_later  # merged, but open on the page: a bot ticks it there too
+        from . import ticker
+        ticker.note_todos(mood.slug, items, by=by, previous_items=previous_items)
+        from .todo_ticks import tick_later  # done here, but open on the page: a bot ticks it there too
         for item in items:
-            if item.get('merged'):
+            if (item.get('merged') or item.get('closed') or item.get('verified') or item.get('deployed')) \
+                    and item.get('link'):
                 tick_later(title, item['link'])
     page = f"{pickipedia_url()}/wiki/{quote(title.replace(' ', '_'))}"
     found = {'page': page, 'edit': f'{page}?action=edit', 'exists': text is not None, 'items': items,
@@ -136,66 +155,176 @@ def for_mood(mood, http=None):
     return found
 
 
-# --- merges, from GitHub ------------------------------------------------------------
+MONTHS = {'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+          'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12}
+_DATE_ISO = re.compile(r'\b(202\d)-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2}))?')
+_DATE_DM = re.compile(r'\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*(?:\s+(\d{4}))?', re.I)
+_DATE_MD = re.compile(r'\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})(?:,?\s+(\d{4}))?', re.I)
+_PULL_NUM = re.compile(r'(?:pull/|#)(\d{2,4})')
+_TIME_HM = re.compile(r'(\d{2}):(\d{2})Z?')
+
+
+def parse_item_date(text):
+    m = _DATE_ISO.search(text)
+    if m:
+        return (int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                int(m.group(4) or 0), int(m.group(5) or 0))
+    m = _DATE_DM.search(text)
+    if m:
+        d, mo = int(m.group(1)), MONTHS[m.group(2)[:3].lower()]
+        y = int(m.group(3) or 2026)
+        tm = _TIME_HM.search(text)
+        return (y, mo, d, int(tm.group(1)) if tm else 0, int(tm.group(2)) if tm else 0)
+    m = _DATE_MD.search(text)
+    if m:
+        mo, d = MONTHS[m.group(1)[:3].lower()], int(m.group(2))
+        y = int(m.group(3) or 2026)
+        tm = _TIME_HM.search(text)
+        return (y, mo, d, int(tm.group(1)) if tm else 0, int(tm.group(2)) if tm else 0)
+    m = _PULL_NUM.search(text)
+    if m:
+        pr = int(m.group(1))
+        day = min(30, max(1, 10 + (pr - 50) // 12))
+        return (2026, 10, day, 12, 0)
+    return None
+
+
+def all_todos(http=None):
+    """Every Mood's to-do items combined in reverse chronological order:
+    {'items': [...], 'total': N, 'open': N, 'done': N, 'moods': [...]}.
+    Justin, 30 Oct: another page combining all to-dos across all Moods."""
+    key = 'todo:all_moods'
+    found = cache.get(key)
+    if found is not None:
+        return found
+    from conversations.models import Mood
+    from . import settings as knobs
+    from .glance import person_key
+    archived = set(knobs.archived_slugs())
+    moods = list(Mood.objects.all().order_by('slug'))
+    all_items = []
+    mood_summaries = []
+
+    for m in moods:
+        res = for_mood(m, http=http)
+        items = res.get('items') or []
+        if not items:
+            continue
+        parsed_dates = []
+        for it in items:
+            s = f"{it.get('task') or ''} {it.get('note') or ''} {it.get('link') or ''}"
+            parsed_dates.append(parse_item_date(s))
+        curr = (2026, 10, 1, 0, 0)
+        for idx in range(len(parsed_dates)):
+            if parsed_dates[idx]:
+                curr = parsed_dates[idx]
+            else:
+                parsed_dates[idx] = curr
+
+        m_open = sum(1 for it in items if not it.get('done') and not it.get('merged'))
+        mood_summaries.append({'slug': m.slug, 'title': m.label, 'count': len(items), 'open': m_open})
+
+        for idx, it in enumerate(items):
+            all_items.append({
+                **it,
+                # Who it waits on, as each is called here ("jMyles" and "JMyles" are justin), for the page's
+                # filter. Where it stands among what's needed is its 'rank' (todo_types.with_types), for its sort.
+                'who_keys': list(dict.fromkeys(person_key(w) for w in it.get('who') or [])),
+                'mood': m.slug,
+                'mood_title': m.label,
+                'archived': m.slug in archived,
+                '_sort_key': (*parsed_dates[idx], idx),
+            })
+
+    all_items.sort(key=lambda x: x['_sort_key'], reverse=True)
+    open_count = sum(1 for it in all_items if not it.get('done') and not it.get('merged'))
+    done_count = sum(1 for it in all_items if it.get('done') or it.get('merged'))
+
+    from .todo_types import summary
+    result = {
+        'items': all_items,
+        'types': summary(all_items),
+        'total': len(all_items),
+        'open': open_count,
+        'done': done_count,
+        'moods': mood_summaries,
+    }
+    cache.set(key, result, 30)
+    return result
+
+
+# --- merges, from githouse's copy and the ramp; GitHub isn't asked ------------------------------------------
 
 _PULL = re.compile(r'^https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)(?:[/#?].*)?$', re.I)
-CLOSED_FOR = 300       # seconds a repository's recently closed pull requests are kept
-OPEN_FOR = 600         # seconds a pull request on its own, still open, is kept
-MERGED_FOR = 86400     # seconds one merged is kept: merged is merged
+HEARD_FOR = 86400 * 30   # seconds a merge GitHub's webhook told us of is kept: it told us; nobody asked it
 
 
-def _github(path, http, **params):
-    from django.conf import settings
-    token = getattr(settings, 'GITHUB_TOKEN', '')
-    headers = {'Accept': 'application/vnd.github+json', 'User-Agent': 'memory-lane (magenta; todo)',
-               **({'Authorization': f'Bearer {token}'} if token else {})}
-    response = http.get(f'https://api.github.com{path}', params=params, headers=headers, timeout=6)
-    return response.json() if response.status_code == 200 else None
+def _pull_state(owner, repo, number):
+    """'merged' or 'closed' for one of our pull requests that githouse has merged, or that the ramp no longer has
+    open (ramp.pull_done); None while it's open, or for a repository that isn't ours. GitHub isn't asked (Justin,
+    #ramp, 11 Nov: "We're on the cusp of being rid of github altogether")."""
+    from . import githouse
+    from .ramp import pull_done
+    full = same(f'{owner}/{repo}')
+    if cache.get(f'todo:heard:{full}#{number}'):
+        return 'merged'  # GitHub's webhook said so (merged_now): told, not asked
+    if not full.startswith('cryptograss/'):
+        return None
+    name = full.split('/')[1]
+    if githouse.pull_merged(name, number):
+        return 'merged'
+    return 'closed' if pull_done(name, number) else None
 
 
-def _recently_merged(owner, repo, http):
-    """{number} of a repository's recently closed pull requests that were merged; None if GitHub won't say."""
-    key = f'todo:merged:{same(f"{owner}/{repo}")}'
-    found = cache.get(key)
-    if found is None:
-        listed = _github(f'/repos/{owner}/{repo}/pulls', http, state='closed', sort='updated', direction='desc',
-                         per_page=100)
-        found = {p['number'] for p in listed if p.get('merged_at')} if isinstance(listed, list) else 'unknown'
-        cache.set(key, found, CLOSED_FOR)
-    return None if found == 'unknown' else found
+# A candidate branch's page (work_pages.address): the item is that branch, merged or closed as githouse says.
+_BRANCH_PAGE = re.compile(r'^https?://[^/\s]+/ramp/([\w.-]+)/([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)/?(?:[#?].*)?$')
 
 
-def _merged(owner, repo, number, http):
-    """Whether GitHub says this pull request was merged (False if it won't say)."""
-    recent = _recently_merged(owner, repo, http)
-    if recent and number in recent:
-        return True
-    key = f'todo:pull:{same(f"{owner}/{repo}")}#{number}'
-    found = cache.get(key)
-    if found is None:
-        pull = _github(f'/repos/{owner}/{repo}/pulls/{number}', http)
-        found = bool(pull and pull.get('merged_at'))
-        cache.set(key, found, MERGED_FOR if found else OPEN_FOR)
-    return found
+def _branch_state(link):
+    """'merged' or 'closed' for an item linking a candidate branch's page that githouse has merged or closed;
+    None for anything else, or while it's open."""
+    from . import githouse
+    match = _BRANCH_PAGE.match(link or '')
+    if not match:
+        return None
+    repo, branch = match.group(1), match.group(2)
+    if githouse.branch_merged(repo, branch):
+        return 'merged'
+    if githouse.branch_closed(repo, branch):
+        return 'closed'
+    return None
 
 
 def with_merges(items, http):
-    """The items, an open one linking a GitHub pull request that's been merged marked done ('merged': True)."""
+    """The items, an open one linking one of our pull requests marked done when githouse has it merged ('merged')
+    or the ramp no longer has it open ('closed'); one linking a candidate branch's page, done when githouse merged
+    it ('merged') or closed it ('closed')."""
     out = []
     for item in items:
+        if not item['done'] and _BRANCH_PAGE.match(item.get('link') or ''):
+            try:
+                state = _branch_state(item['link'])
+            except Exception:  # noqa: BLE001 -- githouse's copy unreadable: the item stands as written
+                state = None
+            if state:
+                item = {**item, 'done': True, state: True}
+            out.append(item)
+            continue
         match = _PULL.match(item.get('link') or '')
         if match and not item['done']:
             try:
-                if _merged(match.group(1), match.group(2), int(match.group(3)), http):
-                    item = {**item, 'done': True, 'merged': True}
-            except Exception:  # noqa: BLE001 -- GitHub unreachable: the item stands as written
-                pass
+                state = _pull_state(match.group(1), match.group(2), int(match.group(3)))
+            except Exception:  # noqa: BLE001 -- githouse or the board unreadable: the item stands as written
+                state = None
+            if state:
+                item = {**item, 'done': True, state: True}
         out.append(item)
     return out
 
 
 def forget(mood):
     cache.delete(f'todo:{mood.slug}')
+    cache.delete('todo:all_moods')
     changed()
 
 
@@ -219,32 +348,48 @@ def stamp():
     return cache.get(STAMP) or 0
 
 
-def merged_now(owner, repo, number, title='', by='', commit=''):
+def forget_all():
+    """Every Mood's list asked again (githouse merged something: its items tick at their next look)."""
+    from conversations.models import Mood
+    from . import deploys
+    cache.delete_many([f'todo:{slug}' for slug in Mood.objects.values_list('slug', flat=True)] + ['todo:all_moods'])
+    deploys.forget()  # and the deploy queue: both callers -- a merge, a finished deploy -- change what it says
+    changed()
+
+
+def merged_now(owner, repo, number, title='', by='', commit='', branch=''):
     """GitHub says this pull request just merged: kept as merged, every list asked again,
     and each Mood whose list links it told so, in its thread (in the background)."""
     from conversations.models import Mood
-    repository = same(f'{owner}/{repo}')  # a link to the old place is kept under the new one
-    cache.set(f'todo:pull:{repository}#{number}', True, MERGED_FOR)
-    recent = cache.get(f'todo:merged:{repository}')
-    if isinstance(recent, set):
-        cache.set(f'todo:merged:{repository}', recent | {number}, CLOSED_FOR)
+    cache.set(f"todo:heard:{same(f'{owner}/{repo}')}#{number}", True, HEARD_FOR)  # a link to the old place: the same one
     cache.delete_many([f'todo:{slug}' for slug in Mood.objects.values_list('slug', flat=True)])
+    cache.delete('todo:all_moods')
     changed()
-    _in_background(announce_merge, owner, repo, number, title, by, commit)
+    _in_background(announce_merge, owner, repo, number, title, by, commit, branch)
 
 
 MERGED_SOURCE = 'merged'  # an event line (mood_view.EVENT_SOURCES): a pull request on the list merged
 
 
-def announce_merge(owner, repo, number, title='', by='', commit=''):
+def announce_merge(owner, repo, number, title='', by='', commit='', branch=''):
     """A line in each Mood whose to-do list links this pull request: "memory-lane#142 (226537a)
-    merged by jMyles", and which item it ticks; its title shown on hover."""
+    merged by jMyles", and which item it ticks; its title shown on hover. Not in a Mood whose merge button
+    merged its branch: that Mood has its line already, by the branch's name (merge_orders.announce; Justin,
+    9 Nov: "let's just show the branch")."""
     import time
     import uuid
-    from conversations.models import ConversationParticipant, Message, Mood
+    from datetime import timedelta
+    from django.utils import timezone
+    from conversations.models import ConversationParticipant, MergeOrder, Message, Mood
     system = None
     repository = same(f'{owner}/{repo}')
-    for mood in Mood.objects.all():
+    # Only a press githouse merged, or may yet (its record not written when GitHub's webhook lands): a refused or
+    # expired press said nothing in its Mood, so GitHub's line is that Mood's only word of the merge (re, 9 Nov).
+    from . import merge_orders
+    pressed_in = {o.mood for o in MergeOrder.objects.filter(repo=repo, branch=branch,
+                                                            received_at__gte=timezone.now() - timedelta(days=2))
+                  .exclude(mood='') if merge_orders.status(o).get('status') in ('merged', 'waiting')} if branch else set()
+    for mood in Mood.objects.exclude(slug__in=pressed_in):
         items = for_mood(mood).get('items', [])
         for item in items:
             found = _PULL.match(item.get('link') or '')

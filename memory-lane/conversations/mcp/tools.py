@@ -87,6 +87,13 @@ async def handle_get_latest_continuation():
     return [types.TextContent(type="text", text=str(continuation.content))]
 
 
+def era_line(message):
+    """The message's era, as Cryptograss:Eras declares it (services/eras.py)."""
+    from conversations.services.eras import era_of
+    era = era_of(message)
+    return f"{era.number}, {era.name}" if era else "unknown (no block, or no verified era holds it)"
+
+
 async def handle_get_message_by_id(arguments):
     """Get a specific message by UUID"""
     message_id = arguments.get("message_id")
@@ -106,10 +113,16 @@ async def handle_get_message_by_id(arguments):
         f"Sender: {message.sender_id}",
         f"Created: {message.created_at.isoformat()}",
         f"Timestamp: {message.timestamp}",
+        f"Block: {message.eth_blockheight}",
+        f"Era: {await sync_to_async(with_fresh_connection(lambda: era_line(message)))()}",
         f"Context Heap: {message.context_heap_id}",
         f"Message Number: {message.message_number}",
         f"\nContent:\n{str(message.content)}"
     ]
+    if message.mood_id:  # how a PickiPedia page cites it in a line of prose (services/wiki_embed.py)
+        from conversations.services.wiki_embed import template_call
+        cite = await sync_to_async(with_fresh_connection(lambda: template_call(message, inline=True)))()
+        lines.insert(1, f"Cite on PickiPedia: {cite}")
 
     return [types.TextContent(type="text", text='\n'.join(lines))]
 
@@ -276,7 +289,7 @@ def list_moods_text():
     from conversations.models import Mood
     lines = []
     moods = []
-    for mood in Mood.objects.all():
+    for mood in Mood.objects.select_related('thread_of').all():
         said = mood.messages.exclude(sender_id='system')
         last = said.aggregate(last=Max('created_at'))['last']
         moods.append((last, mood, said.count()))
@@ -284,7 +297,8 @@ def list_moods_text():
     lines.append(f"{len(moods)} Moods, most recently active first:\n")
     for last, mood, count in moods:
         people = sorted(e.name for e in mood.thinking_entities())
-        lines.append(f"{mood.slug} -- {mood.title or mood.slug}")
+        of = f" (thread of #{mood.thread_of.slug})" if mood.thread_of_id else ''
+        lines.append(f"{mood.slug} -- {mood.title or mood.slug}{of}")
         if mood.description:
             lines.append(f"    {mood.description[:200]}")
         lines.append(f"    {count} messages · last {last.isoformat() if last else 'never'} · with {', '.join(people) or 'nobody yet'}\n")
@@ -298,7 +312,7 @@ def read_mood_text(slug, start=None, limit=60):
     from django.utils.dateparse import parse_datetime
     from conversations.models import Message, Mood
     from conversations.services.mood_view import turns
-    mood = Mood.objects.filter(slug=slug).first()
+    mood = Mood.by_slug((slug or '').lstrip('#'))
     if mood is None:
         return f"No Mood '{slug}'. list_moods names them all."
     limit = max(1, min(int(limit or 60), READ_MOOD_MAX))
@@ -322,9 +336,19 @@ def read_mood_text(slug, start=None, limit=60):
     else:
         found = found[-limit:]
     lines = []
-    for msg, text in found:
+    for i, (msg, text) in enumerate(found):
+        # A lead-in said on the way to a tool call (stop_reason tool_use) is narration, folded on the page
+        # since #210; here too, but only when the same sender has a later reply in the same turn. A turn that
+        # ended after its tool call with only a <silent> left the lead-in as all it said: keep it, marked
+        # (re, 29 Oct: that post would vanish whole).
+        lead_in = (msg.stop_reason == 'tool_use' and msg.session_id
+                   and not getattr(getattr(msg.sender, 'thinkingentity', None), 'is_biological_human', False))
+        if lead_in and any(m.session_id == msg.session_id for m, _ in found[i + 1:]):
+            continue
         if len(text) > EACH_CHARS:
             text = text[:EACH_CHARS] + ' […]'
+        if lead_in:
+            text += ' (lead-in)'
         lines.append(f"[{msg.sender_id}, {msg.created_at.isoformat()[:16]}Z, #m-{msg.id}] {text}")
     dropped = 0
     while lines and sum(len(l) for l in lines) > READ_MOOD_CHARS:

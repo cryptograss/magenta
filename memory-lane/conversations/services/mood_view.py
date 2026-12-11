@@ -31,12 +31,22 @@ COMPACTION_PREFIX = 'This session is being continued from a previous conversatio
 INTERRUPT_SOURCE = 'interrupt'
 # System rows shown as a line in the thread.
 NEW_MOOD_SOURCE = 'mood-new'
+WORK_SOURCE = 'work'  # services/work_pages.SOURCE: the line a work's page hangs on, never drawn
 EVENT_SOURCES = ('deploy', INTERRUPT_SOURCE, NEW_MOOD_SOURCE, 'wiki', 'release', 'access', 'wiki-upload', 'handoff',
-                 'merged', 'release-draft', 'tiding-comment', 'agent-settings', 'task')  # wiki: services/wiki_feed.py; access: services/access.py; wiki-upload: services/wiki_upload.py; handoff: services/handoff.py; merged: services/todo.py; release-draft: services/delivery_kid.py
+                 'merged', 'release-draft', 'tiding-comment', 'agent-settings', 'task', 'instructions', 'sprint-note', 'bloom-note',
+                 'helper', 'alarm', 'wiki-missed', 'wiki-hook', 'work')  # work: services/work_pages.py, a work's page opened  # wiki-missed: services/wiki_changes.py; wiki-hook: services/wiki_hooks.py  # helper: a helper its run stopped before it reported (views_runner.finish_turn); alarm: services/alarms.py  # wiki: services/wiki_feed.py; access: services/access.py; wiki-upload: services/wiki_upload.py; handoff: services/handoff.py; merged: services/todo.py; release-draft: services/delivery_kid.py
 # Words posted into a Mood directly, not typed into a session: from the
 # composer, or attested with a key (magenta.sh attest).
 POSTED = ('mood-web', 'mood-attest')
-_WRAPPER_PREFIXES = ('<', '[Request interrupted', COMPACTION_PREFIX)
+_WRAPPER_PREFIXES = ('[Request interrupted', COMPACTION_PREFIX)
+# Machinery that opens with a tag, never shown as a post: a harness's or the runner's own tag, which always has a
+# hyphen or underscore in its name (<mood-wake>, <system-reminder>, <local-command-stdout>, <harness-switch>,
+# <new-mood>, <total_tokens>) as no HTML tag does; and an emergent's control reply, when it is the whole reply
+# (<silent>, <wait/>, <take/>, <tools/>, <react/>). Not a bare '<': a post opening with <code>, or a react followed
+# by words, is a post (blu, re, magent, 29 Oct: such posts vanished from the Mood, search, mentions and backlinks).
+_MACHINE_TAG = re.compile(r'^\s*</?[A-Za-z][\w]*[-_][\w-]*[\s>/]')
+_CONTROL_REPLY = re.compile(r'^\s*(?:<silent\s*/>|<silent(?:\s+by="\w+")?>.*</silent>'
+                            r'|<(?:wait|take|tools|react)\s[^<>]*/>)\s*$', re.S)
 
 
 def pickipedia_url():
@@ -78,12 +88,65 @@ _WAIT = re.compile(r'^\s*<wait\s+for="([\w.,\s-]{1,100})"(?:\s+to="([^"<>]{0,200
 _TAKE = re.compile(r'^\s*<take\s+to="([^"<>]{1,200})"\s*/>\s*$')
 # A look-only turn asking for its full tools (Justin, 28 Oct: "{emergent} requested tools for {purpose}"): a line in
 # the Mood, and 🔨 by its title in the Moods list until a full-tools turn of that emergent there (services/tools_ask.py).
-_TOOLS = re.compile(r'^\s*<tools\s+to="([^"<>]{1,200})"\s*/>\s*$')
-# The same shape, other asks (Justin, 29 Oct): <merge to="…"/> -> a merge asked of a person (🔀),
-# <deploy to="…"/> -> a redeploy (🔄). Both posted as a line in the Mood and an icon by its title,
+# An ask's to="…" is up to 600 characters (Justin, 11 Nov: a merge ask naming five branches ran to 212 and, over the
+# old 200, stayed as plain text: no ask, no pills).
+_TOOLS = re.compile(r'^\s*<tools\s+to="([^"<>]{1,600})"\s*/>\s*$')
+# The same shape, other asks (Justin, 29 Oct): <merge to="…"/> -> a merge asked of a person (🪢),
+# <deploy to="…"/> -> a redeploy (🖥️). Both posted as a line in the Mood and an icon by its title,
 # as the tools ask is, until the event lands (a full-tools wake, a merged event, a deploy event).
-_MERGE = re.compile(r'^\s*<merge\s+to="([^"<>]{1,200})"\s*/>\s*$')
-_DEPLOY = re.compile(r'^\s*<deploy\s+to="([^"<>]{1,200})"\s*/>\s*$')
+_MERGE = re.compile(r'^\s*<merge\s+to="([^"<>]{1,600})"\s*/>\s*$')
+_DEPLOY = re.compile(r'^\s*<deploy\s+to="([^"<>]{1,600})"\s*/>\s*$')
+# The same asks after words, one or several at the very end (Justin, 31 Oct, #interfaces: every merge and redeploy
+# ask that night went out as text, since each came with a sentence saying what it was for). The words are said,
+# and each ask stands as it would alone; only the tags are taken out of the words.
+_ASK_TAIL = re.compile(r'\s*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"\s*/>\s*$')
+ASK_EMOJI = {'tools': '🔨', 'merge': '🪢', 'deploy': '🖥️'}  # Justin, 1 Nov
+
+
+def _ask_reason(kind, to):
+    """How an ask reads in the Mood: 'requested a merge for #313', from its to="…"."""
+    to = to.split()
+    if kind == 'deploy':
+        return 'requested a redeploy of ' + ' '.join((to[1:] if to and to[0].lower() in ('to', 'of', 'for') else to)[:10])
+    lead = 'requested tools for ' if kind == 'tools' else 'requested a merge for '
+    # A merge ask whole: its words are where the pills come from (tools_ask.unmerged), and the eleventh word
+    # can be a branch.
+    return lead + ' '.join((to[1:] if to and to[0].lower() in ('to', 'for') else to)[:None if kind == 'merge' else 10])
+
+
+# Or on a line of its own anywhere, words after it too (Justin, 10 Nov: "I see <merge to=…/> instead of getting the
+# merge ask" -- magent had closed with a goodnight under it). Not in a fenced code block: a tag shown there is an
+# example. A tag inside a sentence, or in backticks, is still words.
+_ASK_LINE = re.compile(r'^[ \t]*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"\s*/>[ \t]*$', re.M)
+_FENCED = re.compile(r'```.*?(?:```|\Z)', re.S)
+
+
+def trailing_asks(text):
+    """(words, [{'type', 'reason'}]) for a reply with asks among its words: at the very end, or each on a line of its
+    own anywhere; (text, []) if it has none. The asks in the order written; their tags taken out of the words.
+    A reply that is only an ask is quiet_reason's, not this."""
+    words, tail = text or '', []
+    while True:
+        m = _ASK_TAIL.search(words)
+        if not m:
+            break
+        tail.insert(0, {'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2))})
+        words = words[:m.start()]
+    fences = [(f.start(), f.end()) for f in _FENCED.finditer(words)]
+    asks, kept, at = [], [], 0
+    for m in _ASK_LINE.finditer(words):
+        if any(a <= m.start() < b for a, b in fences):
+            continue
+        asks.append({'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2))})
+        kept.append(words[at:m.start()])
+        at = m.end() + (words[m.end():m.end() + 1] == '\n')  # the line goes, its newline with it
+    asks += tail
+    if not asks:
+        return text, []
+    words = re.sub(r'\n{3,}', '\n\n', ''.join(kept) + words[at:]).strip()
+    if not words:
+        return text, []
+    return words, asks
 
 
 def quiet_reason(text):
@@ -94,21 +157,10 @@ def quiet_reason(text):
         tail = _QUIET_TAIL.match(text or '')
         if tail:
             return {'reason': (tail.group(2) or '').strip(), 'by': '', 'thought': tail.group(1).strip()}
-        tools = _TOOLS.match(text or '')
-        if tools:
-            to = tools.group(1).split()
-            return {'reason': 'requested tools for ' + ' '.join((to[1:] if to and to[0].lower() in ('to', 'for') else to)[:10]),
-                    'by': '', 'type': 'tools'}
-        merge = _MERGE.match(text or '')
-        if merge:
-            to = merge.group(1).split()
-            return {'reason': 'requested a merge for ' + ' '.join((to[1:] if to and to[0].lower() in ('to', 'for') else to)[:10]),
-                    'by': '', 'type': 'merge'}
-        deploy = _DEPLOY.match(text or '')
-        if deploy:
-            to = deploy.group(1).split()
-            return {'reason': 'requested a redeploy of ' + ' '.join((to[1:] if to and to[0].lower() in ('to', 'of', 'for') else to)[:10]),
-                    'by': '', 'type': 'deploy'}
+        for kind, pattern in (('tools', _TOOLS), ('merge', _MERGE), ('deploy', _DEPLOY)):
+            ask = pattern.match(text or '')
+            if ask:
+                return {'reason': _ask_reason(kind, ask.group(1)), 'by': '', 'type': kind}
         take = _TAKE.match(text or '')
         if take:
             to = take.group(1).split()
@@ -139,7 +191,8 @@ def thought_text(content):
 
 
 def is_wrapper(text):
-    return text.startswith(_WRAPPER_PREFIXES)
+    return bool(text) and (text.startswith(_WRAPPER_PREFIXES) or bool(_MACHINE_TAG.match(text))
+                           or bool(_CONTROL_REPLY.match(text)))
 
 
 def is_compaction(text):
@@ -303,9 +356,23 @@ def pickipedia_page(url):
 
 def _image(match):
     alt, url = match.group(1), match.group(2)
+    if _ours(url):
+        # A picture stored here is shown small and opened larger, neither of them the whole file:
+        # SHOWN_KB in the thread, LARGE_KB in the lightbox, the stored bytes behind "full size"
+        # (Justin, #interfaces, 27 Nov 2026). Made on the way out, views_moods.media_fit.
+        from .media import LARGE_KB, SHOWN_KB
+        return (f'<a class="img" href="{url}" data-full="{url}/fit/{LARGE_KB}" data-original="{url}">'
+                f'<img src="{url}/fit/{SHOWN_KB}" alt="{alt}" loading="lazy"></a>')
     if url.startswith('/') or _image_host_allowed(url):
         return f'<a class="img" href="{url}"><img src="{url}" alt="{alt}" loading="lazy"></a>'
     return f'<a href="{url}"{_OUT}>{alt or url}</a>'
+
+
+def _ours(url):
+    """A picture stored here, by its address alone: /moods/media/<sha256>.<ext> (or /motions/, as
+    they were addressed before Moods were Moods)."""
+    from .media import MEDIA_PATH
+    return bool(MEDIA_PATH.fullmatch(html.unescape(url)))
 
 
 def _image_host_allowed(url):
@@ -340,7 +407,7 @@ def known_names():
 
 
 def agent_names():
-    """The agents' names: who a command (services/agent_commands) can be for."""
+    """The agents' names: who a command (services/emergent_commands) can be for."""
     from conversations.models import ThinkingEntity
     return set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
 
@@ -470,6 +537,11 @@ def event_line(content):
     if kind == 'deploy':
         said = {'started': 'began redeploying', 'finished': 'redeployed', 'failed': 'failed to redeploy'}
         return f"⚙ {c.get('server', 'a server')} {said.get(c.get('state'), c.get('state', ''))}{commit}{by_}"
+    if kind == 'work':
+        return f"💬 {by or 'someone'} opened a page to talk about {c.get('ref', 'a piece of work')}: {c.get('title', '')}".rstrip(': ')
+    if kind == 'tiding-comment':  # services/tiding_links._notice: a work's page's comment is kept whole
+        said = snippet_of(c['text']) if c.get('text') else c.get('comment', '')
+        return f"💬 {by or 'someone'} commented on {c.get('title', 'Tidings')}" + (f": {said}" if said else '')
     if kind == 'merged':
         return f"✓ {c.get('pull') or c.get('title', 'a pull request')}{commit} merged{by_}: {c.get('title', '')}".rstrip(': ')
     if kind == 'release':
@@ -481,7 +553,11 @@ def event_line(content):
     if kind == 'wiki-upload':
         return f"🖼 {by or 'someone'} put {c.get('file', 'a picture')} on PickiPedia"
     if kind == 'incorporated':
-        return f"⑂ {by or 'someone'} closed this thread: handed to #{c.get('into', '')} to incorporate"
+        return f"↩ {by or 'someone'} closed this thread: handed to #{c.get('into', '')} to incorporate"
+    if kind == 'reforked':
+        return f"⑂ {by or 'someone'} forked this thread again from #{c.get('from_mood', '')}"
+    if kind == 'moved':
+        return f"⇢ {by or 'someone'} moved #{c.get('thread', '')} from #{c.get('from_mood', '')} to #{c.get('to_mood', '')}"
     if kind in ('handoff', 'handoff-sent'):
         where = c.get('from_mood') if kind == 'handoff' else c.get('to_mood')
         return f"🔀 {by or 'someone'} {'brought this from' if kind == 'handoff' else 'took this to'} #{where}: {c.get('about', '')}"
@@ -495,6 +571,19 @@ def event_line(content):
     if kind == 'task':
         from .tasks import line
         return line(c)
+    if kind == 'alarm':  # services/alarms.py
+        from .alarms import line
+        return line(c)
+    if kind == 'wiki-missed':  # services/wiki_changes.py
+        from .wiki_changes import line
+        return line(c)
+    if kind == 'wiki-hook':  # services/wiki_hooks.py: a hook that failed
+        from .wiki_hooks import line
+        return line(c)
+    if kind == 'degraded':  # services/instructions_state.py
+        who = c.get('agent', 'an emergent')
+        return (f"⚠ {who}'s instructions are degraded: " + '; '.join(c.get('lines') or []) if c.get('lines')
+                else f"✓ {who}'s instructions are whole again")
     return (kind or 'an event').replace('-', ' ')
 
 
@@ -550,9 +639,9 @@ def addressed_in(text, mentionable, answered=None, by=None):
     disagree. `answered`: replied(), if already looked up."""
     out = mentions_in(text, mentionable)
     target, said = reply_to(text)
-    # "/compact magent,re ...": a command addresses the agents it names (services/agent_commands).
+    # "/compact magent,re ...": a command addresses the agents it names (services/emergent_commands).
     if said.lstrip().startswith('/'):
-        from .agent_commands import commanded
+        from .emergent_commands import commanded
         out += [a for a in commanded(said, agent_names()) if a not in out]
     if target:
         answered = answered or replied(target)
@@ -633,6 +722,21 @@ def yarn_clip(url):
     return match.group(2) if match and match.group(1) in YARN_HOSTS else None
 
 
+# An Instagram post or reel (Justin, 1 Dec: "we need some kind of way to show instagram vids here. I hate to
+# say it, but it's true"): a card that becomes Instagram's own embed when pressed, as a Yarn clip does. Nothing
+# is asked of Instagram, by this server or a reader's browser, until someone presses it.
+_INSTAGRAM = re.compile(r'https://(?:www\.)?instagram\.com/(?:[A-Za-z0-9_.]{1,30}/)?(p|reels?|tv)/([A-Za-z0-9_-]{5,40})/?'
+                        r'(?:\?[^#\s]*)?(?:#\S*)?$')
+
+
+def instagram_post(url):
+    """'reel/<code>', 'p/<code>' or 'tv/<code>' when url is an Instagram post's page, else None."""
+    match = _INSTAGRAM.match(url)
+    if not match:
+        return None
+    return f'{"reel" if match.group(1).startswith("reel") else match.group(1)}/{match.group(2)}'
+
+
 # A clip of our own (`magenta.sh clips save`, models.YarnClip with made_by): /clips/<id> here.
 _OWN_CLIP = re.compile(r'https?://[a-z0-9.-]+(?::\d+)?/clips/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?$')
 
@@ -657,12 +761,12 @@ def own_clip_card(clip, url):
 
 # A message's own link (its time copies it): a card, not a URL (services/links.py). /messages/<id> now;
 # /moods/<slug>/#m-<id> as it was copied before.
-_PERMALINK = re.compile(r'^https?://[^/\s]+/(?:messages/|moods/[\w-]+/#m-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
-# '#general' (a Mood) or '#m-<id>' (a message, or the id's first 8). Not '&#x27;'
-# (an escaped quote), not 'C#', not a URL's fragment (those are linked already).
-_HASH = re.compile(r'(?<![\w&#/;=])#(m-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8})'
+_PERMALINK = re.compile(r'^https?://[^/\s]+/(?:messages/|moods/[\w.-]+/#m-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
+# '#general' (a Mood), '#interfaces.threads' (a thread: Justin, 18 Nov), or '#m-<id>' (a message, or the id's
+# first 8). Not '&#x27;' (an escaped quote), not 'C#', not a URL's fragment (those are linked already).
+_HASH = re.compile(r'(?<![\w&#/;=.])#(m-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8})'
                    r'|t-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8})'
-                   r'|[a-z0-9][a-z0-9-]{0,79})(?![\w-])', re.I)
+                   r'|[a-z0-9][a-z0-9-]{0,79}(?:\.[a-z0-9][a-z0-9-]{0,79})*)(?![\w-])', re.I)
 
 
 def _message_link(ref):
@@ -701,7 +805,7 @@ def _tiding_link(ref):
         return None
     tiding = found[0]
     title = tiding.title or tiding.url
-    return (f'<a class="tidinglink" href="/moods/tidings/{tiding.id}/?embed=1" title="{html.escape(title)}">'
+    return (f'<a class="tidinglink" href="/tidings/{tiding.id}/?embed=1" title="{html.escape(title)}">'
             f'🔗 {html.escape(title[:80])}</a>')
 
 
@@ -712,10 +816,32 @@ def _hash_link(match):
     if ref[:2].lower() == 't-' and re.fullmatch(r't-[0-9a-f-]{8,36}', ref, re.I):
         return _tiding_link(ref[2:]) or match.group(0)
     from .links import mood_names
-    slug = mood_names().get(ref.lower())
+    known = mood_names()
+    head, tail = ref, ''
+    slug = known.get(head.lower())
+    while not slug and '.' in head:  # '#interfaces.Then': link #interfaces, leave '.Then' outside
+        head, part = head.rsplit('.', 1)
+        tail = f'.{part}{tail}'
+        slug = known.get(head.lower())
     if not slug:
         return match.group(0)  # '#96', '#fff', a Mood nobody has: as written
-    return f'<a class="moodlink" href="/moods/{slug}/" data-mood="{slug}">#{ref}</a>'
+    return f'<a class="moodlink" href="/moods/{slug}/" data-mood="{slug}">#{head}</a>{tail}'
+
+
+# A candidate branch named in what's said -- magenta:re/foo, or magenta#453 -- links to its page in the ramp
+# (Justin, 10 Nov), when it has one (work_pages.link_for). Not inside a word, a path or a URL (those are linked
+# already); a branch ends on a letter or digit, so a sentence's full stop stays outside.
+_CANDIDATE = re.compile(r'(?<![\w/:.@#&;-])([a-z][\w.-]*)(?::(\w(?:[\w./-]*\w)?)|#(\d{1,6}))(?![\w/-])', re.I)
+
+
+def _candidate_link(match):
+    """The link for a match of _CANDIDATE, or None if it names no work with a page."""
+    from .work_pages import link_for
+    repo, branch, number = match.group(1), match.group(2), match.group(3)
+    href = link_for(repo, branch=branch) if branch else link_for(repo, number=int(number))
+    if not href:
+        return None
+    return f'<a class="branchlink" href="{href}" title="Its page, in the ramp">{match.group(0)}</a>'
 
 
 def _link_url(match):
@@ -735,6 +861,10 @@ def _link_url(match):
     own = own_clip(url)
     if own and (card := own_clip_card(own, url)):
         return card + tail
+    post = instagram_post(url)
+    if post:
+        what = 'Instagram reel' if post.startswith('reel/') else 'Instagram video' if post.startswith('tv/') else 'Instagram post'
+        return f'<a class="insta" href="{url}" data-insta="{post}"{_OUT}>▶ {what}</a>{tail}'
     clip = yarn_clip(url)
     if clip:
         # Kept here already (services/yarn_kept.py): ▶ plays our copy, never asking Yarn.
@@ -752,7 +882,7 @@ def _link_url(match):
 
 def plain_links(text):
     """The web links in what was said that show as plain links -- not a picture, a release, a page
-    of PickiPedia, a Yarn clip or a message here -- in order, each once: the ones a card is for
+    of PickiPedia, a Yarn clip, an Instagram post or a message here -- in order, each once: the ones a card is for
     (services/unfurl.py)."""
     text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
     text = _INLINE_CODE.sub(' ', text)
@@ -767,6 +897,22 @@ def plain_links(text):
 
 
 OWN_HOSTS = {'magenta.cryptograss.live', 'memory-lane.maybelle.cryptograss.live'}
+
+
+def wiki_alone(text):
+    """PickiPedia pages whose address is a line of its own in what was said, in order, each once: pasted to
+    be shared, each gets a card (services/unfurl.py) as any other site's link does (Justin, #interfaces, 3 Dec
+    2026). A page's address amid words stays the link it shows as, its title, with no card."""
+    text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
+    found = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not _URL.fullmatch(line):
+            continue
+        url, _ = _trim_url(line)
+        if url == line and url not in found and pickipedia_page(url):
+            found.append(url)
+    return found
 
 
 def _inline(text, mentionable=()):
@@ -788,6 +934,10 @@ def _inline(text, mentionable=()):
         whole = _WIKILINK.fullmatch(match.group(1).strip())
         if whole:
             return stash(f'<code>{_wikilink(whole)}</code>')
+        # Or only a candidate branch's name, `magenta:re/foo`: its page, in code's type (Justin, 10 Nov).
+        named = _CANDIDATE.fullmatch(match.group(1).strip())
+        if named and (link := _candidate_link(named)):
+            return stash(f'<code>{link}</code>')
         codes.append(match.group(1))
         return f'\x01{len(codes) - 1}\x01'
 
@@ -799,6 +949,7 @@ def _inline(text, mentionable=()):
                                       f'<audio controls preload="none" src="{m.group(2)}" title="{m.group(1)}"></audio>'), text)
     text = _MD_LINK.sub(lambda m: stash(f'<a href="{m.group(2)}"{_OUT}>{m.group(1)}</a>'), text)
     text = _URL.sub(lambda m: stash(_link_url(m)), text)
+    text = _CANDIDATE.sub(lambda m: stash(link) if (link := _candidate_link(m)) else m.group(0), text)
     text = _HASH.sub(lambda m: stash(_hash_link(m)), text)
     if mentionable:
         text = _MENTION.sub(_mention(mentionable, stash), text)
@@ -815,25 +966,46 @@ def _inline(text, mentionable=()):
 # The team's saved clips (services/clips.py) are posts too: a save or a
 # forget shows as one line, without the clip; a use shows just the clip (its
 # name stays in the record). '🎬 name <link>' is how uses were first posted.
-_YARN_SAVED = re.compile(r'^/(?:clips|yarn) save ([a-z0-9][a-z0-9_-]{0,34}) (https?://\S+)$')
-_YARN_FORGOTTEN = re.compile(r'^/(?:clips|yarn) forget ([a-z0-9][a-z0-9_-]{0,34})$')
-_YARN_USED = re.compile(r'^(?:/clips|/yarn|🎬) [a-z0-9][a-z0-9_-]{0,34} (https://www\.yarn\.co/yarn-clip/[0-9a-f-]{36}'
+# A use sits on a line of its own, anywhere in the message (Justin, 21 Nov):
+# the clip is shown there, and the words either side are left where they are.
+_YARN_SAVED = re.compile(r'^/(?:clips|yarn) save ([a-z0-9][a-z0-9_-]{0,79}) (https?://\S+)$')
+_YARN_FORGOTTEN = re.compile(r'^/(?:clips|yarn) forget ([a-z0-9][a-z0-9_-]{0,79})$')
+_YARN_USED = re.compile(r'^(?:/clips|/yarn|🎬) [a-z0-9][a-z0-9_-]{0,79} (https://www\.yarn\.co/yarn-clip/[0-9a-f-]{36}'
                         r'|https?://[a-z0-9.-]+(?::\d+)?/clips/[0-9a-f-]{36}/?)$')
+
+
+def _clips_shown(plain):
+    """Each clip used on a line of its own ('/clips <name> <link>', services/clips.py) as its link alone, a
+    paragraph of its own where it stood: the card is drawn from the link (_link_url). Lines inside a fenced
+    code block are left as they are."""
+    if '/clip' not in plain and '/yarn' not in plain and '🎬' not in plain:
+        return plain
+    out, fenced = [], False
+    for line in plain.split('\n'):
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+        used = None if fenced else _YARN_USED.match(line.strip())
+        if not used:
+            out.append(line)
+            continue
+        if out and out[-1].strip():
+            out.append('')
+        out += [used[1], '']
+    while out and not out[-1].strip():
+        out.pop()
+    return '\n'.join(out)
 
 
 def render_html(text, mentionable=()):
     """Escape, then translate the markdown the agent writes into HTML."""
     plain = text.strip()
-    # A clip played on the first line may have words under it (services/clips.command): the clip, then them.
-    head, _, under = plain.partition('\n')
     saved, forgotten = _YARN_SAVED.match(plain), _YARN_FORGOTTEN.match(plain)
-    used = _YARN_USED.match(plain) or (_YARN_USED.match(head.strip()) if under.strip() else None)
     if saved:
         text = f'🎬 saved **{saved[1]}**'
     elif forgotten:
         text = f'🎬 forgot **{forgotten[1]}**'
-    elif used:
-        text = used[1] + (f'\n\n{under.strip()}' if used[0] != plain and under.strip() else '')
+    else:
+        text = _clips_shown(plain)
     text = html.escape(_PLACEHOLDER_CHARS.sub('', text), quote=True)
 
     def inline(s):
@@ -975,6 +1147,11 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
         rows = rows.filter(created_at__lt=before.created_at)
 
     def item(msg):
+        # A work's page opened isn't news (Justin, 10 Nov: "All I did was go to the CB page in order to look at the
+        # full diff"): its line is only what the page's Tiding hangs on. What's said on the page still shows, as
+        # its own line ('tiding-comment').
+        if msg.source_file == WORK_SOURCE:
+            return None
         if msg.source_file in EVENT_SOURCES and isinstance(msg.content, dict):
             return ('event', msg, msg.content)  # a server redeployed, someone stopped an agent: a line in the thread
         if msg.sender_id == HARNESS:
@@ -1003,6 +1180,9 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
             from .handoff import split as split_handoffs
             if not split_handoffs(text)[0].strip():
                 return None
+        words, asks = trailing_asks(text)
+        if asks:  # its asks, each a line under its words, as a reply of only the ask shows it
+            text = words + '\n\n' + '\n'.join(f"{ASK_EMOJI[a['type']]} {a['reason']}" for a in asks)
         return ('turn', msg, text)
 
     if limit is None:
@@ -1012,9 +1192,34 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
                 yield found
         return
 
+    if start is not None:
+        # A window at a message (?from=<id>&limit=N): the first N items *at* that message, never everything
+        # back to an ancient one -- the old from+limit meant "the newest N since then", so a link to a
+        # message far back fetched and rendered the whole history (Justin, 30 Oct: "finding it" sat for
+        # half a minute). Pinned to the message's own row (its time and id), so the message itself is
+        # first even when several share a moment; the rows were already cut to gte its time.
+        key = (start.created_at, start.id)
+        found = []
+        for msg in rows.order_by('created_at', 'id'):
+            if (msg.created_at, msg.id) < key:
+                continue  # the ties (same moment) that came before it
+            got = item(msg)
+            if got:
+                found.append(got)
+                if len(found) == limit:
+                    break
+        yield from found
+        return
+
     # Newest first, in chunks, until there are enough.
+    # When paging back, internal tool steps or thoughts must not exhaust the budget
+    # and leave the reader with 0 readable turns (Justin, 30 Oct: 400 steps of an
+    # emergent loop returned 0 visible messages). Keep reading until we have enough
+    # conversational turns, or hit a safety ceiling.
     found, last = [], None
-    while len(found) < limit:
+    min_turns = min(15, limit) if limit >= 10 else 1
+    max_items = max(limit, limit * 3)
+    while len(found) < max_items:
         chunk = rows.order_by('-created_at')
         if last is not None:
             chunk = chunk.filter(created_at__lt=last)
@@ -1026,8 +1231,14 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
             got = item(msg)
             if got:
                 found.append(got)
-                if len(found) == limit:
-                    break
+                if len(found) >= limit:
+                    turns_count = sum(1 for k, _, _ in found if k in ('turn', 'compaction', 'event'))
+                    if turns_count >= min_turns or len(found) >= max_items:
+                        break
+        if len(found) >= limit:
+            turns_count = sum(1 for k, _, _ in found if k in ('turn', 'compaction', 'event'))
+            if turns_count >= min_turns or len(found) >= max_items:
+                break
     yield from reversed(found)
 
 
@@ -1166,7 +1377,7 @@ WAKE_REASON = re.compile(r'<mood-wake\b[^>]*?\breason=\\?"([a-z-]{1,20})\\?"')
 
 # An /announce the wake carried (the poller's announced_lines; services/announce.py): who, from where, its words.
 HEARD_AT = '[announced by '
-HEARD = re.compile(r'\[announced by ([\w.-]+) in #([\w-]+)(?: \(#m-([0-9a-f-]{36})\))?, [^\]]*\] ((?:[^\\]|\\[^n])*)')
+HEARD = re.compile(r'\[announced by ([\w.-]+) in #([\w.-]+)(?: \(#m-([0-9a-f-]{36})\))?, [^\]]*\] ((?:[^\\]|\\[^n])*)')
 
 
 def heard_in(text):
@@ -1225,7 +1436,7 @@ def bundle_marks(ids):
     from conversations.models import BundleRecord
     found = {}
     for r in BundleRecord.objects.filter(id__in=[i for i in set(ids) if i]):
-        before = (BundleRecord.objects.filter(agent=r.agent, mood=r.mood, requested_at__lt=r.requested_at)
+        before = (BundleRecord.objects.filter(emergent=r.emergent, mood=r.mood, requested_at__lt=r.requested_at)
                   .order_by('-requested_at').values_list('sha256', flat=True).first())
         found[str(r.id)] = {'id': str(r.id), 'sha': r.sha256[:8], 'new': before is not None and before != r.sha256}
     return found
@@ -1275,6 +1486,9 @@ def turn_payload(msg, text, mentionable=()):
     # A ```handoff block went to another Mood (services/handoff.py): a line says so, not the block.
     from .handoff import split as split_handoffs
     from .voice import split_voices
+    if from_wiki_tier(msg):
+        # Signed in with PickiPedia: an @emergent is plain text, not a mention (Justin, 3 Nov). People still are.
+        mentionable = set(mentionable) - agent_names()
     text, directions = split_voices(text)
     text, _ = split_handoffs(text)
     target, said = reply_to(text)
@@ -1293,6 +1507,9 @@ def turn_payload(msg, text, mentionable=()):
         'is_human': bool(getattr(getattr(msg.sender, 'thinkingentity', None),
                                  'is_biological_human', False)),
         'created_at': msg.created_at.isoformat(),
+        # Which turn it was in: the poller folds a lead-in (stop tool_use) only into its own session's
+        # later reply, not a later turn that belongs to a new session (re, 29 Oct).
+        'session': str(msg.session_id or ''),
         # Typed into the web composer rather than a runtime session: nobody
         # live is listening for it, so the poller need not wait.
         'via': 'web' if msg.source_file in POSTED else 'session',
@@ -1304,7 +1521,7 @@ def turn_payload(msg, text, mentionable=()):
         # Who linked here, or replied (services/links.py): shown under it.
         'linked_from': linked_from(msg.id),
         # Its links, which can be put on Tidings, and the one that is (services/tiding_links.py).
-        'links': tiding_links.links_in(said),
+        'links': tiding_links.links_of(msg.id, said),
         'tidings': tiding_links.by_message().get(str(msg.id), []),
         # A poll (services/polls.py): drawn as its card, its votes from the Mood's 'polls'.
         'poll': poll_of(said, mentionable),
@@ -1337,7 +1554,8 @@ _TOOL_WORDS = {
     'ToolSearch': 'finding a tool', 'Skill': 'reading up', 'TodoWrite': 'planning',
 }
 _MCP_WORDS = {'playwright': 'using the browser', 'pickipedia': 'on PickiPedia',
-              'magenta-memory-v2': 'remembering', 'magenta-memory': 'remembering'}
+              'magenta-memory-v2': 'remembering', 'magenta-memory': 'remembering',
+              'magenta_memory_v2': 'remembering'}  # as pi spells it: its MCP names, '-' made '_'
 
 
 # What an agent is doing while one of Claude Code's own commands runs: asked
@@ -1348,7 +1566,7 @@ COMMAND_DOING = {'compact': 'compacting', 'context': 'measuring its context', 'u
 
 def command_doing(text, agent):
     """'compacting' for a post like "/compact magent what to keep"; None for anything else."""
-    from .agent_commands import doing
+    from .emergent_commands import doing
     name = doing(text, agent, agent_names())
     return COMMAND_DOING.get(name) if name else None
 
@@ -1377,12 +1595,16 @@ def _when(msg):
 # resume into. Windows by model; the record shows Opus 5.5 sessions passing
 # 865k tokens, so its window is 1M. Anything unlisted is taken as 200k,
 # and a session seen past its window is taken to have the larger one.
-CONTEXT_WINDOWS = (('claude-opus-5', 1_000_000),)
+# First match wins. Every current Claude model reads 1M (Fable 5/5.1, Opus 5/5.5 and 4.6-4.8, Sonnet 5/5.5 and
+# 4.6, Haiku 5.5); Haiku 4.5 and older, 200k. Justin, 5 Nov: Fable 5.1, taken as 200k, showed a context at 100%.
+CONTEXT_WINDOWS = (('claude-haiku-4', 200_000), ('claude-sonnet-4-5', 200_000), ('claude-opus-4-5', 200_000),
+                   ('claude-3', 200_000), ('claude-', 1_000_000))
 DEFAULT_WINDOW = 200_000
 
 
 def context_window(model, tokens=0):
-    window = next((w for prefix, w in CONTEXT_WINDOWS if (model or '').startswith(prefix)), DEFAULT_WINDOW)
+    name = (model or '').rsplit('/', 1)[-1]  # anthropic/claude-fable-5-1: the model, not its vendor
+    window = next((w for prefix, w in CONTEXT_WINDOWS if name.startswith(prefix)), DEFAULT_WINDOW)
     return window if tokens <= window else max(window, 1_000_000)
 
 
@@ -1506,7 +1728,7 @@ def activity(mood, now=None, only=None):
     waiting for its runner to notice."""
     doing = _activity(mood, now, only)
     if doing and doing['doing'] != 'held':
-        stopped = latest_interrupt(mood, doing['agent'])
+        stopped = latest_interrupt(mood, doing['emergent'])
         if stopped and stopped['at_ts'] >= doing['since']:
             return None
     return doing
@@ -1525,7 +1747,7 @@ def activities(mood, now=None):
 
 
 def latest_interrupt(mood, agent=None):
-    """{'agent', 'by', 'at', 'at_ts'} for the newest time someone stopped
+    """{'emergent', 'by', 'at', 'at_ts'} for the newest time someone stopped
     `agent` (any agent, if None) here; None if nobody ever has."""
     for msg in (mood.messages.filter(source_file=INTERRUPT_SOURCE).order_by('-created_at')
                 .only('content', 'timestamp', 'created_at')[:20]):
@@ -1533,7 +1755,7 @@ def latest_interrupt(mood, agent=None):
         if agent is None or c.get('agent') == agent:
             at = _when(msg)
             from datetime import datetime, timezone as tz
-            return {'agent': c.get('agent'), 'by': c.get('by'), 'at_ts': at,
+            return {'emergent': c.get('agent'), 'by': c.get('by'), 'at_ts': at,  # the stored line says 'agent'
                     'at': datetime.fromtimestamp(at, tz.utc).isoformat()}
     return None
 
@@ -1571,6 +1793,7 @@ def _activity(mood, now=None, only=None):
     # bookkeeping -- Claude Code writes one just after a turn ends -- and
     # say nothing about whether anyone is working.
     rows = mood.messages.filter(is_sidechain=False).exclude(sender_id='system')
+    theirs = set()
     if only:
         rows = rows.exclude(sender_id__in=agents - {only})
         # Nor what came back to the others: their tool results are their sessions' lines, not this
@@ -1604,8 +1827,14 @@ def _activity(mood, now=None, only=None):
     if only:
         hold = held_in(mood.slug, now).get(only)
         if hold and hold['at'] >= _when(newest) and str(hold.get('reason') or '').startswith('waiting for'):
-            return {'agent': only, 'doing': 'held', 'why': hold['reason'], 'until': hold.get('until'),
+            return {'emergent': only, 'doing': 'held', 'why': hold['reason'], 'until': hold.get('until'),
                     'since': hold['at']}
+
+    ended = mood.messages.filter(sender_id='system', content__type='turn-result')
+    if only:
+        ended = ended.filter(content__agent=only)
+    ended = ended.order_by('-created_at').first()
+    ended = _when(ended) if ended is not None else None
 
     if newest.source_file in POSTED:
         named = [only] if only else named_in(newest)
@@ -1616,17 +1845,21 @@ def _activity(mood, now=None, only=None):
         # long as the runner keeps it -- an hour, at the hourly cap -- not
         # just the window an unexplained wait is shown for.
         hold = held_in(mood.slug, now).get(named[0])
-        if hold and hold['at'] >= _when(newest):
-            return {'agent': named[0], 'doing': 'held', 'why': hold['reason'], 'until': hold.get('until'),
+        turn_under_way = bool(hold and 'a turn is under way' in str(hold.get('reason') or ''))
+        if hold and hold['at'] >= _when(newest) and not turn_under_way:
+            return {'emergent': named[0], 'doing': 'held', 'why': hold['reason'], 'until': hold.get('until'),
                     'since': _when(newest)}
         alive = running_in(mood.slug, now).get(named[0])
-        if alive and alive['since'] <= _when(newest):
-            # Posted while its turn was already running: it's at work on that, not waking for this.
-            return {'agent': named[0], 'doing': 'still at work', 'since': alive['since']}
+        if turn_under_way or (alive and alive['since'] <= _when(newest)):
+            # Posted while its turn was already running: it's at work on that, not waking for this,
+            # and never 'held' (Justin, 30 Oct: "held: a turn is under way" stopped pulsing and activity).
+            since = alive['since'] if alive else _when(newest)
+            return {'emergent': named[0], 'doing': 'still at work', 'since': since,
+                    **({'why': hold['reason']} if turn_under_way else {})}
         if now - _when(newest) > ACTIVITY_WINDOW:
             return None
         # "@magent /compact" runs the command, not a turn: say what's happening.
-        return {'agent': named[0], 'doing': command_doing(prose(newest.content), named[0]) or 'waking',
+        return {'emergent': named[0], 'doing': command_doing(prose(newest.content), named[0]) or 'waking',
                 'since': _when(newest)}
 
     # Quiet past the window is a session that died -- unless its runner says the turn is still running
@@ -1643,14 +1876,17 @@ def _activity(mood, now=None, only=None):
     # watcher brings the run's own lines from its transcript a moment after the
     # runner's end -- a /compact's command line, a background task's notice --
     # and newest-arrived, they read as the agent at work again.
-    ended = mood.messages.filter(sender_id='system', content__type='turn-result')
-    if only:
-        ended = ended.filter(content__agent=only)
-    ended = ended.order_by('-created_at').first()
-    ended = _when(ended) if ended is not None else None
     if ended is not None and ended >= _when(newest):
         return None
     if newest.sender_id in agents and newest.stop_reason in TURN_ENDS:
+        # Its words are said, but its run hasn't ended: the runner still says it's running, with no turn-result
+        # since. A helper it started in the background is at work (Justin, 5 Nov: an audit running in #rabbithole,
+        # its emergent shown idle).
+        alive = running_in(mood.slug, now).get(newest.sender_id)
+        if alive and (not only or only == newest.sender_id) and (ended is None or ended < alive['since']):
+            helping = any(t['kind'] == 'helper' for t in background_tasks(mood, now))
+            return {'emergent': newest.sender_id, 'doing': 'working with helpers' if helping else 'still at work',
+                    'since': alive['since']}
         return None
     # Rows imported before stop_reason was kept: a plain reply that has sat
     # for half a minute with nothing after it is taken as the end of a turn.
@@ -1687,19 +1923,34 @@ def _activity(mood, now=None, only=None):
     start = streak[-1]
     if len(streak) == len(recent) == RECENT:
         # A long turn runs past the rows read above: find where it began.
+        # Bounded as the streak above is: a runner's turn-result ends a run as an end_turn line does, and the
+        # harness's own bookkeeping and the others' sessions are no line of this turn's. Without them, a turn
+        # begun by a wake (no post) and run past RECENT rows was dated from the last end_turn or post found,
+        # however old (Justin, 16 Nov: magent "thinking" 8 minutes, then 1,400 and more: since its last
+        # end_turn here, the day before).
         from django.db.models import Q
         mine = mood.messages.filter(is_sidechain=False)
         if only:
             mine = mine.exclude(sender_id__in=agents - {only})
+            if theirs:
+                mine = mine.exclude(session_id__in=theirs)
+        ends_run = Q(sender_id='system', content__type='turn-result')
+        if only:
+            ends_run &= Q(content__agent=only)
         boundary = (mine.filter(created_at__lt=start.created_at)
                     .filter(Q(sender_id__in=agents, stop_reason__in=TURN_ENDS) | Q(source_file__in=POSTED)
-                            | Q(content__type='command_output'))
+                            | Q(content__type='command_output') | ends_run)
                     .order_by('-created_at').first())
         if boundary is not None:
-            start = mine.filter(created_at__gt=boundary.created_at).order_by('created_at').first() or start
+            start = (mine.exclude(sender_id='system').filter(created_at__gt=boundary.created_at)
+                     .order_by('created_at').first() or start)
     # Which tools this turn has, as its wake said (Justin, 29 Oct: 🔨 by a pulsing name in the list).
     tools = next((said for said in (wake_said(prose(m.content) or '') for m in streak if m.sender_id == WAKE_SENDER) if said), '')
-    return {'agent': agent, 'doing': _doing(newest), 'since': _when(start), **{k: v for k, v in how.items() if v},
+    # When the turn began: as its runner noted it at the start, where the runner says so (Justin, 17 Nov: "note
+    # [it] at the start ... falling back to this logic" -- the record read above -- when it can't be had).
+    noted = running_in(mood.slug, now).get(agent)
+    since = noted['since'] if noted and (ended is None or ended < noted['since']) else _when(start)
+    return {'emergent': agent, 'doing': _doing(newest), 'since': since, **{k: v for k, v in how.items() if v},
             **({'tools': tools} if tools else {})}
 
 
@@ -1717,10 +1968,12 @@ TASK_HORIZONS = {'command': 2.5 * 3600, 'helper': 12 * 3600}
 TASK_HORIZON = max(TASK_HORIZONS.values())
 
 
-def background_tasks(mood, now=None):
+def background_tasks(mood, now=None, of_session=None):
     """Commands and helpers an agent started in the background here and that
     haven't ended, read from the record: the tool result that started each
-    one, and the <task-notification> that says it ended.
+    one, and the <task-notification> that says it ended. A helper says what it's
+    at and how many steps it has taken (its own transcript, agent-<id>.jsonl).
+    `of_session`: only those that session started.
     """
     import json
     import time
@@ -1776,6 +2029,15 @@ def background_tasks(mood, now=None):
             continue
         if session in over and over[session] >= at:
             continue
+        if of_session and str(session) != str(of_session):
+            continue
+        if task['kind'] == 'helper':
+            # What it's at (Justin, 5 Nov: "introspect the activities of the helpers").
+            lines = mood.messages.filter(is_sidechain=True, source_file=f'agent-{task_id}.jsonl')
+            task['steps'] = lines.filter(tooluse__isnull=False).count()
+            last = lines.select_related('tooluse', 'thought').order_by('-created_at').first()
+            if last is not None:
+                task['doing'], task['heard'] = _doing(last), _when(last)
         running.append(task)
     return running
 
@@ -1806,6 +2068,33 @@ def mood_description(mood):
     return description(mood)
 
 
+def said_in(mood):
+    """What the Mood list shows of what was said in a Mood: how much, when last, by whom, and whether it was handed
+    back. Each reads the whole of a big Mood (a second or two for #interfaces), and the list asks it of every Mood:
+    so it's kept, and read again only once something new lands there -- most Moods are quiet most of the time
+    (Justin, 1 Nov: the list took 25 s to build, every 30 s)."""
+    from django.core.cache import cache
+    newest = mood.messages.order_by('-created_at').values_list('created_at', flat=True).first()  # (mood, created_at)
+    stamp = newest.isoformat() if newest else ''
+    key = f'mood-said:{mood.pk}'
+    kept = cache.get(key)
+    if kept and kept['stamp'] == stamp:
+        return kept['said']
+    # What was said, not the system's own rows (a redeploy announced in every
+    # Mood, a rename, a turn's tally): those mustn't make a Mood look active.
+    last = last_said(mood)
+    said = {
+        'message_count': mood.messages.exclude(sender_id='system').count(),
+        'last_at': last.isoformat() if last else None,
+        'participants': sorted(e.name for e in mood.thinking_entities()),
+        'incorporated': bool(mood.thread_of_id) and mood.messages.filter(
+            sender_id='system', content__type__in=['incorporated', 'reforked', 'moved'])
+            .order_by('-created_at').values_list('content__type', flat=True).first() == 'incorporated',
+    }
+    cache.set(key, {'stamp': stamp, 'said': said}, 7 * 86400)
+    return said
+
+
 def mood_payload(mood, light=False):
     """A Mood as the page shows it. `light`: its name and description only, for a poll for what's new -- the
     count of everything it ever said, and everyone who ever spoke there, read the whole of a big Mood, and a
@@ -1821,19 +2110,22 @@ def mood_payload(mood, light=False):
     }
     if light:
         return head
-    # What was said, not the system's own rows (a redeploy announced in every
-    # Mood, a rename, a turn's tally): those mustn't make a Mood look active.
-    said = mood.messages.exclude(sender_id='system')
-    last = last_said(mood)
-    from conversations.models import Mood
+    from conversations.models import Message, Mood
+    said = said_in(mood)
     return {
         **head,
-        'message_count': said.count(),
-        'last_at': last.isoformat() if last else None,
-        'participants': sorted(e.name for e in mood.thinking_entities()),
+        **{k: v for k, v in said.items() if k != 'incorporated'},  # that one is a thread's only
         # A thread: where it was opened from, and when its emergents went on from there (forked; none: fresh).
         **({'thread_of': Mood.objects.filter(pk=mood.thread_of_id).values_list('slug', flat=True).first(),
-            'forked_at': mood.forked_at.isoformat() if mood.forked_at else None} if mood.thread_of_id else {}),
+            'forked_at': mood.forked_at.isoformat() if mood.forked_at else None,
+            # Handed back to its Mood to incorporate, and not forked again since (Justin, 29 Oct: an arrow).
+            'incorporated': said['incorporated'],
+            # An emergent compacted in its Mood since the fork (Justin, 29 Oct): what it was forked from is gone
+            # there, so the page shows it as fresh (🌱), whatever else it is, until it's forked again.
+            'compacted': bool(mood.forked_at) and Message.objects.filter(
+                mood_id=mood.thread_of_id, is_continuation_message=True, created_at__gt=mood.forked_at).exists()}
+           if mood.thread_of_id else {}),
         # Threads opened from here, newest first (closing one archives it).
         'threads': [{'slug': s, 'title': t or s} for s, t in mood.threads.order_by('-created_at').values_list('slug', 'title')],
+        'aliases': list(mood.aliases.values_list('slug', flat=True)),
     }

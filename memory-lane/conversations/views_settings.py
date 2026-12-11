@@ -12,7 +12,7 @@ from django.http import JsonResponse
 from django.conf import settings
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_GET, require_http_methods
+from django.views.decorators.http import require_GET, require_http_methods, require_safe
 
 from .models import Mood, Setting, ThinkingEntity
 from .services import mood_auth
@@ -22,7 +22,7 @@ from .services import settings as knobs
 def settings_state():
     agents = list(ThinkingEntity.objects.filter(is_biological_human=False).order_by('name')
                   .values_list('name', flat=True))
-    moods = [{'slug': m.slug, 'title': m.title or m.slug} for m in Mood.objects.order_by('slug')]
+    moods = [{'slug': m.slug, 'title': m.label} for m in Mood.objects.order_by('slug')]
     from .services import wiki_auth
     wiki_names = wiki_auth.names()
     rows = list(Setting.objects.exclude(key__in=knobs.MODERATION_KEYS))
@@ -32,7 +32,7 @@ def settings_state():
         'global_knobs': {k: {'default': d, 'help': h} for k, (d, h) in knobs.GLOBAL_KNOBS.items()},
         'efforts': knobs.EFFORTS,
         'choices': {'discretion': knobs.DISCRETIONS, 'verbosity': knobs.VERBOSITIES},
-        'agents': agents,
+        'emergents': agents,
         'moods': moods,
         # Every explicitly set slot, as it stands; anything absent is inherited.
         'set': [knobs.describe(row) for row in current.values()],
@@ -65,7 +65,28 @@ def makers_offered():
             for vendor, makers in sorted(found.items()) if vendor}
 
 
-SECTIONS = ('tidings', 'polls', 'prompts', 'status', 'settings')
+RECENT_BUNDLES = 8  # the newest bundles made, shown atop the instructions bundles section
+
+SECTIONS = ('tidings', 'polls', 'prompts', 'status', 'todo', 'deploys', 'ramp', 'tasks', 'journals', 'verify',
+            'hooks', 'traffic', 'settings')
+
+
+def _opened_on_its_own(request):
+    """A frame's own address (?embed=1) opened as a whole page -- a link in it opened in a new tab, or its
+    address copied and pasted (Justin, 4 Nov: no bar, and leaving it loaded everything again): sent to
+    the same place without ?embed, which is the one page showing it. The browser says what it's loading
+    for (Sec-Fetch-Dest); one that doesn't say gets the frame's page, as before. A link previewer doesn't say,
+    and is sent on too, to the address with the card (Justin, 13 Nov: a link pasted into Telegram with
+    ?embed=1 showed no card)."""
+    from .views_moods import PREVIEWER
+    if request.headers.get('Sec-Fetch-Dest') != 'document' and not PREVIEWER.search(request.headers.get('User-Agent', '')):
+        return None
+    from django.http import QueryDict
+    from django.shortcuts import redirect
+    rest = QueryDict(mutable=True)
+    rest.update(request.GET)
+    rest.pop('embed', None)
+    return redirect(request.path + (f'?{rest.urlencode()}' if rest else ''))
 
 
 def section(name):
@@ -76,6 +97,9 @@ def section(name):
         @require_GET
         def view(request):
             if request.GET.get('embed'):
+                whole = _opened_on_its_own(request)
+                if whole:
+                    return whole
                 response = page(request)
                 # Framed by the one page, and only by a page of ours (Django's default is DENY).
                 response['X-Frame-Options'] = 'SAMEORIGIN'
@@ -87,13 +111,236 @@ def section(name):
     return wrap
 
 
+@section('todo')
+def todo_page(request):
+    """Every Mood's to-do items (services/todo.py), one line each: grouped, sorted and filtered on the page.
+    Justin, 30 Oct: another page combining all to-dos across all Moods; 21 Nov: "sorting, filtration, obvious
+    types, _realllly_ terse headlines"."""
+    device = mood_auth.device_for(request)
+    from .services import deploys, todo
+    from .services.mood_view import pickipedia_url
+    state = todo.all_todos()
+    # The deploy items read as boxes, not as asks unaware of each other (Justin, 25 Nov): the strip above the
+    # list, shown when the deploy type is chosen; /deploys/ has the whole queue.
+    try:
+        queue = deploys.queue()
+    except Exception:  # noqa: BLE001 -- githouse unreadable: the list stands on its own
+        queue = {}
+    return render(request, 'conversations/mood_todo.html', {
+        'todos': state,
+        'queue': queue,
+        'wiki': pickipedia_url(),
+        'viewer': device.entity_id if device else getattr(settings, 'PREVIEW_VIEWER', ''),
+        'embed': True,
+    })
+
+
+@section('deploys')
+def deploys_page(request):
+    """The deploy queue: one box, at most, for each server, and what each is waiting for (services/deploys.py).
+    Justin, #ramp, 25 Nov: "deploys separated, and at-most one for each box? Show which PRs are already merged
+    and awaiting deploy?\""""
+    from .services import deploys
+    device = mood_auth.device_for(request)
+    can_change = bool(device) and device.entity.is_biological_human   # the standing list is a person's to edit
+    return render(request, 'conversations/mood_deploys.html', {'queue': deploys.queue(), 'embed': True,
+                                                               'can_change': can_change})
+
+
+@require_GET
+def api_deploy_queue(request):
+    """The deploy queue: {"boxes", "owed", "ready", "asks"} (services/deploys.py)."""
+    from .services import deploys
+    return JsonResponse(deploys.queue())
+
+
+@require_http_methods(['GET', 'POST'])
+def api_deploy_needs(request):
+    """The standing list (services/deploy_needs.py; Justin, #ramp, 10 Dec: "a standing dict, where the keys are
+    server and the values are tuples of branch names or other reasons"). GET: {"standing": {server: [need]},
+    "cleared": {server: [need]}}. POST {"server", "reason"} adds a need in words (a branch named in it, as
+    repo:branch, becomes a need for that branch), or {"clear": id} clears one by hand: a signed-in person's."""
+    from .services import deploy_needs, deploys, servers as srv
+    if request.method == 'GET':
+        return JsonResponse({'standing': deploy_needs.standing(),
+                             'cleared': {name: deploy_needs.cleared(name) for name in srv.NAMES}})
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in to change the standing list'}, status=401)
+    if not device.entity.is_biological_human:
+        return JsonResponse({'error': 'an emergent asks with <deploy to="…"/> in a Mood'}, status=403)
+    try:
+        body = json.loads(request.body)
+    except ValueError:
+        return JsonResponse({'error': 'expected JSON'}, status=400)
+    person = device.entity_id
+    if body.get('clear') is not None:
+        try:
+            need = deploy_needs.clear_by_hand(int(body['clear']), person)
+        except (TypeError, ValueError):
+            need = None
+        if need is None:
+            return JsonResponse({'error': 'no standing need by that id'}, status=404)
+        deploys.forget()
+        return JsonResponse({'cleared': need.id, 'by': need.cleared_by})
+    server, reason = str(body.get('server') or ''), str(body.get('reason') or '').strip()
+    if server not in srv.NAMES or not reason:
+        return JsonResponse({'error': f'expected {{"server": one of {", ".join(srv.NAMES)}, "reason"}}'},
+                            status=400)
+    made = deploy_needs.from_words(reason, who=person, source='person', key=f'person:{person}:{reason[:120]}',
+                                   servers=[server])
+    deploys.forget()
+    return JsonResponse({'made': [n.id for n in made]}, status=201)
+
+
+@require_GET
+def api_todo(request):
+    """All to-dos across all Moods, reverse chronologically: {"items", "total", "open", "done", "moods"}."""
+    from .services import todo
+    return JsonResponse(todo.all_todos())
+
+
+def faq_page(request):
+    """The FAQ (PickiPedia's Magenta:FAQ) as slides: one question at a time (services/faq.py)."""
+    from .services import faq
+    return render(request, 'conversations/mood_document.html', {
+        'doc': {**faq.state(), 'title': 'FAQ', 'slides': True}, 'source': faq.page_url(),
+        'cover': 'frequently asked questions'})
+
+
+def document_page(request, name):
+    """A Magenta page in [[Category:Magenta top-level documents]], at /<its name>/: slides if it's also in
+    [[Category:Magenta slideshows]], else a straight document (services/documents.py). Anything else: not found."""
+    from django.http import Http404
+    from .services import documents
+    title = documents.listed().get(name)
+    if not title:
+        raise Http404(name)
+    return render(request, 'conversations/mood_document.html', {
+        'doc': documents.read(title), 'source': documents.page_url(title), 'cover': ''})
+
+
+_TOUR_FILES = {'driver.js': ('driver.js.iife.js', 'text/javascript'), 'driver.css': ('driver.css', 'text/css')}
+
+
+@require_GET
+def tour_asset(request, name):
+    """driver.js and its CSS, vendored (conversations/vendor/driverjs): loaded only when someone starts the tour."""
+    from pathlib import Path
+    from django.http import Http404, HttpResponse
+    if name not in _TOUR_FILES:
+        raise Http404(name)
+    file, kind = _TOUR_FILES[name]
+    response = HttpResponse((Path(__file__).resolve().parent / 'vendor' / 'driverjs' / file).read_bytes(), content_type=kind)
+    response['Cache-Control'] = 'public, max-age=86400'
+    return response
+
+
+@require_GET
+def api_tour(request):
+    """{"revision", "steps", "error"}: the guided tour as Magenta:Tour's trusted revision says (services/tour.py),
+    only the steps whose anchor this page has."""
+    from .services import tour
+    return JsonResponse(tour.runnable())
+
+
+@section('journals')
+def journals_page(request):
+    """The emergents' journals (services/journals.py), newest entries first. Justin, 8 Nov: "add journals to the
+    chevron menu"."""
+    from .services import journals
+    return render(request, 'conversations/mood_journals.html', {'board': journals.board(), 'embed': True})
+
+
+@section('tasks')
+def tasks_page(request):
+    """Every emergent's tasks (services/tasks.py): what each page says, when each last ran, the newest runs.
+    Justin, 7 Nov: "another page in that list: Tasks"."""
+    from .services import tasks
+    return render(request, 'conversations/mood_tasks.html', {'board': tasks.board(), 'embed': True})
+
+
+@section('ramp')
+def ramp_page(request):
+    """The ramp (services/ramp.py; Cryptograss:Moods/ramp/Plan, section 2): every open pull request and
+    githouse branch across our repositories, the last few merged, the names used, githouse's log.
+    Justin, 7 Nov: "Does githouse have a UI that I can see?" -- "build the ramp view"."""
+    from django.core.cache import cache
+    from .services import merge_orders, mood_auth, ramp, thumbs, work_pages as work
+    # Serve the last board at once and rebuild behind the scenes when it only aged past BOARD_FOR (11.1 s on
+    # maybelle, 15 Nov); build fresh only on first boot or right after ramp.changed() marked a merge ('built': 0).
+    board = ramp.board(stale_ok=bool((cache.get(ramp.KEY) or {}).get('built')))
+    work.with_merged_pages(board.get('merged', []))
+    device = mood_auth.device_for(request)
+    # The Merge buttons, for a merger signed in with their SSH key (Plan, section 10); githouse checks again.
+    can_merge = bool(device) and device.tier == 'key' and merge_orders.can_press(device.entity_id)
+    open_ = ramp.with_people(work.with_pages(thumbs.with_thumbs(ramp.with_tests(ramp.ordered(board['open'], ''), fast=True))))
+    ramp.with_blocks(open_)
+    return render(request, 'conversations/mood_pulls.html',
+                  {'board': board, 'open': open_,
+                   # Who's on each, for the buttons that show or hide them (Justin, 9 Nov, #ramp).
+                   'everyone': ramp.everyone(open_),
+                   'embed': True, 'can_merge': can_merge,
+                   # main against production, with a Promote… button (Justin, #ramp, 11 Nov).
+                   'promotions': merge_orders.promotions(),
+                   # The 👍 (Plan, section 8): any signed-in person, at either tier.
+                   'can_thumb': bool(device) and device.entity.is_biological_human,
+                   'me': device.entity_id if device else ''})
+
+
+@section('hooks')
+def hooks_page(request):
+    """The wiki hooks: what happens here when a page changes on PickiPedia, the push's state and the log of
+    runs (services/wiki_hooks.py). Justin, 7 Nov: "Can I see all the hooks as a page under the chevron?"
+    """
+    from .services import wiki_hooks
+    return render(request, 'conversations/mood_hooks.html', {'state': wiki_hooks.state(), 'embed': True})
+
+
+@section('traffic')
+def traffic_page(request):
+    """Each site's traffic in three windows, and the link to its whole dashboard (services/traffic.py; Justin,
+    #performance, 12 and 22 Nov). Caddy answers /stats/ itself on magenta's name, so this section is /traffic/."""
+    from .services import traffic
+    return render(request, 'conversations/mood_traffic.html', {'traffic': traffic.state(), 'embed': True})
+
+
+@section('verify')
+def verify_page(request):
+    """The pages the emergents are told from, and which wait for a verify (services/verify.py).
+    Justin, 31 Oct: "a page with links to all the places that need to be verified for regular operation"."""
+    from .services import verify
+    from .models import BundleRecord
+    # The newest bundles made, at the top (Justin, 7 Nov: "show the last few generated bundles").
+    recent = BundleRecord.objects.filter(produced_at__isnull=False).order_by('-produced_at')[:RECENT_BUNDLES]
+    return render(request, 'conversations/mood_verify.html', {
+        'verify': verify.state(), 'embed': True, 'recent': recent,
+        'bundles_url': 'https://pickipedia.xyz/wiki/Special:EmergentBundles'})
+
+
+@require_GET
+def api_verify(request):
+    """{"pages", "editors", "waiting", "error"}: as the verify section shows them."""
+    from .services import verify
+    return JsonResponse(verify.state())
+
+
 @section('settings')
 def settings_page(request):
+    from .services.interface_words import SOUND_DEFAULTS
+    from .services.mood_view import pickipedia_url
+    from .views_moods import interface_words
     device = mood_auth.device_for(request)
     return render(request, 'conversations/mood_settings.html', {
         'viewer': device.entity_id if device else '', 'embed': True,
         # Anyone's voice is chosen with an SSH key; your own from any sign-in (views_auth.api_speaker_voice).
-        'key_holder': bool(device and device.tier == 'key' and device.entity.is_biological_human)})
+        'key_holder': bool(device and device.tier == 'key' and device.entity.is_biological_human),
+        # The team's sound defaults (Magenta:Sounds), beside this browser's own choices (Justin, 5 Nov).
+        'sound_words': json.dumps({k: v for k, v in interface_words().items() if k in SOUND_DEFAULTS}),
+        'pickipedia_url': pickipedia_url()})
 
 
 @section('status')
@@ -138,23 +385,61 @@ def tidings_page(request):
         _rights(link, device)
     return render(request, 'conversations/mood_tidings.html', {
         'tidings': state,
+        'stream': tidings.stream(state['pictures'], state['releases']),
         'order': order,
         'picture_cap': tidings.PICTURES,
-        'viewer': device.entity_id if device else '',
+        'viewer': device.entity_id if device else getattr(settings, 'PREVIEW_VIEWER', ''),
         'embed': True,
     })
 
 
+def _work_context(tiding_id, device):
+    """{'work', 'can_merge', 'can_thumb', 'me'} for a piece of work's page; {} for any other tiding."""
+    from .models import WorkTiding
+    from .services import merge_orders, ramp, thumbs, tiding_links, work_pages as work
+    page = WorkTiding.objects.filter(tiding_id=tiding_id).first()
+    if page is None:
+        return {}
+    panel = work.panel(page)
+    if panel['item']:
+        thumbs.with_thumbs([panel['item']])  # its 👍s; its open merge asks came with it (ramp.asks)
+    panel['tests'] = ramp.test_runs_fast().get((panel['repo'], panel['head'])) if panel['head'] else None
+    panel['description_html'] = tiding_links.said_html(panel['description']) if panel['description'] else ''
+    panel['address'] = work.address(panel['repo'], panel['branch'])  # its own, in the ramp
+    return {'work': panel, 'highlight_css': work.highlight_css(),
+            'can_merge': bool(device) and device.tier == 'key' and merge_orders.can_press(device.entity_id),
+            'can_thumb': bool(device) and device.entity.is_biological_human,
+            'me': device.entity_id if device else ''}
+
+
 @ensure_csrf_cookie
-@require_GET
+@require_safe  # HEAD too: a previewer may ask it before it reads the page (Justin, 13 Nov)
 def tiding_page(request, tiding_id):
     """One link's page: itself and what's been said about it, as a comment can be said. Asked for with
-    ?embed=1, it draws inside the one page's Tidings frame; without, the one page, on Tidings."""
-    from .services import tiding_links
+    ?embed=1, it draws inside the one page's Tidings frame; without, the one page, on Tidings. A candidate
+    branch's page has its own address in the ramp, and is sent there."""
     from .views_auth import _uuid_or_none
     if not request.GET.get('embed'):
+        from .models import WorkTiding
+        from .services import work_pages as work
+        page = WorkTiding.objects.filter(tiding_id=_uuid_or_none(tiding_id)).first() if _uuid_or_none(tiding_id) else None
+        if page is not None:
+            from django.shortcuts import redirect
+            return redirect(work.address(page.repo, page.branch))
         from .views_moods import moods_page
-        return moods_page(request, section='tidings')
+        from .services import tiding_links
+        # Shared somewhere, its card: what the link is, not "magenta" (tiding_links.card).
+        found = tiding_links.card(_uuid_or_none(tiding_id)) if _uuid_or_none(tiding_id) else None
+        return moods_page(request, section='tidings', card=found)
+    whole = _opened_on_its_own(request)
+    if whole:
+        return whole
+    return _tiding_response(request, tiding_id)
+
+
+def _tiding_response(request, tiding_id):
+    from .services import tiding_links
+    from .views_auth import _uuid_or_none
     device = mood_auth.device_for(request)
     viewer = device.entity_id if device else None
     try:
@@ -166,14 +451,48 @@ def tiding_page(request, tiding_id):
         from .services import wiki_auth
         response = render(request, 'conversations/mood_tiding.html', {
             'tiding': _rights(state, device),
+            # A piece of work's page (Plan, section 9): the work above its comments.
+            **_work_context(state['id'], device),
             'viewer': viewer,
             'embed': True,
             'wiki_signin': wiki_auth.enabled(),
             # [[ in the box suggests PickiPedia titles, asked of the wiki itself (as the Moods' composer does).
             'pickipedia_url': getattr(settings, 'PICKIPEDIA_URL', 'https://pickipedia.xyz').rstrip('/'),
         })
-    response['X-Frame-Options'] = 'SAMEORIGIN'  # drawn in the one page's Tidings frame, as section() allows
+    response['X-Frame-Options'] = 'SAMEORIGIN'  # drawn in the one page's frame, as section() allows
     return response
+
+
+@ensure_csrf_cookie
+@require_GET
+def candidate_page(request, repo, branch):
+    """A candidate branch's page: /ramp/<repo>/<branch>/, in the ramp (Justin, 9 Nov: "why does it take me to
+    tidings?"). Asked for with ?embed=1, it draws in the one page's ramp frame; without, the one page, on the
+    ramp, at it. Its Tiding is made the first time a signed-in person asks for it (work_pages.open_page)."""
+    if not request.GET.get('embed'):
+        from .views_moods import moods_page
+        return moods_page(request, section='ramp')
+    whole = _opened_on_its_own(request)
+    if whole:
+        return whole
+    from django.http import HttpResponse
+    from .services import work_pages as work
+    page = work.page_of(repo, branch)
+    if page is None:
+        device = mood_auth.device_for(request)
+        if not (device and device.entity.is_biological_human):
+            response = HttpResponse(f'{repo}:{branch} has no page yet; signed in, you can open one.', status=404,
+                                    content_type='text/plain; charset=utf-8')
+            response['X-Frame-Options'] = 'SAMEORIGIN'
+            return response
+        try:
+            tiding = work.open_page(device.entity, repo, branch)
+        except work.Invalid as e:
+            response = HttpResponse(str(e), status=getattr(e, 'status', 400), content_type='text/plain; charset=utf-8')
+            response['X-Frame-Options'] = 'SAMEORIGIN'
+            return response
+        return _tiding_response(request, str(tiding.id))
+    return _tiding_response(request, str(page.tiding_id))
 
 
 @section('prompts')
@@ -189,9 +508,10 @@ def prompts_page(request):
 @section('polls')
 def polls_page(request):
     """Polls & Plebiscites: every Mood's polls in one place, open ones first (services/polls.py)."""
+    from .views_moods import interface_words
     device = mood_auth.device_for(request)
     return render(request, 'conversations/mood_polls.html', {
-        'viewer': device.entity_id if device else '', 'embed': True})
+        'viewer': device.entity_id if device else '', 'embed': True, 'interface_words': json.dumps(interface_words())})
 
 
 @require_GET
@@ -271,6 +591,14 @@ def api_prompts(request):
 
 
 @require_GET
+def api_traffic(request):
+    """Each site's traffic in three windows, as its own box counted it (services/traffic.py): what the stats
+    section draws, and what it asks again for while it's open."""
+    from .services import traffic
+    return JsonResponse(traffic.state())
+
+
+@require_GET
 def api_tidings_badges(request):
     """{"tidings", "comments"}: what's new on Tidings since ?since= (an ISO time) -- the nav button's two
     badges (Justin, 21 Oct)."""
@@ -301,21 +629,34 @@ def api_settings(request):
         body = json.loads(request.body)
         key = str(body['key'])
     except (ValueError, KeyError, TypeError):
-        return JsonResponse({'error': 'expected {"key": ..., "value": ..., "mood": slug|null, "agent": name|null}'},
+        return JsonResponse({'error': 'expected {"key": ..., "value": ..., "mood": slug|null, "emergent": name|null}'},
                             status=400)
+    if 'agent' in body:  # a page from before the rename: refused, never read as every emergent
+        from .views_auth import OLD_PAGE
+        return JsonResponse({'error': OLD_PAGE}, status=400)
     mood = agent = None
     if body.get('mood'):
         mood = Mood.objects.filter(slug=body['mood']).first()
         if mood is None:
             return JsonResponse({'error': f"no Mood {body['mood']}"}, status=400)
-    if body.get('agent'):
-        agent = ThinkingEntity.objects.filter(name=body['agent'], is_biological_human=False).first()
+    if body.get('emergent'):
+        agent = ThinkingEntity.objects.filter(name=body['emergent'], is_biological_human=False).first()
         if agent is None:
-            return JsonResponse({'error': f"no agent {body['agent']}"}, status=400)
+            return JsonResponse({'error': f"no emergent {body['emergent']}"}, status=400)
     try:
+        if body.get('all_emergents'):  # all emergents' setting in every Mood at once (e.g. mention-only)
+            if mood is not None or key not in knobs.KNOBS:
+                return JsonResponse({'error': 'all_emergents: key must be a per-emergent knob, no Mood'}, status=400)
+            emergents = ThinkingEntity.objects.filter(is_biological_human=False)
+            val = body.get('value')
+            note = body.get('note', 'all emergents')
+            rows = []
+            for a in emergents:
+                rows.extend(knobs.change_every_mood(key, val, a, by=device.entity, note=note))
+            return JsonResponse({'set': [knobs.describe(r) for r in rows]}, status=201)
         if body.get('every_mood'):  # one agent's setting, in every Mood at once (the settings page's Set)
             if agent is None or mood is not None or key not in knobs.KNOBS:
-                return JsonResponse({'error': 'every_mood: one agent, one per-agent setting, no Mood'}, status=400)
+                return JsonResponse({'error': 'every_mood: one emergent, one per-emergent setting, no Mood'}, status=400)
             rows = knobs.change_every_mood(key, body.get('value'), agent, by=device.entity, note=body.get('note', ''))
             return JsonResponse({'set': [knobs.describe(r) for r in rows]}, status=201)
         row = knobs.change(key, body.get('value'), mood=mood, agent=agent, by=device.entity,
@@ -391,7 +732,7 @@ def instructions_page(request, slug):
     from poller.mood_poller import wake_frames
 
     mood = Mood.by_slug_or_404(slug)
-    agent = request.GET.get('agent', 'magent').lower()
+    agent = request.GET.get('emergent', 'magent').lower()
     if not ThinkingEntity.objects.filter(name=agent, is_biological_human=False).exists():
         agent = 'magent'  # an agent's name only: it names the pages read
     resolved = knobs.resolve(slug, agent)
@@ -409,7 +750,7 @@ def instructions_page(request, slug):
             return "(the harness's default)"
         return value
     shown = [(knobs.KNOBS[k][1], k, plain(k, resolved[k])) for k in knobs.KNOBS]
-    bundles = 'https://pickipedia.xyz/wiki/Special:AgentBundles?' + urllib.parse.urlencode({'agent': agent, 'mood': slug})
+    bundles = 'https://pickipedia.xyz/wiki/Special:EmergentBundles?' + urllib.parse.urlencode({'emergent': agent, 'mood': slug})
     return render(request, 'conversations/mood_instructions.html', {
         'mood': mood, 'agent': agent, 'instructions': instructions_now(agent, slug), 'bundles_url': bundles,
         'settings': shown, 'frames': frames, 'standing': standing_instructions(), 'standing_source': STANDING_SOURCE,
@@ -421,3 +762,38 @@ def rules_page(request, slug):
     from django.shortcuts import redirect
     return redirect(f'/moods/{slug}/instructions/' + (f'?{request.GET.urlencode()}' if request.GET else ''),
                     permanent=True)
+
+
+@require_GET
+def api_branches(request):
+    """githouse's branches.json: every repository's branches, live, merged and closed, for the composer's
+    repo:branch autocomplete (maybelle-config#250; Cryptograss:Moods/ramp/Plan). Read from
+    settings.GITHOUSE_DIR, maybelle's copy mounted read-only into this container; {} until there is one."""
+    from .services import githouse
+    path = githouse.root() / 'branches.json'
+    try:
+        branches = json.loads(path.read_text())
+    except (OSError, ValueError):
+        branches = {}
+    if not isinstance(branches, dict):
+        branches = {}
+    # And every open pull request's branch githouse doesn't hold: one opened on GitHub before the flip (magenta#436,
+    # magent/todo-every-pr) is on the ramp, but githouse has only its refs/pull/436/head, so ~ never offered it
+    # (Justin, 13 Nov). Live, as the ramp has it; from the ramp's last board, which a caller never waits on.
+    from .services import ramp
+    try:
+        board = ramp.board(stale_ok=True)
+    except Exception:  # noqa: BLE001 -- githouse's list alone, as before
+        board = {}
+    for item in board.get('open') or []:
+        repo, branch = item.get('repo'), item.get('branch')
+        if not (repo and branch and item.get('number')) or item.get('state') == 'merged':
+            continue
+        kinds = branches.setdefault(repo, {})
+        if not isinstance(kinds, dict) or any(branch in (kinds.get(k) or {}) for k in ('live', 'merged', 'closed')):
+            continue
+        kinds.setdefault('live', {})[branch] = item.get('head') or ''
+        kinds.setdefault('pulls', {})[branch] = item['number']  # its number: one without an owner/ is named by it
+    response = JsonResponse(branches)
+    response['Cache-Control'] = 'public, max-age=60'
+    return response

@@ -5,16 +5,8 @@
 <meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>prompts · magenta</title>
+{% include "conversations/_theme.html" %}
 <style>
-  :root {
-    --bg: #fbfaf7; --panel: #ffffff; --ink: #1f1d1a; --muted: #6b6560;
-    --line: #e6e1d8; --accent: #b8106b; --accent-soft: #fbe7f1; --code: #f3efe8;
-    --ok: #2e9e5b; --warn: #d48806; --err: #c0392b;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #161417; --panel: #1f1c20; --ink: #ece7e1; --muted: #a39b93;
-            --line: #36313a; --accent: #ef5aa6; --accent-soft: #3a1a2b; --code: #29252c; }
-  }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
          font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--bg); }
@@ -44,14 +36,11 @@
   .prompt .cost { margin-top: 6px; }
   .none { color: var(--muted); font-size: 13px; }
   .viz-root {
-    --surface-1: var(--panel); --grid: var(--line); --other: #9b968f;
-    --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
-    --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
-  }
-  @media (prefers-color-scheme: dark) {
-    .viz-root { --other: #77726c;
-      --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
-      --series-5: #d55181; --series-6: #008300; --series-7: #9085e9; --series-8: #e66767; }
+    --surface-1: var(--panel); --grid: var(--line); --other: light-dark(#9b968f, #77726c);
+    --series-1: light-dark(#2a78d6, #3987e5); --series-2: light-dark(#eb6834, #d95926);
+    --series-3: light-dark(#1baf7a, #199e70); --series-4: light-dark(#eda100, #c98500);
+    --series-5: light-dark(#e87ba4, #d55181); --series-6: #008300;
+    --series-7: light-dark(#6250d6, #9085e9); --series-8: light-dark(#e34948, #e66767);
   }
   .filters { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 13px; margin-bottom: 10px; }
   .filters select { font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--line);
@@ -104,10 +93,19 @@
 <header>
   <a class="brand" href="/moods/">magenta</a>
   <nav>
-    <a href="/moods/status/">status</a>
-    <a href="/moods/tidings/">tidings</a>
-    <a href="/moods/prompts/" aria-current="page">prompts</a>
-    <a href="/moods/settings/">settings</a>
+    <a href="/status/">status</a>
+    <a href="/tidings/">tidings</a>
+    <a href="/polls/">polls</a>
+    <a href="/prompts/" aria-current="page">prompts</a>
+    <a href="/todo/">todo</a>
+    <a href="/deploys/">deploys</a>
+    <a href="/ramp/">ramp</a>
+    <a href="/tasks/">tasks</a>
+    <a href="/journals/">journals</a>
+    <a href="/verify/">bundles</a>
+    <a href="/hooks/">wiki hooks</a>
+    <a href="/traffic/">stats</a>
+    <a href="/settings/">settings</a>
   </nav>
 </header>
 <main>
@@ -144,8 +142,8 @@
     <div class="multiples" id="u-moods"></div>
     <h3>Most expensive turns, past 24 hours</h3>
     <div class="tabs" role="tablist">
-      <button role="tab" data-tab="anthropic" aria-selected="true">Anthropic</button>
-      <button role="tab" data-tab="openrouter" aria-selected="false">OpenRouter</button>
+      <button role="tab" data-tab="openrouter" aria-selected="true">OpenRouter</button>
+      <button role="tab" data-tab="anthropic" aria-selected="false">Anthropic</button>
       <button role="tab" data-tab="other" aria-selected="false" hidden>other vendors</button>
     </div>
     <div id="u-top"></div>
@@ -170,13 +168,13 @@
           #{{ prompt.mood }}
           · <a href="/moods/{{ prompt.mood }}/#m-{{ prompt.id }}">{{ prompt.at|date:"M j, g:i A" }}</a>
           {% if prompt.block %}· block {{ prompt.block }}{% endif %}
-          <span class="chip">mentions {% for agent in prompt.agents %}@{{ agent }}{% if not forloop.last %} {% endif %}{% endfor %}</span>
+          <span class="chip">mentions {% for agent in prompt.emergents %}@{{ agent }}{% if not forloop.last %} {% endif %}{% endfor %}</span>
         </div>
         <div class="body">{{ prompt.snippet }}{% if prompt.text|length > 280 %}…{% endif %}</div>
         {% if prompt.kind == "paired" %}
         <div class="then">then said, right after:
           <span class="said">“{{ prompt.trigger.snippet }}”</span>
-          {% for agent in prompt.trigger.agents %}@{{ agent }}{% if not forloop.last %} {% endif %}{% endfor %}
+          {% for agent in prompt.trigger.emergents %}@{{ agent }}{% if not forloop.last %} {% endif %}{% endfor %}
           · <a class="at" href="/moods/{{ prompt.mood }}/#m-{{ prompt.trigger.id }}">{{ prompt.trigger.at|date:"M j, g:i A" }}</a>
         </div>
         {% endif %}
@@ -184,7 +182,7 @@
         <div class="cost">
           {% for turn in prompt.turns %}
           <span class="chip" title="what answered it: {{ turn.model }} · {{ turn.in }} tokens in, {{ turn.out }} out, {{ turn.calls }} call{{ turn.calls|pluralize }}{% if turn.paid %} · the harness's own cost{% elif turn.cost %} · cost per the price list{% else %} · no price known for this model{% endif %}">
-            @{{ turn.agent }} {{ turn.tokens }}{% if turn.cost %} · {{ turn.cost }}{% endif %}
+            @{{ turn.emergent }} {{ turn.tokens }}{% if turn.cost %} · {{ turn.cost }}{% endif %}
           </span>
           {% endfor %}
         </div>
@@ -214,14 +212,14 @@
   const SLOTS = 7;  // categorical slots before the rest fold into "other"
   const $ = id => document.getElementById(id);
   const tip = $('u-tip');
-  let state = null, tab = 'anthropic';
+  let state = null, tab = 'openrouter';
 
   const usd = v => v >= 100 ? '$' + Math.round(v) : v >= 1 ? '$' + v.toFixed(2) : v > 0 ? '$' + v.toFixed(3) : '$0';
   const tok = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M'
                  : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(Math.round(n));
   const fmt = (m, v) => m === 'usd' ? usd(v) : tok(v);
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  // A slice: [bucket, agent, mood, model, harness, calls, ctx, cached, out, usd, unpriced]
+  // A slice: [bucket, emergent, mood, model, harness, calls, ctx, cached, out, usd, unpriced]
   const COL = { agent: 1, mood: 2, model: 3, harness: 4 }, VAL = { calls: 5, ctx: 6, cached: 7, out: 8, usd: 9 };
 
   function colours(names, dim) {
@@ -238,7 +236,7 @@
 
   function series(slices, dim, measure) {
     // [{name, values[bucket]}], the first SLOTS by the range's own order, the rest as one "other".
-    const order = dim === 'agent' ? state.agents : dim === 'harness' ? HARNESSES : state[dim + 's'];
+    const order = dim === 'agent' ? state.emergents : dim === 'harness' ? HARNESSES : state[dim + 's'];
     const keep = new Set(dim === 'agent' || dim === 'harness' ? order : order.slice(0, SLOTS));
     const by = new Map();
     for (const s of slices) {
@@ -354,19 +352,31 @@
     const paid = measure === 'usd' ? state.slices.filter(s => s[4] !== 'anthropic') : state.slices;
     bars($('u-overall'), series(paid, 'harness', measure), 'harness', measure, 170);
 
-    $('u-agents').innerHTML = state.agents.map(a => `<div><h4>${esc(a)} <span></span></h4><div data-agent="${esc(a)}"></div></div>`).join('');
-    for (const a of state.agents) {
+    $('u-agents').innerHTML = state.emergents.map(a => `<div><h4>${esc(a)} <span></span></h4><div data-agent="${esc(a)}"></div></div>`).join('');
+    for (const a of state.emergents) {
       const mine = paid.filter(s => s[1] === a), box = $('u-agents').querySelector(`[data-agent="${CSS.escape(a)}"]`);
       box.previousElementSibling.querySelector('span').textContent = fmt(measure, sum(mine, measure));
       bars(box, series(mine, by, measure), by, measure);
     }
 
+    function drillDownMood(m) {
+      const pick = document.getElementById('kindsMood');
+      if (!pick) return;
+      if (!Array.from(pick.options).some(o => o.value === m)) pick.add(new Option('#' + m, m));
+      pick.value = m;
+      pick.dispatchEvent(new Event('change'));
+      const target = document.getElementById('kinds') || pick;
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
     const moods = state.moods.slice(0, 9);
-    $('u-moods').innerHTML = moods.map(m => `<div><h4><a href="/moods/${encodeURIComponent(m)}/">#${esc(m)}</a> <span></span></h4><div data-mood="${esc(m)}"></div></div>`).join('');
+    $('u-moods').innerHTML = moods.map(m => `<div><h4 style="cursor:pointer" title="Drill down into #${esc(m)} wakes"><a href="/moods/${encodeURIComponent(m)}/" onclick="event.stopPropagation()">#${esc(m)}</a> <span></span></h4><div data-mood="${esc(m)}" style="cursor:pointer" title="Drill down into #${esc(m)} wakes"></div></div>`).join('');
     for (const m of moods) {
       const here = paid.filter(s => s[2] === m), box = $('u-moods').querySelector(`[data-mood="${CSS.escape(m)}"]`);
       box.previousElementSibling.querySelector('span').textContent = fmt(measure, sum(here, measure));
+      box.previousElementSibling.addEventListener('click', () => drillDownMood(m));
       bars(box, series(here, 'agent', measure), 'agent', measure, 120);
+      box.addEventListener('click', () => drillDownMood(m));
     }
     drawTop();
   }
@@ -388,7 +398,7 @@
       <th class="n">calls</th><th class="n">context read</th><th class="n">largest</th><th class="n">cached</th>
       <th class="n">written</th><th class="n">cost</th></tr></thead><tbody>` + rows.map(r => `<tr>
       <td class="n"><a href="/moods/${encodeURIComponent(r.mood)}/#m-${r.first}">${esc(new Date(r.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</a></td>
-      <td title="${esc(r.label || '')}">${prompted(r)}</td><td>${esc(r.agent)}</td><td>#${esc(r.mood)}</td><td>${esc(r.models.join(', '))}</td>
+      <td title="${esc(r.label || '')}">${prompted(r)}</td><td>${esc(r.emergent)}</td><td>#${esc(r.mood)}</td><td>${esc(r.models.join(', '))}</td>
       <td class="n">${r.calls}</td><td class="n">${tok(r.ctx)}</td><td class="n">${tok(r.max_ctx)}</td>
       <td class="n">${r.ctx ? Math.round(100 * r.cached / r.ctx) + '%' : '–'}</td><td class="n">${tok(r.out)}</td>
       <td class="n" title="${r.harness === 'anthropic' ? "the plan's: paid in its windows, not dollars" : r.paid ? 'what was billed' : 'at list price'}${r.unpriced ? `; ${r.unpriced} call(s) with no price` : ''}">${r.harness === 'anthropic' ? '<span class="muted">plan</span>' : usd(r.usd) + (r.paid ? '' : ' <span class="muted">list</span>')}</td>

@@ -82,7 +82,7 @@ class ResolveTest(TestCase):
     def test_pace_is_the_rooms_not_an_emergents(self):
         with self.assertRaises(knobs.Invalid):
             knobs.change('consider_after', 30, agent=self.magent, by=self.justin)
-        Setting.objects.create(key='consider_after', value=99, agent=self.magent)  # from before: passed over
+        Setting.objects.create(key='consider_after', value=99, emergent=self.magent)  # from before: passed over
         knobs.change('consider_after', 20, by=self.justin)
         knobs.change('consider_after', 5, mood=self.m26, by=self.justin)
         self.assertEqual(knobs.resolve('general', 'magent')['consider_after'], 20)
@@ -93,6 +93,75 @@ class ResolveTest(TestCase):
             knobs.change('scram', True)
         with self.assertRaises(knobs.Invalid):
             knobs.change('consider_usd_per_day', 5, mood=self.m26)
+
+
+class BannerTest(TestCase):
+    """The message across the top (Justin, 30 Oct): its text and colours, on the one page and the front."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.justin = ThinkingEntity.objects.create(name='justin', is_biological_human=True)
+
+    def as_(self, entity):
+        return mock.patch('conversations.services.mood_auth.device_for',
+                          return_value=mock.Mock(entity=entity, entity_id=entity.name, tier='key'))
+
+    def post(self, body):
+        return self.client.post('/api/settings/', json.dumps(body), content_type='application/json')
+
+    def test_set_and_read_back(self):
+        knobs.change('banner', 'we are experiencing degraded performance', by=self.justin)
+        knobs.change('banner_bg', '#CD6B33', by=self.justin)
+        knobs.change('banner_fg', '#FFFFFF', by=self.justin)
+        got = knobs.global_values(['banner', 'banner_bg', 'banner_fg'])
+        self.assertEqual(got['banner'], 'we are experiencing degraded performance')
+        self.assertEqual((got['banner_bg'], got['banner_fg']), ('#cd6b33', '#ffffff'))  # colours are lowered
+        self.assertEqual(knobs.set_by(None, None, ['banner'])['banner']['by'], 'justin')
+
+    def test_values_are_checked(self):
+        for key, value in (('banner', 'x' * 301), ('banner', 'two\nlines'),
+                           ('banner_bg', 'red'), ('banner_bg', '#12345'), ('banner_bg', 'fff'),
+                           ('banner_fg', 'white'), ('banner_fg', '#ffff')):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(knobs.Invalid):
+                    knobs.change(key, value)
+        self.assertEqual(knobs.clean('banner', '   '), '')       # empty: no banner
+        self.assertEqual(knobs.clean('banner_bg', ''), '')       # empty: the page's warning colour
+        self.assertEqual(knobs.clean('banner', '  slow today  '), 'slow today')
+
+    def test_applies_everywhere_at_once(self):
+        magent = ThinkingEntity.objects.create(name='magent', is_biological_human=False)
+        mood = Mood.objects.create(slug='m26')
+        with self.assertRaises(knobs.Invalid):
+            knobs.change('banner', 'hi', mood=mood, by=self.justin)
+        with self.assertRaises(knobs.Invalid):
+            knobs.change('banner_bg', '#cc3333', agent=magent, by=self.justin)
+
+    def test_the_pages_show_it(self):
+        self.assertNotContains(self.client.get('/moods/'), 'the kerfuffle abides')
+        self.assertNotContains(self.client.get('/'), 'the kerfuffle abides')
+        knobs.change('banner', 'degraded performance, but the music goes on', by=self.justin)
+        knobs.change('banner_bg', '#cc3333', by=self.justin)
+        knobs.change('banner_fg', '#ffffff', by=self.justin)
+        page = self.client.get('/moods/')
+        self.assertContains(page, 'degraded performance, but the music goes on')
+        self.assertContains(page, 'style="background:#cc3333;color:#ffffff"')
+        self.assertContains(self.client.get('/'), 'degraded performance, but the music goes on')
+        # Colors alone, the page's text stays; text alone, the page's warning colours stay.
+        knobs.change('banner_bg', '', by=self.justin)
+        knobs.change('banner_fg', '', by=self.justin)
+        only_text = self.client.get('/moods/')
+        self.assertContains(only_text, 'class="banner" role="alert">degraded performance, but the music goes on</div>')
+
+    def test_the_settings_state_and_api_carry_it(self):
+        knobs.change('banner', 'slow today', by=self.justin)
+        state = self.client.get('/api/settings/').json()
+        self.assertEqual(state['global']['banner'], 'slow today')
+        self.assertIn('banner_bg', state['global_knobs'])
+        with self.as_(self.justin):
+            self.assertEqual(self.post({'key': 'banner', 'value': ''}).status_code, 201)
+            self.assertEqual(self.post({'key': 'banner_bg', 'value': 'blue'}).status_code, 400)
+        self.assertEqual(knobs.global_value('banner'), '')
 
 
 class SettingsAPITest(TestCase):
@@ -116,7 +185,7 @@ class SettingsAPITest(TestCase):
         with self.as_(self.magent):
             self.assertEqual(self.post({'key': 'verbosity', 'value': 'brief'}).status_code, 403)
         with self.as_(self.justin):
-            made = self.post({'key': 'verbosity', 'value': 'brief', 'mood': 'm26', 'agent': 'magent',
+            made = self.post({'key': 'verbosity', 'value': 'brief', 'mood': 'm26', 'emergent': 'magent',
                               'note': 'casual'})
         self.assertEqual(made.status_code, 201)
         state = self.client.get('/api/settings/').json()
@@ -126,7 +195,7 @@ class SettingsAPITest(TestCase):
     def test_set_in_every_mood_from_the_page(self):
         knobs.change('mention_effort', 'low', mood=self.m26, agent=self.magent, by=self.justin)
         with self.as_(self.justin):
-            made = self.post({'key': 'mention_effort', 'value': 'max', 'agent': 'magent', 'every_mood': True})
+            made = self.post({'key': 'mention_effort', 'value': 'max', 'emergent': 'magent', 'every_mood': True})
             self.assertEqual(made.status_code, 201)
             self.assertEqual(len(made.json()['set']), 2)
             self.assertEqual(self.post({'key': 'model', 'value': 'opus', 'every_mood': True}).status_code, 400)
@@ -154,7 +223,7 @@ class SettingsAPITest(TestCase):
         from conversations.models import Message
         knobs.change('model', 'sonnet', mood=self.m26, agent=self.magent, by=self.justin)
         knobs.change('mention_effort', 'max', mood=self.m26, agent=self.magent, by=self.justin)
-        magent = self.client.get('/api/moods/m26/turns/').json()['agents']['magent']
+        magent = self.client.get('/api/moods/m26/turns/').json()['emergents']['magent']
         self.assertEqual((magent['model'], magent['effort'], magent['context']), ('sonnet', 'max', None))
         for tokens, model in ((150_000, 'claude-opus-5-5'), (210_000, 'claude-opus-5-5')):
             Message.objects.create(id=uuid.uuid4(), sender_id='magent', mood=self.m26, content='x',
@@ -163,7 +232,7 @@ class SettingsAPITest(TestCase):
         # A helper's line is its own context, not the agent's.
         Message.objects.create(id=uuid.uuid4(), sender_id='magent', mood=self.m26, content='x', is_sidechain=True,
                                model_backend='claude-haiku-4-5', input_tokens=9_000)
-        context = self.client.get('/api/moods/m26/turns/').json()['agents']['magent']['context']
+        context = self.client.get('/api/moods/m26/turns/').json()['emergents']['magent']['context']
         self.assertEqual((context['tokens'], context['window'], context['model']),
                          (210_015, 1_000_000, 'claude-opus-5-5'))
 
@@ -197,18 +266,25 @@ class SettingsAPITest(TestCase):
 
         def new(body):
             return self.client.post('/api/moods/new/', json.dumps(body), content_type='application/json')
-        Mood.objects.create(slug='setlist', title='setlist', thread_of=self.m26)
-        knobs.change('archived', True, mood=Mood.objects.get(slug='setlist'), by=self.justin)
+        Mood.objects.create(slug='m26.setlist', title='setlist', thread_of=self.m26)
+        Mood.objects.create(slug='jams', title='jams')
+        knobs.change('archived', True, mood=Mood.objects.get(slug='m26.setlist'), by=self.justin)
         with self.as_(self.justin):
             got = new({'title': 'Setlist', 'thread_of': 'm26'})
             self.assertEqual((got.status_code, got.json()['taken'], got.json()['closed'], got.json()['thread_of']),
-                             (409, 'setlist', True, 'm26'))
-            self.assertEqual(new({'title': 'setlist'}).status_code, 409)  # not as a Mood of its own either
+                             (409, 'm26.setlist', True, 'm26'))
+            # Another Mood may have a thread of the same name (#jams.setlist), and so may a top-level Mood.
+            other_thread = new({'title': 'Setlist', 'thread_of': 'jams'})
+            self.assertEqual((other_thread.status_code, other_thread.json()['slug']), (201, 'jams.setlist'))
+            top = new({'title': 'setlist'})
+            self.assertEqual((top.status_code, top.json()['slug']), (201, 'setlist'))
+            self.assertEqual(new({'title': 'setlist'}).status_code, 409)  # top-level name had once
             self.assertEqual(rename('m26', 'setlist').status_code, 409)
             self.assertEqual(rename('m26', 'Encores').status_code, 200)
+            self.assertEqual(Mood.objects.get(title='setlist', thread_of=self.m26).slug, 'encores.setlist')
             self.assertEqual(new({'title': 'm26'}).status_code, 409)  # its name before the rename is still had
             self.assertEqual(rename('encores', 'm26').status_code, 200)  # and it may have it back
-            self.assertFalse(Mood.objects.filter(slug__startswith='setlist-').exists())
+            self.assertEqual(Mood.objects.get(title='setlist', thread_of=self.m26).slug, 'm26.setlist')
 
     def test_a_mood_opened_by_mistake_is_taken_out_and_its_name_given_back(self):
         import uuid
@@ -216,25 +292,25 @@ class SettingsAPITest(TestCase):
         from django.core.management import call_command, CommandError
         from conversations.models import ConversationParticipant, Message, Mood
         system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
-        twin = Mood.objects.create(slug='how_i_speak', title='how_i_speak', thread_of=self.m26)
-        kept = Mood.objects.create(slug='how_i_speak-2', title='how_i_speak', thread_of=self.m26)
-        for mood, slug in ((self.m26, 'how_i_speak'), (self.m26, 'how_i_speak-2'), (twin, None)):
+        twin = Mood.objects.create(slug='m26.how_i_speak', title='how_i_speak', thread_of=self.m26)
+        kept = Mood.objects.create(slug='m26.how_i_speak-2', title='how_i_speak', thread_of=self.m26)
+        for mood, slug in ((self.m26, 'm26.how_i_speak'), (self.m26, 'm26.how_i_speak-2'), (twin, None)):
             Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, timestamp=1,
                                    content={'type': 'thread' if slug else 'created', 'to_mood': slug})
         out = StringIO()
-        call_command('remove_mood', 'how_i_speak', '--give-name-to', 'how_i_speak-2', stdout=out)
+        call_command('remove_mood', 'm26.how_i_speak', '--give-name-to', 'm26.how_i_speak-2', stdout=out)
         self.assertIn('nothing done', out.getvalue())
         self.assertTrue(Mood.objects.filter(pk=twin.pk).exists())
-        call_command('remove_mood', 'how_i_speak', '--give-name-to', 'how_i_speak-2', '--yes', stdout=StringIO())
+        call_command('remove_mood', '#m26.how_i_speak', '--give-name-to', '#m26.how_i_speak-2', '--yes', stdout=StringIO())
         self.assertFalse(Mood.objects.filter(pk=twin.pk).exists())
         kept.refresh_from_db()
-        self.assertEqual(kept.slug, 'how_i_speak')
-        self.assertEqual(Mood.by_slug('how_i_speak-2'), kept)  # its old links still find it
+        self.assertEqual(kept.slug, 'm26.how_i_speak')
+        self.assertEqual(Mood.by_slug('m26.how_i_speak-2'), kept)  # its old links still find it
         self.assertEqual([m.content['to_mood'] for m in Message.objects.filter(mood=self.m26, content__type='thread')],
-                         ['how_i_speak-2'])  # the line saying the mistake was opened went with it
+                         ['m26.how_i_speak-2'])  # the line saying the mistake was opened went with it
         Message.objects.create(id=uuid.uuid4(), sender=ConversationParticipant.objects.get_or_create(name='justin', defaults={'participant_type': 'human'})[0], mood=kept, timestamp=2, content={'text': 'hi'})
         with self.assertRaises(CommandError):
-            call_command('remove_mood', 'how_i_speak', '--yes', stdout=StringIO())  # someone spoke there
+            call_command('remove_mood', 'm26.how_i_speak', '--yes', stdout=StringIO())  # someone spoke there
 
     def test_ultracode_is_a_switch(self):
         self.assertIs(knobs.clean('ultracode', 'on'), True)
@@ -242,7 +318,7 @@ class SettingsAPITest(TestCase):
         with self.assertRaises(knobs.Invalid):
             knobs.clean('ultracode', 'sometimes')
         knobs.change('ultracode', True, mood=self.m26, agent=self.magent, by=self.justin)
-        self.assertIs(self.client.get('/api/moods/m26/turns/').json()['agents']['magent']['ultracode'], True)
+        self.assertIs(self.client.get('/api/moods/m26/turns/').json()['emergents']['magent']['ultracode'], True)
 
     def test_installable_as_an_app(self):
         manifest = self.client.get('/moods/manifest.webmanifest')
@@ -276,6 +352,17 @@ class SettingsAPITest(TestCase):
         self.assertEqual(shared['Location'], '/moods/?shared=here&title=Water+Tower&text=Have+a+listen&lost=1')
         self.assertEqual(self.client.get('/moods/share/')['Location'], '/moods/')
 
+    def test_a_share_is_shown_before_anything_is_loaded(self):
+        """Justin, 23 Nov 2026: the app "comes up and then seems to freeze for about 30s, and only then does
+        the share bar come up". What was shared is already kept, so the card goes up first of all, and the
+        Mood this browser last had open is opened without waiting for the list."""
+        page = self.client.get('/moods/').content.decode()
+        offered, listing = page.index('if (sharing_) offerShare();'), page.index('const listed = loadMoods();')
+        self.assertLess(offered, listing)  # the card, before the Moods are even asked for
+        waiting = page.index('if (!initialSlug && !sharedInto) { try { await listed; }')
+        self.assertLess(page.index('const sharedInto ='), waiting)  # and a share with a Mood kept doesn't wait
+        self.assertIn("shareHere.disabled = !viewer || !current;", page)  # nowhere to add it to until one is open
+
     def test_a_mood_never_takes_a_pages_address(self):
         self.assertEqual(Mood.free_slug('Share'), 'share-2')
         self.assertEqual(Mood.free_slug('Settings'), 'settings-2')
@@ -287,6 +374,10 @@ class SettingsAPITest(TestCase):
         self.assertEqual(context_window('claude-haiku-4-5', 150_000), 200_000)
         self.assertEqual(context_window('claude-haiku-4-5', 300_000), 1_000_000)  # seen past it: the larger one
         self.assertEqual(context_window(None), 200_000)
+        # Justin, 5 Nov: Fable 5.1 taken as 200k showed 100% full.
+        for model in ('claude-fable-5-1', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'anthropic/claude-fable-5-1'):
+            self.assertEqual(context_window(model, 190_000), 1_000_000, model)
+        self.assertEqual(context_window('openrouter/google/gemini-3.7-flash', 100_000), 200_000)
 
 
 class SetByTest(TestCase):
@@ -301,7 +392,7 @@ class SetByTest(TestCase):
         knobs.change('model', 'opus', mood=general, agent=magent, by=skyler)
         knobs.change('mention_effort', 'low', by=justin)  # everywhere
         knobs.change('verbosity', 'thorough')  # by nobody recorded
-        agents = self.client.get('/api/moods/general/turns/').json()['agents']
+        agents = self.client.get('/api/moods/general/turns/').json()['emergents']
         set_by = agents['magent']['set_by']
         self.assertEqual((agents['magent']['model'], set_by['model']['by']), ('opus', 'skyler'))
         self.assertEqual(set_by['mention_effort']['by'], 'justin')

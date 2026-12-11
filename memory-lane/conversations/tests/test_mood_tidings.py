@@ -1,6 +1,6 @@
-"""Tests for /moods/tidings/ and /api/tidings/: the last 20 pictures released
+"""Tests for /tidings/ and /api/tidings/: the last 20 pictures released
 into the Moods, each with its tiny preview and its wiki and faces marks.
-The prompt half of the old page now lives at /moods/prompts/ (test_mood_prompts)."""
+The prompt half of the old page now lives at /prompts/ (test_mood_prompts)."""
 
 import uuid
 from datetime import timedelta
@@ -8,7 +8,9 @@ from datetime import timedelta
 from django.utils import timezone
 
 from conversations.models import FaceLook, FaceName, Media, Message
-from conversations.services import tidings
+from unittest import mock
+
+from conversations.services import mood_cache, tidings
 from conversations.tests.tidings_helpers import TidingsTests, fake_sha
 
 
@@ -17,20 +19,20 @@ class TidingsPageTests(TidingsTests):
     # --- the page -----------------------------------------------------------
 
     def test_tidings_page_renders_and_is_linked_from_moods(self):
-        response = self.client.get('/moods/tidings/?embed=1')
+        response = self.client.get('/tidings/?embed=1')
         self.assertEqual(response.status_code, 200)
         self.assertIn('tidings · magenta', response.content.decode())
         self.assertIn('Pictures', response.content.decode())
         self.assertNotIn('Prompts', response.content.decode())  # its own tab since Justin's 20 Oct memo
 
         moods_html = self.client.get('/moods/').content.decode()
-        self.assertIn('href="/moods/tidings/"', moods_html)
-        self.assertIn('href="/moods/prompts/"', moods_html)
+        self.assertIn('href="/tidings/"', moods_html)
+        self.assertIn('href="/prompts/"', moods_html)
 
     def test_api_tidings_lists_the_links_and_pictures_and_naught_else(self):
         self.image(3, added_by=self.justin)
         body = self.client.get('/api/tidings/').json()
-        self.assertEqual(set(body), {'links', 'pictures'})  # the prompts have their own (/api/prompts/)
+        self.assertEqual(set(body), {'links', 'pictures', 'releases'})  # the prompts have their own (/api/prompts/)
         self.assertEqual(len(body['pictures']), 1)
 
     # --- pictures ---------------------------------------------------------------
@@ -90,7 +92,7 @@ class TidingsPageTests(TidingsTests):
 
     def test_pictures_appear_on_the_page(self):
         self.image(3, added_by=self.justin)
-        html = self.client.get('/moods/tidings/?embed=1').content.decode()
+        html = self.client.get('/tidings/?embed=1').content.decode()
         self.assertIn('justin', html)
         self.assertIn('class="thumb"', html)
         # Justin, 21 Oct: a picture nobody's named anyone in says nothing about faces.
@@ -103,19 +105,19 @@ class TidingsPageTests(TidingsTests):
             FaceName.objects.create(media=picture, box=[x, 0, 1, 1], person=person, by=self.justin, at=timezone.now())
         [entry] = tidings.picture_tidings()
         self.assertEqual([p['name'] for p in entry['people']], ['Justin Holmes', 'Skyler Golden'])  # left to right, once
-        html = self.client.get('/moods/tidings/?embed=1').content.decode()
+        html = self.client.get('/tidings/?embed=1').content.decode()
         self.assertIn('/wiki/Skyler_Golden', html)
 
     def test_a_picture_carries_what_the_lightbox_and_pickipedia_need(self):
         picture = self.image(2, added_by=self.skyler)
-        html = self.client.get('/moods/tidings/?embed=1').content.decode()
+        html = self.client.get('/tidings/?embed=1').content.decode()
         self.assertIn(f'data-sha="{picture.sha256}"', html)
         self.assertNotIn('class="chip topp"', html)  # nobody signed in: not offered
 
     # --- Justin's 20 Oct round: no intro, thumbnails --------------------------
 
     def test_no_intro_description_and_no_lede(self):
-        html = self.client.get('/moods/tidings/?embed=1').content.decode()
+        html = self.client.get('/tidings/?embed=1').content.decode()
         self.assertNotIn("record's newest", html)
         self.assertNotIn('class="lede"', html)
 
@@ -123,7 +125,7 @@ class TidingsPageTests(TidingsTests):
         picture = self.image(7, added_by=self.justin)
         [entry] = tidings.picture_tidings()
         self.assertEqual(entry['preview'], f'{entry["url"]}/preview')
-        html = self.client.get('/moods/tidings/?embed=1').content.decode()
+        html = self.client.get('/tidings/?embed=1').content.decode()
         self.assertIn(f'src="/moods/media/{picture.sha256}.png/preview"', html)
 
     # --- the preview endpoint ----------------------------------------------------
@@ -157,7 +159,8 @@ class TidingsPageTests(TidingsTests):
 
 class KeptTest(TidingsTests):
     """Tidings' pictures and Prompts are kept a while, not read afresh at every look (Justin, 21 Oct: 1.5-2.6 s);
-    the pictures' copy goes the moment a picture is stored or posted, a face named, a post edited or deleted."""
+    the pictures' copy is marked old the moment a picture is stored or posted, a face named, a post edited or
+    deleted: still shown, while one thread reads afresh (mood_cache.kept, #performance, 12 Nov)."""
 
     def setUp(self):
         from django.core.cache import cache
@@ -175,7 +178,17 @@ class KeptTest(TidingsTests):
             self.assertEqual(tidings.picture_tidings(), [])
         self.assertEqual(len(asked), 0)  # kept
         png = b'\x89PNG\r\n\x1a\n' + b'\x00' * 32
-        media = Media.objects.create(sha256='a' * 64, mime='image/png', data=png, size=len(png), added_by=justin)
-        Message.objects.create(id=_uuid.uuid4(), sender=justin, mood=mood, timestamp=1, source_file='mood-web',
-                               content=f'look ![x]({media.url})')
-        self.assertEqual([p['sha256'] for p in tidings.picture_tidings()], ['a' * 64])  # posted: read afresh
+        # The picture stored, then posted: each change itself rebuilds the kept list on a thread (mood_cache.changed,
+        # run in line here); the kept list serves meanwhile. No visitor rebuilds it.
+        spawned = []
+        def in_line(fn, *a):
+            spawned.append(fn)
+            fn(*a)
+        with mock.patch.object(mood_cache, 'spawn', in_line):
+            media = Media.objects.create(sha256='a' * 64, mime='image/png', data=png, size=len(png), added_by=justin)
+            Message.objects.create(id=_uuid.uuid4(), sender=justin, mood=mood, timestamp=1, source_file='mood-web',
+                                   content=f'look ![x]({media.url})')
+        self.assertEqual(len(spawned), 2)  # one rebuild per change, of the one list kept so far
+        with CaptureQueriesContext(connection) as asked:
+            self.assertEqual([p['sha256'] for p in tidings.picture_tidings()], ['a' * 64])
+        self.assertEqual(len(asked), 0)  # kept again

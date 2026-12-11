@@ -183,14 +183,56 @@ class StartingTest(TestCase):
         events = self.client.get('/api/moods/connectome/turns/').json()['events']
         self.assertEqual([(e['type'], e['state'], e['task']) for e in events], [('task', 'refused', 'Connect')])
 
-    def test_over_its_cap_it_doesnt_start(self):
+    def turn_result(self, cost, answers=None):
         system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
+        Message.objects.create(id=uuid.uuid4(), sender=system, mood=self.mood, source_file='ingest-mood-runner',
+                               content={'type': 'turn-result', 'agent': 'blu', 'cost_usd': cost,
+                                        **({'answers': answers} if answers else {})})
+
+    def test_over_its_cap_it_doesnt_start(self):
+        first = tasks.start(self.task(), 'justin', params={'names': 'x'})
         for cost in (1.25, 0.80):
-            Message.objects.create(id=uuid.uuid4(), sender=system, mood=self.mood, source_file='ingest-mood-runner',
-                                   content={'type': 'turn-result', 'agent': 'blu', 'cost_usd': cost})
+            self.turn_result(cost, answers=[str(first.id)])
         line = tasks.start(self.task(), 'justin', params={'names': 'x'})
         self.assertEqual(line.content['state'], 'refused')
-        self.assertIn('has spent $2.05 here in the past day; its cap is $2.00', line.content['reason'])
+        self.assertIn("blu's Connect has spent $2.05 here in the past day; its cap is $2.00", line.content['reason'])
+
+    def test_the_moods_own_conversation_doesnt_spend_a_tasks_cap(self):
+        # A busy Mood: $100 of turns that answered people, none of them the task's (#ops, 1 Nov).
+        self.turn_result(60.00, answers=[str(uuid.uuid4())])
+        self.turn_result(40.00)
+        line = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.assertEqual(line.content['state'], 'asked')
+
+    def test_another_tasks_turns_dont_spend_this_ones_cap(self):
+        self.pages[tasks.title('blu', 'Journal')] = [(51, 'JMyles', JOURNAL)]
+        self.pages['Cryptograss:Emergents/Tasks/Journal'] = [(60, 'JMyles', JOURNAL_SHARED)]
+        journal = tasks.start(tasks.read('blu', 'Journal', wiki(self.pages)), 'justin')
+        self.turn_result(5.00, answers=[str(journal.id)])
+        line = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.assertEqual(line.content['state'], 'asked')
+
+    def test_the_tasks_section_lists_each_page_its_last_run_and_the_newest_runs(self):
+        """Justin, 7 Nov: "another page in that list: Tasks"."""
+        from django.core.cache import cache
+        cache.delete(tasks.BOARD)
+        search = lambda prefix: [t for t in self.pages if t.startswith(prefix)]
+        tasks.start(self.task(), 'justin', params={'names': ['Peter Rowan']})
+        board = tasks.board(get=wiki(self.pages), search=search)
+        rows = {(r['agent'], r['name']): r for r in board['tasks']}
+        connect = rows[('blu', 'Connect')]
+        self.assertEqual((connect['mood'], connect['schedule'], connect['cap'], connect['tools']),
+                         ('connectome', 'mondays 09:00', 2.0, 'full'))
+        self.assertEqual((connect['last']['state'], connect['last']['by']), ('asked', 'justin'))
+        self.assertIsNone(rows[('blu', 'Weekly')]['last'])
+        self.assertIn('trusted editor', rows[('blu', 'Proposed')]['error'])  # only an agent's revision: said why
+        self.assertEqual([(r['agent'], r['task']) for r in board['recent']], [('blu', 'Connect')])
+        html = self.client.get('/tasks/', {'embed': '1'}).content.decode()  # the board just read is kept
+        self.assertIn('mondays 09:00', html)
+        self.assertIn('#connectome', html)
+        from conversations.services import wiki_hooks
+        wiki_hooks.run(tasks.title('blu', 'Weekly'), 'JMyles', 50, via='push')
+        self.assertIsNone(cache.get(tasks.BOARD))  # a task page changed: read again when next opened
 
     def test_no_mood_nowhere_to_say_it(self):
         task = tasks.parse('blu', 'X', 1, 'JMyles', 'Do this.')
@@ -246,7 +288,7 @@ class TaskApiTest(TestCase):
         self.client.cookies[mood_auth.COOKIE] = token
         pages = {tasks.title('blu', 'Connect'): [(41, 'JMyles', CONNECT)]}
         with patch.object(tasks, 'history', wiki(pages)):
-            return self.client.post(f'/api/agents/{agent}/tasks/{task}/', json.dumps(body),
+            return self.client.post(f'/api/emergents/{agent}/tasks/{task}/', json.dumps(body),
                                     content_type='application/json')
 
     def test_a_person_with_their_key_starts_it(self):

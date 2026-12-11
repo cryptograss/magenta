@@ -45,6 +45,11 @@ class FrontPageTest(FrontBase):
         self.assertIn('/moods/mark-192.png', html)
         self.assertIn('href="/moods/"', html)
 
+    def test_moods_left_and_tidings_right(self):
+        html = self.client.get('/').content.decode()
+        self.assertLess(html.index('class="enter" href="/moods/"'), html.index('class="enter" href="/tidings/"'))
+        self.assertLess(html.index('<section class="lately">'), html.index('<section class="tidings">'))
+
     def test_its_own_address_as_a_qr_code_at_the_foot(self):
         # Justin, 23 Oct: held up for a phone across the table. The address is whatever served it.
         html = self.client.get('/', secure=True).content.decode()
@@ -78,8 +83,22 @@ class FrontPageTest(FrontBase):
         TidingVote.objects.create(tiding=made[0], by=self.justin)
         self.assertEqual([t['title'] for t in front.top_tidings()], ['Link 1', 'Link 0', 'Link 3', 'Link 2'])  # five at most
         html = self.client.get('/').content.decode()
-        self.assertIn(f'/moods/tidings/{made[1].id}/', html)
+        self.assertIn(f'/tidings/{made[1].id}/', html)
         self.assertIn('Link 2', html)
+
+    def test_a_post_shows_its_own_title_not_whose_page_it_is(self):
+        said = self.say(self.justin, self.jams, 'https://pickipedia.xyz/wiki/User:JMyles/How_to_Fight_Vagueposting')
+        tiding_links.promote(said, self.justin, title='User:JMyles/How to Fight Vagueposting')
+        self.assertEqual([t['title'] for t in front.top_tidings()], ['How to Fight Vagueposting'])
+        html = self.client.get('/').content.decode()
+        self.assertIn('>How to Fight Vagueposting</a>', html)
+        self.assertNotIn('>User:JMyles/', html)
+
+    def test_a_post_title_keeps_its_series_and_others_are_as_they_are(self):
+        self.assertEqual(front.post_title('User:JMyles/letters-to-emergents/3'), 'letters-to-emergents/3')
+        self.assertEqual(front.post_title('user: Skyler / A Tune'), 'A Tune')
+        for same in ('User:JMyles', 'Justin Holmes', 'Usership: a/b', 'Cutting Snowflakes and Prime Factorization', ''):
+            self.assertEqual(front.post_title(same), same)
 
     def test_who_spoke_lately_where_and_its_first_words(self):
         self.say(self.justin, self.jams, 'a secret-ish thing said in jams')
@@ -90,10 +109,9 @@ class FrontPageTest(FrontBase):
         self.say(self.magent, self.dev, [{'type': 'text', 'text': '<silent>nothing to add</silent>'}])  # a silence
         self.say(self.skyler, self.jams, 'see you there')
         self.assertEqual([(s['who'], s['mood']) for s in front.lately()],
-                         [('skyler', 'jams'), ('magent', 'magenta-interface'), ('justin', 'jams')])
+                         [('skyler', 'jams'), ('justin', 'jams')])  # people only (Justin, 3 Nov)
         html = self.client.get('/').content.decode()
-        self.assertIn('#magenta interface', html)
-        self.assertIn('--agent: #ff67fd', html)  # magent in its own colour
+        self.assertNotIn('Built it.', html)
         self.assertIn('a secret-ish thing said in jams', html)  # its first 80 characters (Justin, 23 Oct)
         self.assertIn('>latest</h2>', html)
         self.assertNotIn('what is this?', html)  # no links at the foot, for now
@@ -122,7 +140,7 @@ class FrontPageTest(FrontBase):
     def test_a_links_address_opens_the_one_page_at_its_discussion(self):
         said = self.say(self.skyler, self.jams, 'https://example.org/x')
         tiding = tiding_links.promote(said, self.justin, title='X')
-        page = self.client.get(f'/moods/tidings/{tiding.id}/').content.decode()
+        page = self.client.get(f'/tidings/{tiding.id}/').content.decode()
         self.assertIn('tidingAt', page)  # the one page, which opens the discussion in its Tidings frame
 
 
@@ -169,10 +187,10 @@ class RankingAndPinsTest(FrontBase):
         self.assertEqual(pin(client(self.skyler, 'key'), True).json()['pinned'], [str(first.id)])
         self.assertEqual([t['title'] for t in tiding_links.listed()], ['One', 'Two'])
         self.assertEqual([t['title'] for t in front.state()['tidings']][:1], ['One'])  # at once, not after the cache
-        page = client(self.skyler, 'key').get('/moods/tidings/?embed=1').content.decode()
+        page = client(self.skyler, 'key').get('/tidings/?embed=1').content.decode()
         self.assertIn('class="pinit"', page)
         self.assertIn('📌', page)
-        self.assertNotIn('class="pinit"', client(self.skyler, 'wiki').get('/moods/tidings/?embed=1').content.decode())
+        self.assertNotIn('class="pinit"', client(self.skyler, 'wiki').get('/tidings/?embed=1').content.decode())
         pin(client(self.justin, 'key'), False)
         self.assertEqual([t['title'] for t in tiding_links.listed()], ['Two', 'One'])
 
@@ -183,11 +201,11 @@ class RankingAndPinsTest(FrontBase):
         self.say(self.justin, self.jams, 'again')  # justin in jams again: still one line, at its latest
         cache.delete('front:state')
         self.assertEqual([(s['who'], s['mood']) for s in front.lately()],
-                         [('justin', 'jams'), ('skyler', 'magenta-interface'), ('skyler', 'jams')])
+                         [('justin', 'jams'), ('skyler', 'magenta-interface')])  # each person once, at their latest
         html = self.client.get('/').content.decode()
-        self.assertIn('class="enter" href="/moods/tidings/"', html)                      # come in: Tidings
+        self.assertIn('class="enter" href="/tidings/"', html)                      # come in: Tidings
         self.assertIn('class="title" href="https://example.org/x"', html)              # a link's title: out to it
-        self.assertIn(f'<a href="/moods/tidings/{tiding.id}/">0 comments</a>', html)     # its comments: its discussion
+        self.assertIn(f'<a href="/tidings/{tiding.id}/">0 comments</a>', html)     # its comments: its discussion
         self.assertIn('<li><a href="/moods/magenta-interface/">', html)                 # who spoke: that Mood
 
 

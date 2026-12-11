@@ -101,30 +101,95 @@ def wiki_card(server):
     return card
 
 
+def _deploy_key(name):
+    return f'server-deploy:{name}'
+
+
+DEPLOY_KEPT = 600  # record_deploy busts it; the expiry is only a net
+
+
 def last_deploy(name):
-    """The newest deploy event told for a server, as stored, or None."""
+    """The newest deploy event told for a server, as stored, or None.
+
+    Kept until record_deploy tells another (the only writer): the query walks every
+    deploy row, and /api/servers asks it for four servers every minute, from every page."""
     from conversations.models import Message
+    kept = cache.get(_deploy_key(name))
+    if kept is not None:
+        return kept or None  # {} is "none told"
     row = (Message.objects.filter(source_file=SOURCE, content__server=name)
            .order_by('-created_at').values('content', 'created_at').first())
-    if row is None:
-        return None
-    return {**row['content'], 'at': row['created_at'].isoformat(), 'at_ts': row['created_at'].timestamp()}
+    found = None if row is None else {
+        **row['content'], 'at': row['created_at'].isoformat(), 'at_ts': row['created_at'].timestamp()}
+    cache.set(_deploy_key(name), found or {}, DEPLOY_KEPT)
+    return found
+
+
+def last_finished(name):
+    """The newest *finished* deploy told for a server, as last_deploy has it, or None: for a to-do item's
+    "redeploy" (services/todo_types.py). Kept until record_deploy tells another."""
+    from conversations.models import Message
+    key = f'server-finished:{name}'
+    kept = cache.get(key)
+    if kept is not None:
+        return kept or None
+    row = (Message.objects.filter(source_file=SOURCE, content__server=name, content__state='finished')
+           .order_by('-created_at').values('content', 'created_at').first())
+    found = None if row is None else {
+        **row['content'], 'at': row['created_at'].isoformat(), 'at_ts': row['created_at'].timestamp()}
+    cache.set(key, found or {}, DEPLOY_KEPT)
+    return found
+
+
+PROBING_KEY = 'server-check:probing'
+
+
+def _look(server, now):
+    up, ms = probe(server['check'])
+    checked = {'up': up, 'ms': ms, 'checked_at': now}
+    # Kept with no expiry: past CHECK_EVERY it's still shown while it's looked at again.
+    cache.set(f"server-check:{server['name']}", checked, None)
+    return checked
+
+
+def _look_at(stale, now):
+    """Probe these servers at once, not one after another: a server that doesn't answer costs its
+    timeout once, not once for every server behind it."""
+    if not stale:
+        return {}
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(stale)) as pool:
+        return dict(zip((s['name'] for s in stale), pool.map(lambda s: _look(s, now), stale)))
+
+
+def _look_again(stale, now):
+    try:
+        _look_at(stale, now)
+    finally:
+        cache.delete(PROBING_KEY)
 
 
 def status(now=None):
-    """Every server: whether it answers, and its newest deploy event."""
+    """Every server: whether it answers, and its newest deploy event.
+
+    A server never checked is probed now (all of them at once); one checked over a minute ago
+    shows its last answer, with its checked_at, while a thread looks again -- the page asks every
+    minute, and the one who asks just after the minute shouldn't wait on four servers."""
+    from conversations.services.mood_cache import spawn
     now = now or time.time()
+    checks = {s['name']: cache.get(f"server-check:{s['name']}") for s in SERVERS}
+    checks.update(_look_at([s for s in SERVERS if checks[s['name']] is None], now))
+    stale = [s for s in SERVERS if now - checks[s['name']]['checked_at'] >= CHECK_EVERY]
+    if stale and cache.add(PROBING_KEY, True, 30):
+        spawn(_look_again, stale, now)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(SERVERS)) as pool:
+        cards = list(pool.map(wiki_card, SERVERS))  # each kept six hours; a miss asks the wiki
     out = []
-    for server in SERVERS:
-        key = f"server-check:{server['name']}"
-        checked = cache.get(key)
-        if checked is None:
-            up, ms = probe(server['check'])
-            checked = {'up': up, 'ms': ms, 'checked_at': now}
-            cache.set(key, checked, CHECK_EVERY)
+    for server, card in zip(SERVERS, cards):
         deploy = last_deploy(server['name'])
         deploying = bool(deploy and deploy.get('state') == 'started' and now - deploy['at_ts'] < DEPLOY_PATIENCE)
-        out.append({'name': server['name'], 'about': server['about'], **wiki_card(server), **checked,
+        out.append({'name': server['name'], 'about': server['about'], **card, **checks[server['name']],
                     'deploying': deploying,
                     'deploy': {k: v for k, v in (deploy or {}).items() if k != 'at_ts'} or None})
     return out
@@ -139,8 +204,25 @@ def moods_for(name):
     return [m for m in (Mood.by_slug(slug) for slug in server['moods']) if m is not None]
 
 
-def record_deploy(name, state, commit='', by='', note=''):
-    """Announce a deploy event in the Moods it concerns; returns how many."""
+_REPO = re.compile(r'[A-Za-z0-9._-]{1,60}')
+_COMMIT = re.compile(r'[0-9a-f]{7,40}')
+
+
+def deployed_commits(given):
+    """{repo: commit} from a deploy report's "commits", what its playbook put on the server (maybelle-config's
+    report-deploy.sh): only names and hashes that look like ones, ten at most; {} for anything else."""
+    if not isinstance(given, dict):
+        return {}
+    found = {}
+    for repo, commit in list(given.items())[:10]:
+        if isinstance(repo, str) and isinstance(commit, str) and _REPO.fullmatch(repo) and _COMMIT.fullmatch(commit):
+            found[repo] = commit
+    return found
+
+
+def record_deploy(name, state, commit='', by='', note='', commits=None):
+    """Announce a deploy event in the Moods it concerns; returns how many. `commits`, {repo: commit}, is what the
+    deploy put on the server, kept with the event: the ramp shows a merge as live there once it's in that commit."""
     from conversations.models import ConversationParticipant, Message
     took = None
     if state in ('finished', 'failed'):
@@ -148,7 +230,7 @@ def record_deploy(name, state, commit='', by='', note=''):
         if started and started.get('state') == 'started':
             took = round(time.time() - started['at_ts'])
     content = {'type': 'deploy', 'server': name, 'state': state, 'commit': commit[:40], 'by': by[:40],
-               'note': note[:200], 'took': took}
+               'note': note[:200], 'took': took, **({'commits': commits} if commits else {})}
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
     moods = moods_for(name)
     stamp = int(time.time() * 1000)
@@ -156,4 +238,11 @@ def record_deploy(name, state, commit='', by='', note=''):
         Message(id=uuid.uuid4(), sender=system, mood=mood, content=content, timestamp=stamp, source_file=SOURCE)
         for mood in moods])
     cache.delete(f'server-check:{name}')  # look again: it may be back, or gone
+    cache.delete_many([_deploy_key(name), f'server-finished:{name}'])
+    if state == 'finished':
+        from . import deploy_needs, ramp, todo
+        ramp.changed()  # the ramp's "live on" column, now: not at the next rebuild
+        todo.forget_all()  # and a to-do item waiting on this deploy ticks at its next look (todo_types)
+        # The standing list: every need this deploy carried is cleared, by it, now (Justin, #ramp, 10 Dec).
+        deploy_needs.clear_for_deploy(name)
     return len(moods)

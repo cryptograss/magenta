@@ -23,6 +23,8 @@ from .services import mood_auth
 from .services.redaction import redact
 
 MAX_CHARS = 20_000
+# A page loaded before the emergent rename names one as "agent": refused, so it can't be read as naming none.
+OLD_PAGE = 'this page is from before "agent" became "emergent": reload it'
 PER_MINUTE = 20
 WEB_SOURCE = 'mood-web'
 ENROLL_MAX_BYTES = 64 * 1024
@@ -125,6 +127,10 @@ def api_media(request, slug):
     Content-Type. Answers with the markdown to put in a message. ?keep=location
     stores a JPEG or PNG with its metadata, where it was taken included; by
     default that's cut out (media.without_metadata).
+
+    A picture larger than media.MAX_BYTES is shrunk to fit rather than refused
+    (media.fit_bytes); the answer says what it was sent as and what was kept, so
+    whoever shared it is told.
     """
     from .services import media
     from .views_admin import locked_response
@@ -135,16 +141,23 @@ def api_media(request, slug):
     if device is None:
         return JsonResponse({'error': 'sign in to write'}, status=401)
     Mood.by_slug_or_404(slug)
-    if len(request.body) > media.MAX_BYTES:
-        return JsonResponse({'error': f'larger than {media.MAX_BYTES // (1024 * 1024)} MB'}, status=413)
+    if len(request.body) > media.MAX_SENT_BYTES:
+        return JsonResponse({'error': f'larger than {media.MAX_SENT_BYTES // (1024 * 1024)} MB'}, status=413)
     if not _under_limit(f'media:{device.pk}', MEDIA_PER_MINUTE):
         return JsonResponse({'error': 'slow down'}, status=429)
+    sent = len(request.body)
     stored = media.store(request.body, added_by=device.entity, strip=request.GET.get('keep') != 'location')
     if stored is None:
+        if sent > media.MAX_BYTES and media.sniff(request.body):
+            return JsonResponse({'error': f'larger than {media.MAX_BYTES // (1024 * 1024)} MB and it '
+                                          "couldn't be shrunk (a moving picture is kept as it is)"}, status=413)
         return JsonResponse({'error': 'not a PNG, JPEG, GIF, WebP or HEIC image'}, status=400)
     # Their own: told it's CC BY-SA 4.0, with CC0 a press away (api_media_license).
     return JsonResponse({'url': stored.url, 'markdown': media.markdown(stored), 'sha': stored.sha256,
-                         'license': stored.license, 'mine': stored.added_by_id == device.entity_id}, status=201)
+                         'license': stored.license, 'mine': stored.added_by_id == device.entity_id,
+                         # Shrunk on the way in: the sizes, so the composer can say so.
+                         'sent': sent, 'size': stored.size, 'shrunk': stored.size < sent and sent > media.MAX_BYTES},
+                        status=201)
 
 
 @require_GET
@@ -171,42 +184,40 @@ def _say_checks(text, device, slug=None):
     """What a text can't be posted as, by this device -- refused with the reason -- or None. The same
     checks wherever the device speaks: in a Mood (api_say) or on a link's Tidings page, which posts
     its comments into the Mood."""
-    if device.tier == 'wiki':
-        # A PickiPedia sign-in can't address agents: refused, not quietly passed
-        # on as text, so nobody believes an agent was asked.
-        from .services.mood_view import addressed_in, known_names
-        agents = set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
-        addressed = [n for n in addressed_in(text, known_names(), by=device.entity_id) if n in agents]
-        if addressed:
-            return JsonResponse({'error': f"signed in with PickiPedia, you can't address agents "
-                                          f"(@{', @'.join(addressed)}): take the mention out, or sign in with "
-                                          f"your SSH key (magenta.sh login)", 'agents': addressed}, status=403)
+    # A PickiPedia sign-in's @emergent goes through as plain text: it wakes nobody (views_moods.api_mentions)
+    # and isn't drawn as a mention (mood_view.turn_payload). The page says so to the poster, in words from
+    # Magenta:System Messages (Justin, 3 Nov: no refusal, no modal in their way).
 
-    # /compact, /context, /usage, /cost for agents (services/agent_commands): in its one
+    # /compact, /context, /usage, /cost for agents (services/emergent_commands): in its one
     # form, or refused here with the form it should take -- never posted as if it ran.
-    from .services import agent_commands
+    from .services import emergent_commands
     from .services.mood_view import agent_names, reply_to as _reply_to
     try:
-        command = agent_commands.parse(_reply_to(text)[1], agent_names())
-    except agent_commands.Invalid as e:
+        command = emergent_commands.parse(_reply_to(text)[1], agent_names())
+    except emergent_commands.Invalid as e:
         return JsonResponse({'error': str(e)}, status=400)
     if command and command[0] == 'incorporate':
-        thread = Mood.by_slug(command[2].split()[0].lstrip('#'))
-        if slug and (thread is None or thread.thread_of_id is None or thread.thread_of.slug != slug):
+        ref = command[2].split()[0].lstrip('#')
+        here = Mood.by_slug(slug) if slug else None
+        thread = (Mood.by_slug(f'{here.slug}.{ref}') if '.' not in ref and here else None) or Mood.by_slug(ref)
+        if here and (thread is None or thread.thread_of_id is None or thread.thread_of_id != here.pk):
             return JsonResponse({'error': f'{command[2].split()[0]} is not a thread of this Mood. '
-                                          f'{agent_commands.INCORPORATE_FORM}'}, status=400)
+                                          f'{emergent_commands.INCORPORATE_FORM}'}, status=400)
         return None
     if command and command[0] == 'handoff':
         to = command[2].split()[0]
-        if slug and (Mood.by_slug(to.lstrip('#')) is None or to.lstrip('#') == slug):
-            return JsonResponse({'error': f'{to}: no other Mood by that name. {agent_commands.HANDOFF_FORM}'}, status=400)
+        ref = to.lstrip('#')
+        here = Mood.by_slug(slug) if slug else None
+        dest = Mood.by_slug(ref) or (Mood.by_slug(f'{here.slug}.{ref}') if '.' not in ref and here else None)
+        if here and (dest is None or dest.pk == here.pk):
+            return JsonResponse({'error': f'{to}: no other Mood by that name. {emergent_commands.HANDOFF_FORM}'}, status=400)
         return None
     if command:
         # They're Claude Code's; an agent on Pi has /compact too (its runner asks Pi's RPC
         # mode, poller/pi_harness.py), and none of the others yet.
         from .models import HarnessModels
-        elsewhere = {a: h for a, h in HarnessModels.objects.filter(agent_id__in=command[1])
-                     .values_list('agent_id', 'harness')
+        elsewhere = {a: h for a, h in HarnessModels.objects.filter(emergent_id__in=command[1])
+                     .values_list('emergent_id', 'harness')
                      if not (command[0] == 'compact' and h.split()[:1] == ['pi'])}
         if elsewhere:
             who = ', '.join(f'{a} ({h})' for a, h in sorted(elsewhere.items()))
@@ -303,6 +314,7 @@ def api_say(request, slug):
         note = f'announced in {announce.spread(message, device.entity_id, announced)} other Moods'
     if text.startswith('/clips '):
         clips.forget_cached()  # the library has a new save, or one fewer
+        clips.page_later(text, device.entity_id)  # and Magenta:Clips has its row, or not
     from .services import yarn_kept
     yarn_kept.keep_later(text)  # a Yarn clip said here is fetched once, now, and played from here
     return JsonResponse({'id': str(message.id), **({'note': note} if note else {})}, status=201)
@@ -315,10 +327,10 @@ def api_message_edit(request, slug, message_id):
 
 
 @require_POST
-def api_message_sprint_note(request, slug, message_id):
-    """Add a message to your own notes for the current sprint, on PickiPedia (services/sprint_notes.py). A person's."""
+def api_message_bloom_note(request, slug, message_id):
+    """Add a message to your own notes for the current bloom, on PickiPedia (services/bloom_notes.py). A person's."""
     from .models import MessageChange
-    from .services import sprint_notes
+    from .services import bloom_notes
     from .views_admin import locked_response
     if locked_response():
         return locked_response()
@@ -330,11 +342,11 @@ def api_message_sprint_note(request, slug, message_id):
         return JsonResponse({'error': 'no such message in this Mood'}, status=404)
     if MessageChange.objects.filter(message_id=message.id, kind='deleted').exists():
         return JsonResponse({'error': 'that message was deleted'}, status=410)
-    if not _under_limit(f'sprint-note:{device.pk}', 10):
+    if not _under_limit(f'bloom-note:{device.pk}', 10):
         return JsonResponse({'error': 'slow down'}, status=429)
     try:
-        return JsonResponse(sprint_notes.add(message, device.entity_id))
-    except sprint_notes.Refused as e:
+        return JsonResponse(bloom_notes.add(message, device.entity_id))
+    except bloom_notes.Refused as e:
         return JsonResponse({'error': str(e)}, status=e.status)
 
 
@@ -372,6 +384,35 @@ def api_message_promote(request, slug, message_id):
     tidings = [{'id': str(t.id), 'url': t.url, 'title': t.title, 'new': new} for t, new in done]
     # One asked for, as before: its own fields at the top. 201 if anything went up, 200 if all already had.
     return JsonResponse({**tidings[0], 'tidings': tidings}, status=201 if any(t['new'] for t in tidings) else 200)
+
+
+@require_POST
+def api_tiding_release(request):
+    """{"cid", "title"?, "tags"?}: put a release on Tidings, as its line in a feed Mood promoted
+    (services/tiding_links.promote_release). Anyone signed in. 201 if it went up, 200 if it was there."""
+    from .services import tiding_links
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in first'}, status=401)
+    if not _under_limit(f'promote:{device.pk}', 10):
+        return JsonResponse({'error': 'slow down'}, status=429)
+    try:
+        body = json.loads(request.body or b'{}')
+    except ValueError:
+        body = None
+    cid = str((body or {}).get('cid') or '').strip()
+    if not cid or not cid.isalnum() or len(cid) > 100:
+        return JsonResponse({'error': 'expected {"cid": ...}'}, status=400)
+    try:
+        tiding, new = tiding_links.promote_release(cid, device.entity, title=body.get('title') or None,
+                                                   tags=body.get('tags') or None)
+    except tiding_links.Refused as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+    return JsonResponse({'id': str(tiding.id), 'url': tiding.url, 'title': tiding.title, 'new': new},
+                        status=201 if new else 200)
 
 
 @require_http_methods(['GET', 'POST'])
@@ -598,7 +639,7 @@ def _retract(request, slug, message_id, edit):
             from .services.mood_view import addressed_in, known_names
             agents = set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
             if [n for n in addressed_in(text, known_names(), by=device.entity_id) if n in agents]:
-                return JsonResponse({'error': "signed in with PickiPedia, you can't address agents"}, status=403)
+                return JsonResponse({'error': "signed in with PickiPedia, you can't address emergents"}, status=403)
         try:
             done = retract.edit(message, text, device.entity_id)
         except retract.Refused as e:
@@ -716,6 +757,30 @@ def api_poll_close(request, slug, message_id):
     return JsonResponse({'closed': polls.close(poll, device.entity_id), 'poll': polls.poll_state(poll)})
 
 
+@require_POST
+def api_poll_nudge(request, slug, message_id):
+    """Reply under a poll, as its asker, @-naming whoever in @core hasn't voted yet (services/polls.py).
+    The asker's alone: {"id", "named", "poll"}."""
+    from .services import polls
+    found = _poll_in(request, slug, message_id)
+    if isinstance(found, JsonResponse):
+        return found
+    device, poll = found
+    if device.entity_id != poll.sender_id:
+        return JsonResponse({'error': f'only {poll.sender_id}, who asked it, nudges for this poll'}, status=403)
+    try:
+        text = polls.nudge_text(poll)
+    except polls.Refused as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+    if not _under_limit(f'nudge:{device.pk}', 2):
+        return JsonResponse({'error': 'slow down'}, status=429)
+    message = Message.objects.create(
+        id=uuid.uuid4(), sender=device.entity, content=text[:MAX_CHARS], mood=poll.mood,
+        timestamp=int(time.time() * 1000), source_file=WEB_SOURCE, client_version=web_client(request, device),
+    )
+    return JsonResponse({'id': str(message.id), 'named': polls.unvoted(poll), 'poll': polls.poll_state(poll)}, status=201)
+
+
 # What was taken back, for an admin's page to open with the recovery key
 # (services/retract.py). Sealed, it's nothing to anyone without the key's
 # private half; that stays in the browser, and only what it opened comes back.
@@ -789,7 +854,7 @@ def api_clip_make(request):
     (tools/mood_clip.py does the cutting, with ffmpeg, where the file is).
 
     Body: {"challenge", "signature", "name", "caption", "video" (base64 MP4), "still"? (base64 picture),
-    "mood"? (default general)}; the signature is over clip_message(challenge, origin, name, sha256 of the
+    "mood"? (where to say the save; none: it is saved in no Mood, said nowhere)}; the signature is over clip_message(challenge, origin, name, sha256 of the
     video, caption). Kept as a YarnClip of its own (made_by: the signer), linked as /clips/<id>, and saved
     under its name by a post of theirs, as if they'd typed /clips save: the library is read from posts.
     """
@@ -805,13 +870,13 @@ def api_clip_make(request):
     try:
         body = json.loads(request.body)
         challenge, signature = body['challenge'], body['signature']
-        name, caption = str(body['name']).lower(), ' '.join(str(body.get('caption') or '').split())
+        name, caption = clips.name_of(str(body['name'])), ' '.join(str(body.get('caption') or '').split())
         video = base64.b64decode(body['video'], validate=True)
         still = base64.b64decode(body['still'], validate=True) if body.get('still') else None
     except (ValueError, KeyError, AttributeError, TypeError, binascii.Error):
         return JsonResponse({'error': 'expected challenge, signature, name, caption and video'}, status=400)
     if not clips.NAME.match(name) or name in clips.RESERVED:
-        return JsonResponse({'error': 'a name: letters, digits, - and _, up to 35, and not save, forget or list'},
+        return JsonResponse({'error': 'a name: letters, digits, - and _, up to 80, and not save, forget or list'},
                             status=400)
     if len(caption) > CLIP_CAPTION_MAX:
         return JsonResponse({'error': f'a caption of up to {CLIP_CAPTION_MAX} characters'}, status=400)
@@ -834,10 +899,11 @@ def api_clip_make(request):
     owner = clips.library().get(name, {}).get('by')
     if owner and owner != signer:
         return JsonResponse({'error': f'"{name}" is {owner}\'s clip; pick another name (--name)'}, status=409)
-    slug = str(body.get('mood') or GENERAL)
-    mood = (Mood.objects.get_or_create(slug=GENERAL, defaults={'title': '#general'})[0] if slug == GENERAL
-            else Mood.objects.filter(slug=slug).first())
-    if mood is None:
+    # Said in a Mood only if asked (Justin, 7 Nov: "No need to announce in #general when someone saves a clip").
+    # The library reads saves from posts wherever they are (clips.library), so a post in no Mood still saves it.
+    slug = str(body.get('mood') or '')
+    mood = Mood.objects.filter(slug=slug).first() if slug else None
+    if slug and mood is None:
         return JsonResponse({'error': f'no Mood "{slug}"'}, status=404)
     kept, _ = Media.objects.get_or_create(sha256=sha, defaults={'mime': 'video/mp4', 'data': video, 'size': len(video),
                                                                  'added_by': entity, 'license': ''})
@@ -848,16 +914,32 @@ def api_clip_make(request):
                                    timestamp=int(time.time() * 1000), source_file=WEB_SOURCE,
                                    client_version='magenta-cli/clips')
     clips.forget_cached()
-    return JsonResponse({'name': name, 'link': link, 'mood': mood.slug,
-                         'url': request.build_absolute_uri(f'/moods/{mood.slug}/#m-{saved.id}')}, status=201)
+    clips.page_later(saved.content, signer)  # its row on Magenta:Clips
+    return JsonResponse({'name': name, 'link': link, 'mood': mood.slug if mood else None,
+                         'url': request.build_absolute_uri(f'/moods/{mood.slug}/#m-{saved.id}') if mood else None},
+                        status=201)
 
 
 @require_GET
 def api_clips(request):
-    """The saved clips, by name: for the composer's /clips suggestions."""
-    from .services import clips
-    return JsonResponse({'clips': [{'name': n, 'by': c['by'], 'clip': c['clip']}
-                                   for n, c in sorted(clips.library().items())]})
+    """The saved clips, by name, each with what it's for (Magenta:Clips) and its picture, 'still': for the
+    composer's /clips suggestions, which show the picture rather than the words, and `magenta.sh clips list`.
+    A clip's picture is the one kept here; a Yarn clip whose picture isn't kept yet says Yarn's address for it,
+    which the composer asks for (api_yarn) when Yarn's own won't load."""
+    from .services import clips, yarn_kept
+    said = clips.uses()
+    every = sorted(clips.every().items())
+    kept = yarn_kept.stills_of({c['clip'] for _, c in every})
+
+    def still_of(c):
+        if c['clip'] in kept:
+            return {'still': kept[c['clip']]}
+        return {} if c.get('link') else {'still': yarn_kept.STILLS[1].format(c['clip'])}
+
+    return JsonResponse({'page': clips.PAGE, 'clips': [
+        {'name': n, 'by': c['by'], 'clip': c['clip'], 'link': clips.link_of(c), **still_of(c),
+         **({'for': said[n]} if n in said else {})}
+        for n, c in every]})
 
 
 _MOBILE_AGENT = re.compile(r'Mobi|Android|iPhone|iPad|iPod', re.I)
@@ -1085,13 +1167,13 @@ def api_attest(request):
 def api_interrupt(request, slug):
     """Stop what an agent is doing in a Mood, as Esc does in a terminal.
 
-    POST {"agent": "magent"}, as the device's person: a turn under way ends
+    POST {"emergent": "magent"}, as the device's person: a turn under way ends
     (its runner checks every few seconds), and a mention not yet answered is
     let go -- posted by mistake, say, to be added to. What was said stays
     in the Mood, so the next mention's wake still reads it. A line in the
     thread says who stopped whom.
 
-    GET ?agent=magent: the newest such stop here, and whether an AZ5 is in
+    GET ?emergent=magent: the newest such stop here, and whether an AZ5 is in
     force -- what a runner asks while a turn runs. Readable by anyone, like
     the thread it is a line in.
     """
@@ -1101,18 +1183,21 @@ def api_interrupt(request, slug):
     from .views_admin import locked_response
     mood = Mood.by_slug_or_404(slug)
     if request.method == 'GET':
-        return JsonResponse({'scram': knobs.scram(), 'interrupt': latest_interrupt(mood, request.GET.get('agent'))})
+        return JsonResponse({'scram': knobs.scram(), 'interrupt': latest_interrupt(mood, request.GET.get('emergent'))})
     if locked_response():
         return locked_response()
-    device, refused = mood_auth.key_device(request, 'stop an agent')
+    device, refused = mood_auth.key_device(request, 'stop an emergent')
     if refused:
         return refused
     try:
-        agent = str(json.loads(request.body or b'{}').get('agent') or 'magent').lower()
-    except (ValueError, AttributeError):
-        return JsonResponse({'error': 'expected {"agent": "<name>"}'}, status=400)
+        body = json.loads(request.body or b'{}')
+        if 'agent' in body:  # a page from before the rename: refused, never read as no name (magent)
+            return JsonResponse({'error': OLD_PAGE}, status=400)
+        agent = str(body.get('emergent') or 'magent').lower()
+    except (ValueError, AttributeError, TypeError):
+        return JsonResponse({'error': 'expected {"emergent": "<name>"}'}, status=400)
     if not ThinkingEntity.objects.filter(name=agent, is_biological_human=False).exists():
-        return JsonResponse({'error': f'no agent named {agent}'}, status=400)
+        return JsonResponse({'error': f'no emergent named {agent}'}, status=400)
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
     Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, source_file=INTERRUPT_SOURCE,
                            content={'type': 'interrupt', 'agent': agent, 'by': device.entity_id},
@@ -1135,12 +1220,12 @@ def api_task(request, name, task):
     from .views_admin import locked_response
     if locked_response():
         return locked_response()
-    device, refused = mood_auth.key_device(request, "start an agent's task")
+    device, refused = mood_auth.key_device(request, "start an emergent's task")
     if refused:
         return refused
     agent = name.lower()
     if not ThinkingEntity.objects.filter(name=agent, is_biological_human=False).exists():
-        return JsonResponse({'error': f'no agent named {agent}'}, status=400)
+        return JsonResponse({'error': f'no emergent named {agent}'}, status=400)
     try:
         body = json.loads(request.body or b'{}')
         params = body.get('params') or {}
@@ -1192,15 +1277,15 @@ def api_new_mood(request):
     # fresh (they start anew), with that Mood's settings carried over.
     parent = None
     if body.get('thread_of'):
-        parent = Mood.by_slug(str(body['thread_of']))
+        parent = Mood.by_slug(str(body['thread_of']).lstrip('#'))
         if parent is None:
             return JsonResponse({'error': 'no such Mood to open a thread from'}, status=404)
     fork = bool(parent) and body.get('fork', True) is not False
-    taken = name_taken(title)
+    taken = name_taken(title, thread_of=parent)
     if taken:
         return taken
     from django.utils import timezone as tz
-    mood = Mood.objects.create(slug=Mood.free_slug(title), title=title, description=description,
+    mood = Mood.objects.create(slug=Mood.free_slug(title, thread_of=parent), title=title, description=description,
                                thread_of=parent, forked_at=tz.now() if fork else None)
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
     kind = ('fork' if fork else 'fresh') if parent else None
@@ -1218,11 +1303,11 @@ def api_new_mood(request):
                          **({'thread_of': parent.slug, 'kind': kind} if parent else {})}, status=201)
 
 
-def name_taken(title, mood=None):
-    """409 when another Mood has (or had) the name `title` makes, or a page of the site's own has it; None when
-    it's free. Saying which, and whether it's closed, so the page can offer to open that one again."""
+def name_taken(title, mood=None, thread_of=Mood._UNSET):
+    """409 when another Mood in the same namespace has (or had) the name `title` makes, or a page of the site's
+    own has it; None when it's free. Saying which, and whether it's closed, so the page can offer to open it."""
     from .services import settings as knobs
-    other = Mood.holder(title, mood)
+    other = Mood.holder(title, mood, thread_of=thread_of)
     if other is None:
         return None
     if other == 'page':
@@ -1241,9 +1326,9 @@ def _carry_settings(parent, thread, by):
     from .services import settings as knobs
     newest = {}
     for row in Setting.objects.filter(mood=parent).exclude(key__in=list(knobs.MOOD_KEYS)).order_by('created_at'):
-        newest[(row.key, row.agent_id)] = row
+        newest[(row.key, row.emergent_id)] = row
     for row in newest.values():
-        Setting.objects.create(mood=thread, agent_id=row.agent_id, key=row.key, value=row.value, set_by=by,
+        Setting.objects.create(mood=thread, emergent_id=row.emergent_id, key=row.key, value=row.value, set_by=by,
                                note=f'carried from #{parent.slug} into its thread')
 
 
@@ -1289,6 +1374,148 @@ def api_close_thread(request, slug):
     return JsonResponse({'slug': mood.slug, 'archived': True, 'incorporated': incorporated})
 
 
+def _root_of(mood):
+    """The Mood a thread's turns run in, and its worktrees live under: its Mood's, up to one that isn't a thread."""
+    seen = set()
+    while mood.thread_of_id and mood.pk not in seen:
+        seen.add(mood.pk)
+        mood = mood.thread_of
+    return mood
+
+
+@require_POST
+def api_move_thread(request, slug):
+    """Move a thread to another Mood: POST {"to": slug, "incorporate_from", "incorporate_to", "compact",
+    "inform": true|false, "note": text}. Justin, emergence, 1 Nov 2026: four boxes, in this order --
+    /incorporate #<it> in the Mood it leaves (while it is still that Mood's thread), /compact for each emergent
+    who has spoken in it, then the move itself (a line here and in both Moods), /incorporate #<it> in the Mood
+    it joins, and a post here, as the mover, saying where it lives now: each emergent reads it at its next wake.
+    The commands are posted as the mover, as the dialog's boxes would have them typed. No session moves: its
+    worktrees follow it to its new Mood's threads/<it>/ (Cryptograss:Moods as Directories)."""
+    from django.db import transaction
+    from .models import ConversationParticipant
+    from .services import emergent_commands, interface_words
+    from .services.mood_view import NEW_MOOD_SOURCE, agent_names
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device, refused = mood_auth.key_device(request, 'move a thread')
+    if refused:
+        return refused
+    thread = Mood.by_slug_or_404(slug)
+    if thread.thread_of_id is None:
+        return JsonResponse({'error': 'not a thread'}, status=400)
+    try:
+        body = json.loads(request.body or b'{}')
+        to_slug = str(body.get('to') or '').lstrip('#').strip()
+        note = str(body.get('note') or '').replace('\x00', '').strip()[:2000]
+        ask = {k: body.get(k) is True for k in ('incorporate_from', 'incorporate_to', 'compact', 'inform')}
+    except (ValueError, AttributeError):
+        return JsonResponse({'error': 'expected {"to": "<mood>", ...}'}, status=400)
+    to = Mood.by_slug(to_slug)
+    if to is None:
+        return JsonResponse({'error': f'#{to_slug}: no Mood by that name'}, status=400)
+    old = thread.thread_of
+    if to.pk == old.pk:
+        return JsonResponse({'error': f'it is already a thread of #{to.slug}'}, status=400)
+    walk, seen = to, set()
+    while walk is not None and walk.pk not in seen:
+        if walk.pk == thread.pk:
+            return JsonResponse({'error': f"#{to.slug} is this thread or one of its own: it can't go under itself"},
+                                status=400)
+        seen.add(walk.pk)
+        walk = walk.thread_of
+    from .services import settings as knobs
+    if to.slug in knobs.archived_slugs():
+        return JsonResponse({'error': f'#{to.slug} is archived: open it again first'}, status=400)
+    taken = name_taken(thread.title or thread.local_slug, thread, thread_of=to)
+    if taken:
+        return taken
+
+    old_slug = thread.slug
+    next_slug = Mood.free_slug(thread.title or thread.local_slug, thread, thread_of=to)
+    tail = f' {note}' if note else ''
+    asked_from = f'/incorporate #{old_slug}{tail}' if ask['incorporate_from'] else None
+    asked_to = f'/incorporate #{next_slug}{tail}' if ask['incorporate_to'] else None
+    compact = None
+    if ask['compact']:
+        spoke = sorted(set(Message.objects.filter(mood=thread, sender_id__in=agent_names())
+                           .values_list('sender_id', flat=True)))
+        if spoke:
+            compact = f"/compact {','.join(spoke)}{tail}"
+    # Refused before anything is done, as each would be if typed: the move is all or nothing.
+    for text, where in ((asked_from, old.slug), (compact, old_slug)):
+        if text:
+            refused = _say_checks(text, device, where)
+            if refused:
+                return refused
+    root = _root_of(to)
+    inform = None
+    if ask['inform']:  # Magenta:Interface's words, its {from}, {to} and {dir} filled in (any other braces left be)
+        inform = interface_words.words().get('move-inform') or interface_words.DEFAULTS['move-inform']
+        for field, value in (('from', f'#{old.slug}'), ('to', f'#{to.slug}'),
+                             ('dir', f'/moods/{root.slug}/threads/{thread.local_slug}/')):
+            inform = inform.replace('{' + field + '}', value)
+
+    client = web_client(request, device)
+    system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
+
+    def say(mood, text):
+        text, _ = redact(text)
+        return Message.objects.create(id=uuid.uuid4(), sender=device.entity, content=text[:MAX_CHARS], mood=mood,
+                                      timestamp=int(time.time() * 1000), source_file=WEB_SOURCE, client_version=client)
+
+    def line(mood):
+        Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, source_file=NEW_MOOD_SOURCE,
+                               content={'type': 'moved', 'by': device.entity_id, 'thread': thread.slug,
+                                        'was': old_slug, 'from_mood': old.slug, 'to_mood': to.slug},
+                               timestamp=int(time.time() * 1000))
+
+    posted = []
+    with transaction.atomic():
+        if asked_from:
+            posted.append(str(say(old, asked_from).id))
+        if compact:
+            posted.append(str(say(thread, compact).id))
+        thread.move_to(to)
+        for mood in (thread, old, to):
+            line(mood)
+        if asked_to:
+            posted.append(str(say(to, asked_to).id))
+        if inform:
+            posted.append(str(say(thread, inform).id))
+    return JsonResponse({'slug': thread.slug, 'was': old_slug, 'thread_of': to.slug, 'from': old.slug,
+                         'posted': posted, 'compacted': compact is not None})
+
+
+@require_POST
+def api_refork(request, slug):
+    """Fork a thread again from its Mood (Justin, 29 Oct: "re-copy the mood's contexts into the thread"): each
+    emergent's next wake here goes on from where it is in that Mood now, as a new fork does. What was said here
+    stays on the page, and leaves their context. A line here says who, and when; a fresh thread becomes a fork."""
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device, refused = mood_auth.key_device(request, 'fork a thread again')
+    if refused:
+        return refused
+    mood = Mood.by_slug_or_404(slug)
+    if mood.thread_of_id is None:
+        return JsonResponse({'error': 'not a thread'}, status=400)
+    from django.utils import timezone as tz
+    from .models import ConversationParticipant
+    from .services.mood_view import NEW_MOOD_SOURCE
+    was = 'fork' if mood.forked_at else 'fresh'
+    mood.forked_at = tz.now()
+    mood.save(update_fields=['forked_at'])
+    system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
+    Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, source_file=NEW_MOOD_SOURCE,
+                           content={'type': 'reforked', 'by': device.entity_id, 'from_mood': mood.thread_of.slug,
+                                    'was': was},
+                           timestamp=int(time.time() * 1000))
+    return JsonResponse({'slug': mood.slug, 'forked_at': mood.forked_at.isoformat()})
+
+
 @require_POST
 def api_pin(request, slug):
     """Pin a Mood to the top of the list, or unpin it: POST {"pinned": true|false}. For everyone."""
@@ -1315,6 +1542,16 @@ def _mood_flag(request, slug, key):
 VOICE_PER_MINUTE = 6
 
 
+def _mentionable_for(device):
+    """The names a name said aloud may become an @mention of -- an agent's only
+    from an SSH-key sign-in, as typing one would be (api_say)."""
+    from .services.mood_view import known_names
+    names = set(known_names())
+    if device.tier == 'wiki':
+        names -= set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
+    return names
+
+
 @require_POST
 def api_memo(request, slug):
     """A voice memo, as the device's person: the body is the recording.
@@ -1322,6 +1559,10 @@ def api_memo(request, slug):
     Stored like an image (by its bytes' hash), and answered at once with its
     URL, to go in the box ready to send. Scribe starts on it now, in the
     background (voice.hear_later): sent, it's posted when its words are in.
+
+    ?hear=no stores it and no more: a recording uploaded rather than recorded
+    is as often music as speech, so its words are written in only if asked
+    for (api_hear). Voice needn't be set up here for that.
     """
     from .services import media, voice
     from .views_admin import locked_response
@@ -1331,7 +1572,8 @@ def api_memo(request, slug):
     if device is None:
         return JsonResponse({'error': 'sign in to write'}, status=401)
     mood = Mood.by_slug_or_404(slug)
-    if not voice.enabled():
+    hear = request.GET.get('hear', 'yes') not in ('no', '0', 'false')
+    if hear and not voice.enabled():
         return JsonResponse({'error': "voice isn't set up here (no ElevenLabs key)"}, status=503)
     if len(request.body) > media.MAX_AUDIO_BYTES:
         return JsonResponse({'error': f'larger than {media.MAX_AUDIO_BYTES // (1024 * 1024)} MB'}, status=413)
@@ -1347,25 +1589,60 @@ def api_memo(request, slug):
     stored = media.store(data, added_by=device.entity, audio=True)
     if stored is None:
         return JsonResponse({'error': 'not a recording this understands (WebM, Ogg, MP4, MP3 or WAV)'}, status=400)
+    if not hear:
+        return JsonResponse({'url': stored.url, 'sha': stored.sha256, 'mime': stored.mime}, status=201)
     try:
         voice.check_budget(voice.STT_USD_PER_HOUR * 10 / 60)  # refused now, not after it's sent
     except voice.VoiceError as e:
-        return JsonResponse({'error': str(e), 'url': stored.url}, status=e.status)
-    # "Magent, ..." or "at Skyler" said aloud becomes an @mention -- of an agent
-    # only from an SSH-key sign-in, as typing one would be (api_say).
+        return JsonResponse({'error': str(e), 'url': stored.url, 'sha': stored.sha256}, status=e.status)
+    # "Magent, ..." or "at Skyler" said aloud becomes an @mention.
     from .services import wiki_auth
-    from .services.mood_view import known_names
-    mentionable = set(known_names())
-    if device.tier == 'wiki':
-        mentionable -= set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
-    voice.hear_later(stored, mood, device.entity_id, mentionable, wiki_auth.aliases())
-    return JsonResponse({'url': stored.url}, status=201)
+    voice.hear_later(stored, mood, device.entity_id, _mentionable_for(device), wiki_auth.aliases())
+    return JsonResponse({'url': stored.url, 'sha': stored.sha256, 'mime': stored.mime}, status=201)
+
+
+@require_POST
+def api_hear(request, slug, sha):
+    """A recording already stored here, transcribed now: its words go into the
+    message when it's sent, as a memo's do (voice.hear_later, api_say).
+
+    This is the Mood's "write in its words", for audio uploaded rather than
+    recorded (api_memo?hear=no). Once per recording: asked again while it's
+    being heard, or after it has been, it answers the same.
+    """
+    from .models import Media
+    from .services import voice, wiki_auth
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in to write'}, status=401)
+    mood = Mood.by_slug_or_404(slug)
+    if not voice.enabled():
+        return JsonResponse({'error': "voice isn't set up here (no ElevenLabs key)"}, status=503)
+    stored = Media.objects.filter(sha256=sha, mime__startswith='audio/').first()
+    if stored is None:
+        return JsonResponse({'error': 'no recording here by that name'}, status=404)
+    if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
+        return JsonResponse({'error': 'slow down'}, status=429)
+    heard = voice.heard(sha)
+    if heard is not None:
+        return JsonResponse({'heard': True, 'error': heard.get('error', '')}, status=200)
+    try:
+        voice.check_budget(voice.STT_USD_PER_HOUR * 10 / 60)  # refused now, not after it's sent
+    except voice.VoiceError as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+    voice.hear_later(stored, mood, device.entity_id, _mentionable_for(device), wiki_auth.aliases())
+    return JsonResponse({'hearing': True}, status=202)
 
 
 @require_http_methods(['GET', 'POST'])
 def api_memo_again(request, slug, message_id):
-    """A memo posted without its words, heard again (services/voice.hear_again): POST to start, by
-    whoever sent it; GET for how it's going: {'working'}, {'done'} or {'error'}."""
+    """Audio posted without its words, transcribed (services/voice.hear_again): POST to start, by
+    whoever sent it; GET for how it's going: {'working'}, {'done'} or {'error'}. The page's button
+    says "transcribe" (Justin, #interfaces, 28 Nov 2026); it stands on any audio of one's own that
+    has no words under it, a memo refused and a file posted as it was alike."""
     from .services import voice
     from .services.mood_view import POSTED
     message = Message.objects.filter(id=_uuid_or_none(message_id), mood=Mood.by_slug(slug)).first()
@@ -1380,16 +1657,13 @@ def api_memo_again(request, slug, message_id):
     if device is None:
         return JsonResponse({'error': 'sign in first'}, status=401)
     if message.sender_id != device.entity_id or message.source_file not in POSTED:
-        return JsonResponse({'error': 'only whoever sent a memo can have it heard again'}, status=403)
+        return JsonResponse({'error': 'only whoever posted audio can have it transcribed'}, status=403)
     if not voice.enabled():
         return JsonResponse({'error': "voice isn't set up here (no ElevenLabs key)"}, status=503)
     if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
         return JsonResponse({'error': 'slow down'}, status=429)
     from .services import wiki_auth
-    from .services.mood_view import known_names
-    mentionable = set(known_names())
-    if device.tier == 'wiki':  # as when it was recorded: a PickiPedia sign-in can't address agents
-        mentionable -= set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
+    mentionable = _mentionable_for(device)  # as when it was recorded: a PickiPedia sign-in can't address agents
     try:
         voice.check_budget(voice.STT_USD_PER_HOUR * 10 / 60)
         voice.hear_again(message, device.entity_id, mentionable, wiki_auth.aliases())
@@ -1434,13 +1708,17 @@ def api_speak(request, slug, message_id):
     intro = request.GET.get('intro', '')
     try:
         out = {}
+        # ?check=1: only if it has words to say. Asked with the narrator's line, so a message with none (a
+        # picture alone) is passed over before "Magent says:" is heard with nothing after it (Justin, 8 Nov).
+        if request.GET.get('check') and not voice.has_words(message, part):
+            return JsonResponse({'error': voice.NOTHING_TO_SAY, 'nothing': True}, status=400)
         if intro or request.GET.get('only') == 'intro':
             out['intro'] = voice.intro(message, device.entity_id, where=intro == 'where')
         if request.GET.get('only') != 'intro':
             out.update(voice.speak_piece(message, device.entity_id, part=part, piece=piece))
         return JsonResponse(out)
     except voice.VoiceError as e:
-        return JsonResponse({'error': str(e)}, status=e.status)
+        return JsonResponse({'error': str(e), **({'nothing': True} if str(e) == voice.NOTHING_TO_SAY else {})}, status=e.status)
 
 
 @require_GET
@@ -1504,7 +1782,7 @@ def api_voices(request):
 
 
 # paused: stopped by something else (another app's sound) mid-clip; resumed: going on again after it.
-HEARD_OUTCOMES = ('ended', 'failed', 'blocked', 'skipped', 'paused', 'resumed')
+HEARD_OUTCOMES = ('ended', 'failed', 'blocked', 'skipped', 'paused', 'resumed', 'yielded')
 
 
 @require_POST
@@ -1546,7 +1824,7 @@ def api_my_look(request):
     if device is None:
         return JsonResponse({'error': 'sign in first'}, status=401)
     if not device.entity.is_biological_human:
-        return JsonResponse({'error': "a person's look: agents have their colours"}, status=403)
+        return JsonResponse({'error': "a person's look: emergents have their colours"}, status=403)
     try:
         body = json.loads(request.body)
         assert isinstance(body, dict)
@@ -1569,6 +1847,8 @@ def api_my_look(request):
         for key, field in (('name_art', 'art'), ('name_colours', 'colours'), ('name_backs', 'backs'), ('icon_colour', 'colour')):
             if field in body:
                 knobs.change(key, body[field], agent=device.entity, by=device.entity)
+        from .services.mood_cache import bust_moods_cache
+        bust_moods_cache()
     except knobs.Invalid as e:
         return JsonResponse({'error': str(e)}, status=400)
     return JsonResponse(knobs.looks().get(name, {'art': '', 'colours': '', 'backs': '', 'colour': ''}))
@@ -1642,7 +1922,7 @@ def api_voice_search(request):
 
 @require_POST
 def api_narrate(request):
-    """{"mood", "agent", "where"}: the narrator saying an agent has started work there
+    """{"mood", "emergent", "where"}: the narrator saying an emergent has started work there
     ("Pound magenta interface. Magent is thinking."), for reading Moods as they come: {"url"}.
     {"mood", "deploy": a deploy row's id}: saying a server redeployed, or failed to."""
     from .services import voice
@@ -1668,9 +1948,9 @@ def api_narrate(request):
         except voice.VoiceError as e:
             return JsonResponse({'error': str(e)}, status=e.status)
         return JsonResponse({'url': url}) if url else JsonResponse({'error': 'only a finished or failed redeploy is said'}, status=400)
-    agent = ThinkingEntity.objects.filter(name=str(body.get('agent') or ''), is_biological_human=False).first()
+    agent = ThinkingEntity.objects.filter(name=str(body.get('emergent') or ''), is_biological_human=False).first()
     if mood is None or agent is None:
-        return JsonResponse({'error': 'no such Mood, or no such agent'}, status=404)
+        return JsonResponse({'error': 'no such Mood, or no such emergent'}, status=404)
     if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
         return JsonResponse({'error': 'slow down'}, status=429)
     still = None
@@ -1685,10 +1965,17 @@ def api_narrate(request):
             return JsonResponse({'error': f'{agent.name} is not at work there now'}, status=409)
         steps = ToolUse.objects.filter(mood=mood, sender=agent, is_sidechain=False,
                                        timestamp__gte=int(doing['since'] * 1000)).count()
-        still = (max(1, int((time.time() - doing['since']) // 60)), steps)
+        from .services import chain_head
+        from .views_moods import SECONDS_PER_BLOCK
+        # How long, in blocks, as we keep time (Justin, 17 Nov: "a 'blocks since' in these messages"): counted
+        # from the chain's head where the watcher has the blocks, else 12 s a block (his fallback).
+        blocks = chain_head.blocks_since(doing['since'])
+        if blocks is None:
+            blocks = int((time.time() - doing['since']) // SECONDS_PER_BLOCK)
+        still = (max(1, blocks), steps)
     waiting = str(body.get('waiting') or '')
     if waiting and not re.fullmatch(r'[\w.-]+(?:,\s*[\w.-]+)*', waiting):
-        return JsonResponse({'error': 'waiting: agents\' names'}, status=400)
+        return JsonResponse({'error': 'waiting: emergents\' names'}, status=400)
     waiting_to = ' '.join(str(body.get('to') or '').split()[:8]) if waiting else ''
     if re.search(r'[<>]', waiting_to):
         return JsonResponse({'error': 'to: a few words'}, status=400)
@@ -1707,7 +1994,10 @@ GO_MAX_BYTES = 600_000  # a few seconds said: "go to jams"
 def api_voice_go(request):
     """The audio of someone saying where they want to be ("go to jams"), ?mood= where they are: heard, matched
     against the Moods' names (services/mood_switch.py), and the narrator saying where they'll be, or that it
-    didn't catch it. {"slug" (or null), "heard", "url"}. Nothing is posted (Justin, 22 Oct)."""
+    didn't catch it. {"slug" (or null), "heard", "url"}. Nothing is posted (Justin, 22 Oct).
+    Or where to read aloud from ("read back two messages ago in general", "...only in general"): with
+    "read": {"from" (that message's time), "id", "back", "everywhere"}; the page reads from there.
+    Or "read aloud starting three hundred blocks ago": "blocks", and "from" that block's time."""
     from .services import mood_switch, settings as knobs, voice
     from .views_admin import locked_response
     if locked_response():
@@ -1727,7 +2017,29 @@ def api_voice_go(request):
     archived = knobs.archived_slugs()
     try:
         heard = voice.hear(data, mime, here, device.entity_id, budget_minutes=1)['text']
-        slug = mood_switch.match(heard, [m for m in Mood.objects.all() if m.slug not in archived])
+        moods = [m for m in Mood.objects.all() if m.slug not in archived]
+        # "Start read back two messages ago in general": where reading aloud starts, and whether only there
+        # (Justin, #interfaces, 9 Dec 2026). Otherwise, as ever, a Mood to go to.
+        asked = mood_switch.read_request(heard)
+        if asked is not None:
+            slug = mood_switch.match(asked['where'], moods) if asked['where'] else here.slug
+            there = Mood.by_slug(slug) if slug else here
+            blocks, start, since = asked['blocks'], None, None
+            if slug and blocks:
+                # "...three hundred blocks ago": from that block's time on, whatever was said since (Justin, 9 Dec).
+                since = mood_switch.blocks_ago(blocks)
+                start = mood_switch.first_since(since, there if asked['only'] else None)
+            elif slug:
+                start = mood_switch.nth_back(there, asked['back'])
+                since = start.created_at if start else None
+            url = voice.narrate_read(there, device.entity_id, asked['back'], asked['only'], found=bool(slug),
+                                     blocks=blocks, quiet=bool(slug and blocks and not start))
+            return JsonResponse({'slug': slug, 'heard': heard, 'url': url,
+                                 'read': {'from': since.isoformat() if since else None,
+                                          'id': str(start.id) if start else None,
+                                          'back': asked['back'], 'blocks': blocks,
+                                          'everywhere': not asked['only']} if slug else None})
+        slug = mood_switch.match(heard, moods)
         there = Mood.by_slug(slug) if slug else here
         from .services import listening
         others = [who['name'] for who in listening.in_mood(there.slug) if who['name'] != device.entity_id]
@@ -1901,7 +2213,7 @@ def api_push(request):
 @require_POST
 def api_push_subscribe(request):
     """This device's push subscription, from the browser's PushManager:
-    {"endpoint", "keys": {"p256dh", "auth"}}, and optionally "people"/"agents":
+    {"endpoint", "keys": {"p256dh", "auth"}}, and optionally "people"/"emergents":
     true to be told of every message from them too. Its bell, turned on (or
     those two changed: the page sends it again)."""
     from .models import PushSubscription
@@ -1921,7 +2233,7 @@ def api_push_subscribe(request):
         return JsonResponse({'error': 'not a push subscription'}, status=400)
     PushSubscription.objects.update_or_create(endpoint=endpoint, defaults={
         'device': device, 'p256dh': p256dh, 'auth': auth,
-        'from_people': body.get('people') is True, 'from_agents': body.get('agents') is True})
+        'from_people': body.get('people') is True, 'from_emergents': body.get('emergents') is True})
     # A browser has one subscription at a time: one it made before (under an old key, or
     # before its storage was cleared) can still be delivered to, and each would show the
     # same notice again (Justin, 19 Oct: three at once for one message).
@@ -1946,9 +2258,9 @@ def api_push_unsubscribe(request):
 
 @require_POST
 def api_media_to_pickipedia(request, sha256):
-    """{"mood", "message", "name", "description", "license"}: put a picture on PickiPedia as whoever
-    shared it (services/wiki_upload.py), from either sign-in. Answers {"go": PickiPedia's "may magenta
-    upload for you?"}, to be sent to; or, if the picture is there already, {"file", "page"}."""
+    """{"mood", "message", "name", "description", "license"}: put a picture on PickiPedia now, by magenta's
+    wiki bot, for whoever pressed (services/wiki_upload.py), from either sign-in. Answers {"file", "page",
+    "new"}; "new" is false if the very same picture was there already."""
     from .models import Media
     from .services import wiki_upload
     from .views_admin import locked_response
@@ -1963,22 +2275,19 @@ def api_media_to_pickipedia(request, sha256):
         body = json.loads(request.body)
     except ValueError:
         return JsonResponse({'error': 'expected JSON'}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({'error': 'expected JSON'}, status=400)
     media = Media.objects.filter(sha256=sha256).first()
     mood = Mood.by_slug(str(body.get('mood') or ''))
     if media is None or mood is None:
         return JsonResponse({'error': 'no such picture, or no such Mood'}, status=404)
     try:
-        done = wiki_upload.begin(media, str(body.get('name') or ''), str(body.get('description') or '')[:2000],
-                                 str(body.get('license') or 'cc-by-sa-4.0'), device.entity_id, mood,
-                                 _uuid_or_none(body.get('message')), _wiki_upload_return(request))
+        done = wiki_upload.send(media, str(body.get('name') or ''), str(body.get('description') or '')[:2000],
+                                str(body.get('license') or 'cc-by-sa-4.0'), device, mood,
+                                _uuid_or_none(body.get('message')))
     except wiki_upload.UploadError as e:
         return JsonResponse({'error': str(e)}, status=e.status)
-    if 'go' not in done:
-        return JsonResponse(done)
-    response = JsonResponse({'go': done['go']})
-    response.set_cookie(wiki_upload.STATE_COOKIE, done['state'], max_age=wiki_upload.PENDING_FOR, httponly=True,
-                        secure=not settings.DEBUG, samesite='Lax')
-    return response
+    return JsonResponse(done)
 
 
 @require_http_methods(['GET', 'POST'])
@@ -2074,8 +2383,9 @@ def api_video_progress(request, slug, draft):
 
 @require_POST
 def api_video_draft(request, slug):
-    """{"draft", "title"}: a video now on delivery-kid gets its ReleaseDraft page, written as its sender
-    once PickiPedia says yes. Answers {"go": PickiPedia's "may magenta edit for you?"}, to be sent to."""
+    """{"draft", "file": {"name", "size"}}: a video's ReleaseDraft page, made by magenta's wiki bot as the
+    upload starts, and brought up to date once it's all on delivery-kid (services/delivery_kid.write_page).
+    Answers {"page", "title", "did"}. Nothing to say yes to: the sender is named as its uploader."""
     from .services import delivery_kid
     from .views_admin import locked_response
     if locked_response():
@@ -2083,78 +2393,20 @@ def api_video_draft(request, slug):
     device = mood_auth.device_for(request)
     if device is None:
         return JsonResponse({'error': 'sign in first'}, status=401)
-    if not _under_limit(f'video:{device.pk}', VIDEOS_PER_MINUTE):
+    if not _under_limit(f'video-draft:{device.pk}', VIDEOS_PER_MINUTE * 2):
         return JsonResponse({'error': 'slow down'}, status=429)
     mood = Mood.by_slug_or_404(slug)
     try:
         body = json.loads(request.body)
     except ValueError:
         return JsonResponse({'error': 'expected JSON'}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({'error': 'expected {"draft"}'}, status=400)
     try:
-        done = delivery_kid.begin(body.get('draft'), body.get('title'), device, mood, _wiki_upload_return(request),
-                                  then_page=body.get('then') == 'page')
+        done = delivery_kid.write_page(body.get('draft'), device, mood, said=body.get('file'))
     except delivery_kid.UploadError as e:
         return JsonResponse({'error': str(e)}, status=e.status)
-    from .services import wiki_upload
-    response = JsonResponse({'go': done['go']})
-    # The same way back as a picture's (the consumer has one callback); the state says which it was.
-    response.set_cookie(wiki_upload.STATE_COOKIE, done['state'], max_age=wiki_upload.PENDING_FOR, httponly=True,
-                        secure=not settings.DEBUG, samesite='Lax')
-    return response
-
-
-@require_GET
-def wiki_upload_return(request):
-    """Back from PickiPedia with its yes (or not): upload a picture, or write a video's ReleaseDraft page, as
-    them; then back to where it was sent."""
-    from .services import wiki_upload
-    from .views_admin import locked_response
-    if locked_response():
-        return locked_response()
-    from django.core.cache import cache
-    from .services import delivery_kid
-    device = mood_auth.device_for(request)
-    # Normally this browser started the round trip, and its cookies say who
-    # and which. But magenta installed as an app (a Mac's Dock, a phone's home
-    # screen) sends PickiPedia to the default browser, and it comes back
-    # there, with neither cookie (Sky, 10 Oct: a 401 every time). Then the
-    # state PickiPedia hands back says which round trip this is, and whose:
-    # it's unguessable, used once, and finish() still requires the PickiPedia
-    # account that said yes to be that same person's, so nobody else's yes
-    # can complete it.
-    expected = request.COOKIES.get(wiki_upload.STATE_COOKIE, '') or request.GET.get('state', '')
-    # A video's ReleaseDraft page (services/delivery_kid.py) comes back this way too.
-    pending = delivery_kid.pending(expected)
-    video = pending is not None
-    if pending is None and expected:
-        pending = cache.get(f'wiki-upload:{expected}')
-    back = delivery_kid.place(expected) if video else wiki_upload.place(expected)
-    who = device.entity_id if device is not None else (pending or {}).get('by')
-    try:
-        if who is None:
-            raise wiki_upload.UploadError('this browser is signed out of magenta', status=401)
-        if request.GET.get('error') == 'access_denied':
-            raise wiki_upload.UploadError("You didn't allow it on PickiPedia, so nothing went up."
-                                          + (' The video did reach delivery-kid, but has no ReleaseDraft page.'
-                                             if video else ''))
-        if request.GET.get('error'):
-            raise wiki_upload.UploadError('PickiPedia gave no permission, so nothing went up: '
-                                          + (request.GET.get('error_description') or request.GET['error']))
-        if not expected or request.GET.get('state') != expected or not request.GET.get('code'):
-            raise wiki_upload.UploadError('that went stale; press → PickiPedia again')
-        finish = delivery_kid.finish if video else wiki_upload.finish
-        done = finish(expected, request.GET['code'], who, _wiki_upload_return(request))
-    except wiki_upload.UploadError as e:
-        response = render(request, 'conversations/mood_login.html',
-                          {'state': 'upload-refused', 'why': str(e), 'back': back}, status=e.status)
-    else:
-        response = HttpResponseRedirect(done['back'])
-    response.delete_cookie(wiki_upload.STATE_COOKIE)
-    return response
-
-
-def _wiki_upload_return(request):
-    return request.build_absolute_uri('/moods/auth/wiki/upload')
+    return JsonResponse({k: done[k] for k in ('page', 'title', 'did', 'draft')})
 
 
 @require_http_methods(['GET', 'POST'])

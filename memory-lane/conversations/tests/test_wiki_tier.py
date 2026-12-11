@@ -115,12 +115,12 @@ class SignInTest(TestCase):
     def test_back_where_they_were_once_signed_in(self):
         # From a link's discussion, say: back there after, not at the top of the Moods (Justin, 23 Oct).
         client = Client()
-        client.get('/moods/auth/wiki/', {'next': '/moods/tidings/abc/'})
+        client.get('/moods/auth/wiki/', {'next': '/tidings/abc/'})
         state = client.cookies[wiki_auth.STATE_COOKIE].value
         wiki = FakeWiki('SkymanJenkins')
         with mock.patch('requests.post', wiki.post), mock.patch('requests.get', wiki.get):
             back = client.get('/moods/auth/wiki/callback', {'code': 'c', 'state': state})
-        self.assertEqual((back.status_code, back['Location']), (302, '/moods/tidings/abc/'))
+        self.assertEqual((back.status_code, back['Location']), (302, '/tidings/abc/'))
         self.assertEqual(client.cookies['mood_wiki_next'].value, '')  # used once
 
     def test_never_back_to_another_site(self):
@@ -131,7 +131,7 @@ class SignInTest(TestCase):
                 client = Client()
                 client.get('/moods/auth/wiki/', {'next': away})
                 self.assertNotIn('mood_wiki_next', client.cookies)
-        self.assertEqual(_back_to('/moods/tidings/abc/#t-1'), '/moods/tidings/abc/#t-1')
+        self.assertEqual(_back_to('/tidings/abc/#t-1'), '/tidings/abc/#t-1')
 
     def test_not_set_up_no_wiki_sign_in(self):
         with override_settings(PICKIPEDIA_OAUTH_CLIENT_ID=''):
@@ -172,16 +172,19 @@ class TiersTest(TestCase):
         key = self.client_for('justin', 'key')
         self.assertEqual(self.post(key, '/api/moods/m26/pin/', {'pinned': True}).status_code, 200)
 
-    def test_a_wiki_post_addressing_an_agent_is_refused(self):
+    def test_a_wiki_post_addressing_an_agent_goes_through_as_plain_text(self):
+        # Justin, 3 Nov: not refused, no modal: posted, waking nobody, its @magent no mention. People still are.
         sky = self.client_for('skyler', 'wiki')
-        refused = self.post(sky, '/api/moods/m26/say/', {'text': '@magent @JMyles soundcheck at five?'})
-        self.assertEqual((refused.status_code, refused.json()['agents']), (403, ['magent']))
-        self.assertFalse(Message.objects.filter(mood__slug='m26').exists())
-        # Agents named in code, or a person addressed: fine.
-        self.assertEqual(self.post(sky, '/api/moods/m26/say/', {'text': 'run `@magent /compact`, @JMyles'}).status_code, 201)
+        said = self.post(sky, '/api/moods/m26/say/', {'text': '@magent @JMyles soundcheck at five?'})
+        self.assertEqual(said.status_code, 201)
+        self.assertEqual(Client().get('/api/mentions/magent/').json()['mentions'], [])
+        turn = next(t for t in Client().get('/api/moods/m26/turns/').json()['turns'] if t['id'] == said.json()['id'])
+        self.assertEqual(turn['mentions'], ['justin'])
+        self.assertNotIn('data-who="magent"', turn['html'])
+        self.assertIn('data-who="justin"', turn['html'])
 
     def test_a_wiki_posts_agent_mention_wakes_nobody_but_people_are_told(self):
-        # Refused at the door now; one that got in anyhow (posted before, say) still wakes nobody.
+        # Posted, it wakes nobody.
         sky = ThinkingEntity.objects.get(name='skyler')
         Message.objects.create(id=uuid.uuid4(), sender=sky, mood=Mood.objects.get(slug='m26'), source_file='mood-web',
                                client_version='magenta-web/wiki', content='@magent @JMyles soundcheck at five?',
