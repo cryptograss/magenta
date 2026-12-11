@@ -76,6 +76,7 @@ urlpatterns = [
     path('api/auth/renew/', views_auth.api_renew, name='auth_renew'),
     path('api/attest/', views_auth.api_attest, name='api_attest'),
     path('api/moods/<mood:slug>/say/', views_auth.api_say, name='api_mood_say'),
+    path('api/moods/<mood:slug>/pins/', views_auth.api_wake_pins, name='api_wake_pins'),
     path('api/moods/<mood:slug>/messages/<str:message_id>/edit/', views_auth.api_message_edit, name='api_message_edit'),
     path('api/moods/<mood:slug>/messages/<str:message_id>/promote/', views_auth.api_message_promote, name='api_message_promote'),
     path('api/moods/<mood:slug>/messages/<str:message_id>/bloom-note/', views_auth.api_message_bloom_note,

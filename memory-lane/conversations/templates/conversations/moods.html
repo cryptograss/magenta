@@ -359,6 +359,16 @@
   #voiceMode .pads button { font: inherit; font-size: 26px; min-height: 76px; border-radius: 16px; border: 1px solid var(--line);
                             background: var(--panel); color: var(--ink); cursor: pointer; }
   #voiceMode .pads button small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  /* A pill for each emergent here, above the pads (Justin, #ramp, 11 Dec 2026): its name moving as it does in the
+     Moods list while it works, a little bigger, 🔨 or 👀 for a turn with its tools or one only looking. Pressed, it's
+     pinned: everything you post here wakes it, no @ said (services/wake_pins.py). */
+  #voiceMode .pills { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  #voiceMode .pills:empty { display: none; }
+  #voiceMode .pill { font: inherit; font-size: 17px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line);
+                     background: var(--panel); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  #voiceMode .pill.on { border: 2px solid var(--who, var(--accent)); color: var(--ink); background: var(--hover); padding: 5px 13px; }
+  #voiceMode .pill.on::after { content: '📌'; font-size: 13px; }
+  #voiceMode .pill .kit { font-size: 14px; }
   #voiceMode .pads button.hot { background: var(--accent); color: #fff; border-color: transparent; }
   #voiceMode .pads button.hot small { color: #fff; }
   #voiceMode .pads button:disabled { opacity: .4; }
@@ -556,46 +566,46 @@
   header .block { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
   /* Someone typing or an agent at work: their name pulses where the Mood is listed. */
   nav a.mood .toolsask { font-size: 12px; margin-left: 4px; }
-  nav .nm.live { color: var(--ink); font-weight: 600; animation: pulse 1.2s ease-in-out infinite; }
-  nav .nmf { white-space: nowrap; }
+  :is(nav, #voiceMode .pills) .nm.live { color: var(--ink); font-weight: 600; animation: pulse 1.2s ease-in-out infinite; }
+  :is(nav, #voiceMode .pills) .nmf { white-space: nowrap; }
   /* What an emergent is at, in how its name moves (Justin, 1 Nov); a tool, or anything else, pulses as above.
      Waking: grey, one letter of its colour stepping slowly across, grey left behind. Thinking: the inverse,
      its colour with one grey letter stepping across, quicker (Justin, 1 Nov: a cursor, not a banner).
      PickiPedia: its letters alternating, grey and its colour, swapping. Remembering: its colour closing in
      from both ends, unevenly. */
-  nav .nm.live.a-wake, nav .nm.live.a-think, nav .nm.live.a-remember {
+  :is(nav, #voiceMode .pills) .nm.live.a-wake, :is(nav, #voiceMode .pills) .nm.live.a-think, :is(nav, #voiceMode .pills) .nm.live.a-remember {
     opacity: 1; color: transparent; -webkit-background-clip: text; background-clip: text; background-size: 200% 100%;
   }
   /* The cursor: a band a letter wide (100% / --n), its right edge at --at, which steps a letter at a time. */
   @property --at { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
-  nav .nm.live.a-wake, nav .nm.live.a-think { background-size: 100% 100%; --band: calc(100% / var(--n, 8)); }
-  nav .nm.live.a-wake { animation: cursor 3.2s steps(var(--n, 8), jump-start) infinite;
+  :is(nav, #voiceMode .pills) .nm.live.a-wake, :is(nav, #voiceMode .pills) .nm.live.a-think { background-size: 100% 100%; --band: calc(100% / var(--n, 8)); }
+  :is(nav, #voiceMode .pills) .nm.live.a-wake { animation: cursor 3.2s steps(var(--n, 8), jump-start) infinite;
     background-image: linear-gradient(90deg, var(--muted) calc(var(--at) - var(--band)), var(--who) calc(var(--at) - var(--band)),
                                       var(--who) var(--at), var(--muted) var(--at)); }
-  nav .nm.live.a-think { animation: cursor 1.6s steps(var(--n, 8), jump-start) infinite;
+  :is(nav, #voiceMode .pills) .nm.live.a-think { animation: cursor 1.6s steps(var(--n, 8), jump-start) infinite;
     background-image: linear-gradient(90deg, var(--who) calc(var(--at) - var(--band)), var(--muted) calc(var(--at) - var(--band)),
                                       var(--muted) var(--at), var(--who) var(--at)); }
   @keyframes cursor { from { --at: 0%; } to { --at: 100%; } }
   /* A person typing: thinking's cursor, in their colour (Justin, 1 Nov); recording a memo pulses, as a tool does.
      A name written as art keeps its colours: the cursor is a faded letter instead (a mask), stepping the same. */
-  nav .nm.live.a-think-art { opacity: 1; --band: calc(100% / var(--n, 8)); animation: cursor 1.6s steps(var(--n, 8), jump-start) infinite;
+  :is(nav, #voiceMode .pills) .nm.live.a-think-art { opacity: 1; --band: calc(100% / var(--n, 8)); animation: cursor 1.6s steps(var(--n, 8), jump-start) infinite;
     -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--at) - var(--band)), rgba(0,0,0,.25) calc(var(--at) - var(--band)),
                                         rgba(0,0,0,.25) var(--at), #000 var(--at));
     mask-image: linear-gradient(90deg, #000 calc(var(--at) - var(--band)), rgba(0,0,0,.25) calc(var(--at) - var(--band)),
                                 rgba(0,0,0,.25) var(--at), #000 var(--at)); }
-  nav .nm.live.a-remember { background-size: 100% 100%; animation: closeIn 2.6s ease-in-out infinite;
+  :is(nav, #voiceMode .pills) .nm.live.a-remember { background-size: 100% 100%; animation: closeIn 2.6s ease-in-out infinite;
     background-image: linear-gradient(90deg, var(--who) var(--inset), var(--muted) var(--inset),
                                       var(--muted) calc(100% - var(--inset)), var(--who) calc(100% - var(--inset))); }
   @property --inset { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
   @keyframes closeIn { 0%, 100% { --inset: 0%; } 18% { --inset: 32%; } 27% { --inset: 12%; } 52% { --inset: 50%; }
                        64% { --inset: 22%; } 80% { --inset: 44%; } }
-  nav .nm.live.a-wiki { opacity: 1; animation: none; }
-  nav .nm.live.a-wiki .l0 { animation: flipA 1.1s steps(1) infinite; }
-  nav .nm.live.a-wiki .l1 { animation: flipB 1.1s steps(1) infinite; }
-  nav .nm.live.a-wiki:not(:has(.l0)) { animation: flipA 1.1s steps(1) infinite; }  /* a name written as art: whole */
+  :is(nav, #voiceMode .pills) .nm.live.a-wiki { opacity: 1; animation: none; }
+  :is(nav, #voiceMode .pills) .nm.live.a-wiki .l0 { animation: flipA 1.1s steps(1) infinite; }
+  :is(nav, #voiceMode .pills) .nm.live.a-wiki .l1 { animation: flipB 1.1s steps(1) infinite; }
+  :is(nav, #voiceMode .pills) .nm.live.a-wiki:not(:has(.l0)) { animation: flipA 1.1s steps(1) infinite; }  /* a name written as art: whole */
   @keyframes flipA { 0%, 100% { color: var(--who); } 50% { color: var(--muted); } }
   @keyframes flipB { 0%, 100% { color: var(--muted); } 50% { color: var(--who); } }
-  @media (prefers-reduced-motion: reduce) { nav .nm.live[class*=" a-"], nav .nm.live.a-wiki span { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { :is(nav, #voiceMode .pills) .nm.live[class*=" a-"], :is(nav, #voiceMode .pills) .nm.live.a-wiki span { animation: none; } }
 {% include "conversations/name_art_css.html" %}
   #lookBox .paint { display: flex; flex-wrap: wrap; gap: 2px; margin: 8px 0 4px; user-select: none; touch-action: none; }
   #lookBox .paint > span { min-width: 1.35em; height: 1.7em; display: inline-flex; align-items: center; justify-content: center;
@@ -2834,11 +2844,13 @@
                                ...[...listening].filter(([, everywhere]) => !everywhere).map(([name]) => name)])];
     // A turn with its full tools: 🔨 by the pulsing name (Justin, 29 Oct).
     const tooled = new Set((slug === current ? acts : (d.activities || [])).filter(a => (a.doing !== 'held' || /a turn is under way/i.test(a.why || '')) && a.tools === 'full').map(a => a.emergent));
+    // And one only looking: 👀 (Justin, #ramp, 11 Dec 2026: "whether the turn has tools or only looks", wherever shown).
+    const looking = new Set((slug === current ? acts : (d.activities || [])).filter(a => (a.doing !== 'held' || /a turn is under way/i.test(a.why || '')) && a.tools === 'look').map(a => a.emergent));
     // What each agent is at (mood_view._doing's words), for how its name moves (Justin, 1 Nov).
     const doing = new Map((slug === current ? acts : (d.activities || [])).map(a => [a.emergent, a.doing || '']));
     // Of those typing, who's recording a voice memo (views_moods.recording_in): they pulse, the others type.
     const recording = new Set(slug === current ? recordingNow : (d.recording || []));
-    return { names, active: new Set([...typing, ...busy]), listening, tooled, doing, typing, recording };
+    return { names, active: new Set([...typing, ...busy]), listening, tooled, looking, doing, typing, recording };
   }
   // mood_view._doing's words -> how the name moves; '' pulses, as a tool (or anything else) does.
   function animOf(doing) {
@@ -2860,28 +2872,36 @@
     const right = own ? Array.from(own).reverse().join('').replace(/[()[\]{}<>]/g, c => ({ '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<' })[c]) : left;
     return [left, right];
   }
-  function peopleLine(slug) {
-    const { names, active, listening, tooled, doing, typing, recording } = aroundIn(slug);
+  // One name as the Moods list shows it: moving as what its owner is at says (animOf), framed while at work.
+  function nameSpan(n, around) {
+    const { active, doing, typing, recording } = around;
     // At work, an agent pulses in its own colour (Justin, 21 Oct), or moves as what it's at says (animOf);
     // a person, typing, as written their way.
-    return names.map(n => {
-      const agentAtWork = active.has(n) && human[n] === false;
-      // A person typing (not recording): thinking's cursor in their colour (Justin, 1 Nov).
-      const art = (looks[n] || {}).art, personTyping = human[n] !== false && typing.has(n) && !recording.has(n);
-      const anim = agentAtWork ? animOf(doing.get(n)) : personTyping ? (art ? 'a-think-art' : 'a-think') : '';
-      const own = /^#[0-9a-f]{6}$/.test((looks[n] || {}).colour || '') ? looks[n].colour : 'var(--human)';
-      const [left, right] = active.has(n) ? frameOf(n) : ['', ''];
-      const steps = Array.from(left + (art || shown(n)) + right).length;  // the cursor walks the frame too
-      const style = personTyping ? ` style="--who: ${own}; --n: ${steps}"`
-        : !agentAtWork ? '' : anim && anim !== 'a-wiki' ? ` style="--who: ${agentColor(n)}; --n: ${steps}"`
-        : ` style="color: ${agentColor(n)}; --who: ${agentColor(n)}"`;
-      const inner = anim === 'a-wiki' && !art
-        ? Array.from(left + shown(n) + right).map((ch, i) => `<span class="l${i % 2}">${esc(ch)}</span>`).join('')
-        : esc(left) + nameHtml(n) + esc(right);
-      return `<span class="nm${active.has(n) ? ' live nmf' : ''}${anim ? ' ' + anim : ''}" data-who="${esc(n)}"${style}>${inner}</span>`
-      + (tooled.has(n) ? `<span class="tooled" title="${esc(shown(n))} is at work with its full tools">🔨</span>` : '')
-      + (listening.has(n) ? `<span class="hears" title="${esc(shown(n))} is listening by voice, ${listening.get(n) ? 'to every Mood' : 'to this Mood'}">🎧</span>` : '');
-    }).join(', ')
+    const agentAtWork = active.has(n) && human[n] === false;
+    // A person typing (not recording): thinking's cursor in their colour (Justin, 1 Nov).
+    const art = (looks[n] || {}).art, personTyping = human[n] !== false && typing.has(n) && !recording.has(n);
+    const anim = agentAtWork ? animOf(doing.get(n)) : personTyping ? (art ? 'a-think-art' : 'a-think') : '';
+    const own = /^#[0-9a-f]{6}$/.test((looks[n] || {}).colour || '') ? looks[n].colour : 'var(--human)';
+    const [left, right] = active.has(n) ? frameOf(n) : ['', ''];
+    const steps = Array.from(left + (art || shown(n)) + right).length;  // the cursor walks the frame too
+    const style = personTyping ? ` style="--who: ${own}; --n: ${steps}"`
+      : !agentAtWork ? '' : anim && anim !== 'a-wiki' ? ` style="--who: ${agentColor(n)}; --n: ${steps}"`
+      : ` style="color: ${agentColor(n)}; --who: ${agentColor(n)}"`;
+    const inner = anim === 'a-wiki' && !art
+      ? Array.from(left + shown(n) + right).map((ch, i) => `<span class="l${i % 2}">${esc(ch)}</span>`).join('')
+      : esc(left) + nameHtml(n) + esc(right);
+    return `<span class="nm${active.has(n) ? ' live nmf' : ''}${anim ? ' ' + anim : ''}" data-who="${esc(n)}"${style}>${inner}</span>`;
+  }
+  // 🔨 with its tools, 👀 only looking: by a name at work, wherever it's shown at work.
+  function kitMark(n, around) {
+    return around.tooled.has(n) ? `<span class="tooled kit" title="${esc(shown(n))} is at work with its full tools">🔨</span>`
+      : around.looking.has(n) ? `<span class="tooled kit" title="${esc(shown(n))} is at work look-only: it can read, not change anything">👀</span>` : '';
+  }
+  function peopleLine(slug) {
+    const around = aroundIn(slug), { names, listening } = around;
+    return names.map(n => nameSpan(n, around) + kitMark(n, around)
+      + (listening.has(n) ? `<span class="hears" title="${esc(shown(n))} is listening by voice, ${listening.get(n) ? 'to every Mood' : 'to this Mood'}">🎧</span>` : '')
+    ).join(', ')
       + watchingIn(slug);
   }
   // Who reads without signing in (services/watchers.py): 👁 and how many, on each
@@ -12465,17 +12485,57 @@
     mainEl.inert = false;
     try { fn(); } finally { mainEl.inert = document.body.classList.contains('voice-mode'); }
   }
+  // The emergents here, each a pill above the pads (Justin, #ramp, 11 Dec 2026): its name moving as it works,
+  // 🔨 or 👀 for how, and 📌 if pinned -- everything you post here wakes it, no @ said (services/wake_pins.py).
+  let pinsHere = { slug: null, pinned: [] }, pinsAsking = null;
+  function loadPins(slug) {
+    if (!viewer || !slug || pinsAsking === slug) return;
+    pinsAsking = slug;
+    fetch(`/api/moods/${encodeURIComponent(slug)}/pins/`).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+      pinsAsking = null;
+      if (d && slug === current) { pinsHere = { slug, pinned: d.pinned || [] }; renderVoiceMode(); }
+    });
+  }
+  function pillsIn(slug) {
+    const m = moods.find(x => x.slug === slug);
+    if (!m) return '';
+    if (pinsHere.slug !== slug) { loadPins(slug); }
+    const pinned = pinsHere.slug === slug ? pinsHere.pinned : [];
+    const around = aroundIn(slug);
+    const agents = [...new Set([...(m.participants || []), ...around.names, ...pinned])].filter(n => human[n] === false).sort();
+    return agents.map(n => `<button type="button" class="pill${pinned.includes(n) ? ' on' : ''}" data-pill="${esc(n)}" style="--who: ${agentColor(n)}"`
+      + ` aria-pressed="${pinned.includes(n)}" aria-label="${esc(shown(n))}${pinned.includes(n) ? ': pinned, every post of yours here wakes it; press to unpin' : ': press to pin, so every post of yours here wakes it'}">`
+      + nameSpan(n, around) + kitMark(n, around) + '</button>').join('');
+  }
+  async function togglePin(n) {
+    const slug = current, on = !(pinsHere.slug === slug && pinsHere.pinned.includes(n));
+    try {
+      const r = await fetch(`/api/moods/${encodeURIComponent(slug)}/pins/`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() }, body: JSON.stringify({ emergent: n, on }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || r.status);
+      pinsHere = { slug, pinned: d.pinned || [] };
+      announce(on ? `${shown(n)} pinned: everything you post here wakes it.` : `${shown(n)} unpinned.`);
+    } catch (err) { showError('pin: ' + err.message); }
+    renderVoiceMode();
+  }
+  // Its own listener, apart from the pads': a pill is no pad (its data-pill, not data-v).
+  voiceMode.addEventListener('click', e => {
+    const pill = e.target.closest('[data-pill]');
+    if (pill) togglePin(pill.dataset.pill);
+  });
   function workBars() {  // the agents at work where one listens: here, or every Mood
     const out = [];
     if (readMode === 'everywhere') {
       for (const [slug, d] of Object.entries(liveData)) {
         for (const agent of d.busy_all || (d.busy ? [d.busy] : [])) {
           const m = moods.find(x => x.slug === slug);
-          out.push(`<b>${esc(shown(agent))}</b> at work · ${esc(m ? (m.thread_of ? '#' + m.slug : m.title || slug) : slug)}`);
+          const kit = ((d.activities || []).find(a => a.emergent === agent) || {}).tools;
+          out.push(`<b>${esc(shown(agent))}</b> at work${kit === 'full' ? ' 🔨' : kit === 'look' ? ' 👀' : ''} · ${esc(m ? (m.thread_of ? '#' + m.slug : m.title || slug) : slug)}`);
         }
       }
     } else {
-      for (const a of acts.filter(a => a.doing !== 'held')) out.push(`<b>${esc(shown(a.emergent))}</b> ${esc(a.doing)} · ${esc(elapsed(a.since))}`);
+      for (const a of acts.filter(a => a.doing !== 'held')) out.push(`<b>${esc(shown(a.emergent))}</b> ${esc(a.doing)}${a.tools === 'full' ? ' 🔨' : a.tools === 'look' ? ' 👀' : ''} · ${esc(elapsed(a.since))}`);
     }
     return out;
   }
@@ -12547,7 +12607,8 @@
     // Built once and then patched: redrawn whole every second (an agent's clock), the button one was on was
     // thrown away, and the focus with it.
     if (!voiceMode.querySelector('.pads')) {
-      voiceMode.innerHTML = '<h2 class="sr-only">Voice mode</h2><div class="where" aria-live="polite"></div><div class="bars"></div><div class="pads">'
+      voiceMode.innerHTML = '<h2 class="sr-only">Voice mode</h2><div class="where" aria-live="polite"></div><div class="bars"></div>'
+        + '<div class="pills" role="group" aria-label="Emergents here: pin one to wake it on everything you post"></div><div class="pads">'
         + Object.keys(pads).map(v => `<button type="button" data-v="${v}"></button>`).join('')
         + '</div><button type="button" class="leave" data-v="leave">leave voice mode</button>';
     }
@@ -12562,6 +12623,12 @@
       const key = on && (on.dataset.i != null ? `[data-i="${on.dataset.i}"]` : on.dataset.v ? `[data-v="${on.dataset.v}"]` : null);
       barsEl.innerHTML = barsHtml;
       if (on) (key && barsEl.querySelector(key) || voiceMode.querySelector('.pads button:not(:disabled)'))?.focus();
+    }
+    const pillsEl = voiceMode.querySelector('.pills'), pillsHtml = pillsIn(current);
+    if (pillsEl.innerHTML !== pillsHtml) {
+      const on = pillsEl.contains(document.activeElement) ? document.activeElement.dataset.pill : null;
+      pillsEl.innerHTML = pillsHtml;
+      if (on) pillsEl.querySelector(`[data-pill="${CSS.escape(on)}"]`)?.focus();
     }
     for (const [v, [glyph, word, label, hot, disabled]] of Object.entries(pads)) {
       const btn = voiceMode.querySelector(`.pads [data-v="${v}"]`);

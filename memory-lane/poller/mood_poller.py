@@ -2953,6 +2953,12 @@ class MoodPoller:
             why = 'another emergent mentioned you here, from its own session.'
         else:
             why = f'nobody answered this in {int(self.grace.total_seconds() // 60)} minutes.'
+        # Woken by a pin, no @ said (voice mode's pill; memory-lane services/wake_pins.py): say so, or the post
+        # reads as if it weren't to it at all.
+        pinned_by = sorted({t['sender'] for t in owed if t.get('summoned')})
+        if pinned_by:
+            why += (f" {' and '.join(pinned_by)} pinned you in voice mode here, so everything they post here wakes "
+                    "you, @ or not.")
         lines = mention_opening(slug, why)
         budget = MAX_PROMPT_CHARS
         for turn in owed:
