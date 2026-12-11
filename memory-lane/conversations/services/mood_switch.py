@@ -218,3 +218,46 @@ def clip_request(heard):
     while rest and rest[-1] in _CLIP_TAIL:
         rest.pop()
     return ' '.join(rest) or None
+
+
+# --- The last message from someone (Justin, #ramp, 11 Dec 2026, 23:04Z) ---------------------------------------
+# The same 🧭 tap, and "read me the last message from Skyler": that person's (or emergent's) newest message reading
+# aloud would read, in any Mood; the narrator says whose, where and how long ago, then it's read.
+_FROM = re.compile(r'\b(?:last|latest|newest|most\s+recent)\s+(?:message|post|thing|one|word)\s+(?:from|by)\s+(.+)$')
+_PLAY = re.compile(r'\b(?:play|hear|tell\s+me)\b')
+_FROM_FILLER = set('please now the a in any mood moods anywhere everywhere again for me said'.split())
+
+
+def from_request(heard):
+    """The words naming whose last message they asked to hear ("read me the last message from Skyler" ->
+    'skyler'), or None."""
+    words = _plain(heard)
+    if not (_READ.search(words) or _PLAY.search(words)):
+        return None
+    m = _FROM.search(words)
+    if not m:
+        return None
+    name = ' '.join(w for w in m.group(1).split() if w not in _FROM_FILLER)
+    return name or None
+
+
+def who_named(said, names):
+    """Which of `names` (people and emergents) `said` names: by the whole name, or near enough and clearly nearer
+    than the next; None if none is."""
+    said = _plain(said).replace(' ', '')
+    if not said:
+        return None
+    scored = sorted(((1.0 if said == _plain(n).replace(' ', '') else
+                      difflib.SequenceMatcher(None, said, _plain(n).replace(' ', '')).ratio(), n) for n in names),
+                    reverse=True)
+    if not scored or scored[0][0] < CLOSE_ENOUGH:
+        return None
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < CLEAR_BY:
+        return None
+    return scored[0][1]
+
+
+def last_from(sender, archived=()):
+    """`sender`'s newest message that reading aloud would read, in any Mood not archived; None if there's none."""
+    rows = _spoken_rows(None).filter(sender_id=sender).exclude(mood__slug__in=list(archived)).order_by('-created_at')[:60]
+    return next(_readable(rows), None)

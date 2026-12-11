@@ -66,10 +66,15 @@ STT_MODEL = 'scribe_v2'
 TTS_USD_PER_KCHAR = 0.08   # Eleven v4, list price
 STT_USD_PER_HOUR = 0.22    # Scribe v2
 MAX_SCRIPT_CHARS = 10_000  # one generation's limit
-FIRST_PIECE_MIN = 150      # the first piece read aloud: long enough to cover the making of the next,
-FIRST_PIECE_CHARS = 400    # short enough to start at once
-SECOND_PIECE_CHARS = 800   # the second: made while the first plays
-PIECE_CHARS = 1500         # every piece after them, at most
+# A reading waits on ElevenLabs making its first piece: about 0.6 s and 2 s more each 100 characters (Justin's
+# voice_log, 11 Dec 2026: 7.69 s for 325, 8.14 s for 380, 0.95 s for 26), so a 400-character first piece was 8 s of
+# ticks. Now the first is a sentence or two, about 2 s to make; each after it about twice the one before, made while
+# that one plays: heard at his fastest, 2x, a character plays in about 0.043 s and is made in about 0.02 (the same
+# log: 28.06 s of audio for 325 characters), so each is ready before the one before it ends.
+FIRST_PIECE_MIN = 60       # the first piece read aloud: whole sentences, at least this long,
+FIRST_PIECE_CHARS = 160    # and no longer, unless its one sentence is (never cut inside it)
+NEXT_PIECE_MIN = 130       # every piece after it: twice the one before, at least this,
+PIECE_CHARS = 1500         # and at most this
 STITCH_WITHIN = 7000       # seconds a piece's request id may condition the next (ElevenLabs: two hours)
 SOURCE = 'voice'           # source_file of the system rows that keep the record
 VOICES_FOR = 3600          # seconds the voice list is cached
@@ -154,6 +159,9 @@ _MOOD_LINK = re.compile(r'(?:https?://\S+?)?/moods/([\w.-]+)/#m-[0-9a-f-]{36}', 
 _UUID = re.compile(r'(?:#m-)?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', re.I)
 _HASH = re.compile(r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b', re.I)  # commits, digests
 _LONG_TOKEN = re.compile(r'(?<!\S)[^\s]{33,}(?!\S)')  # keys, base64, anything nobody would read out
+# A branch named as repo:who/topic (magenta:magent/voice-drive) is read whole, however long: "A branch name is never
+# too long to read" (Justin, #ramp, 11 Dec 2026, driving).
+_BRANCH = re.compile(r'\b([a-z][\w.-]*):([a-z][\w.-]*)/([\w.-]+(?:/[\w.-]+)*)', re.I)
 _PATH = re.compile(r'(?<![\w/.:])(?:~|\.{1,2})?(?:/?[\w.-]+/){1,}([\w.-]+)')  # a path: its last part
 
 
@@ -187,9 +195,12 @@ def plain(text, asides=False):
     text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', text)             # links: their words
     text = _MOOD_LINK.sub(lambda m: named(f'a message in {m.group(1)}'), text)
     text = re.sub(r'https?://[^\s)>\]]+', _spoken_link, text)
+    text = _BRANCH.sub(lambda m: f"{m.group(1)}: {m.group(2)} slash {m.group(3).replace('/', ' slash ').replace('-', ' ')}", text)
     text = _UUID.sub(lambda m: named('a message link' if m.group(0).startswith('#m-') else 'an ID'), text)
     text = re.sub(r'`([^`]*)`', lambda m: re.sub(r'(?<!\[)\[([^\[\]\n]+)\](?!\])', r'\1', m.group(1)), text)
-    text = _HASH.sub(named('a hash'), text)
+    # A hash: its first five characters, spaced, said quickly ("8 5 d 0 9"): enough to tell one from another
+    # (Justin, 11 Dec: "really quickly say the first five characters, put like some spaces between them").
+    text = _HASH.sub(lambda m: named(' '.join(m.group(0)[:5].lower())), text)
     text = _PATH.sub(lambda m: m.group(1), text)
     text = _LONG_TOKEN.sub(named('a long string'), text)
     text = re.sub(r'(?<![\w&])#(\d+)\b', r'number \1', text)             # #69: "number 69", not "hashtag"
@@ -494,6 +505,21 @@ def narrate_status(mood, by, http=requests):
                    http, narrated='status'), script
 
 
+def narrate_from(mood, by, sender, where_slug=None, blocks=None, http=requests):
+    """The URL of the narrator saying whose last message comes next, where, and how long ago ("The last from
+    Skyler, in pound ramp, 40 blocks back."), or that it wasn't caught (sender None) or there's none
+    (where_slug None). Made once per wording, and kept."""
+    if not sender:
+        script = "I didn't catch whose."
+    elif not where_slug:
+        script = f"Nothing from {spoken_name(sender)} yet."
+    else:
+        ago = '' if blocks is None else f", {blocks:,} block{'s' if blocks != 1 else ''} back"
+        script = f"The last from {spoken_name(sender)}, in {said_mood(where_slug)}{ago}."
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='from')
+
+
 def narrate_clip(mood, by, name, http=requests):
     """The narrator saying a clip was posted ("Posted huh.") -- for when its sound can't be played -- or that
     no clip was caught. Made once per wording, and kept."""
@@ -580,16 +606,27 @@ def _cut(text, limit):
     return text[:at].strip(), text[at:].strip()
 
 
+def _first_sentences(text, least, most):
+    """(the fewest whole sentences of `text` at least `least` characters long, even past `most` if one sentence
+    is; the rest). With no sentence ending there, as _cut would."""
+    for m in re.finditer(r'[.!?…][\'")\]]*(?=\s|$)', text):
+        if m.end() >= max(least, 1):
+            return text[:m.end()].strip(), text[m.end():].strip()
+    return _cut(text, most)
+
+
 def pieces(script):
     """`script` in the pieces it's read in, paragraphs kept together where they fit:
-    a short first one, to start at once (FIRST_PIECE_MIN to FIRST_PIECE_CHARS);
-    a second made while it plays (SECOND_PIECE_CHARS); then up to PIECE_CHARS.
+    a short first one of whole sentences, to start at once (FIRST_PIECE_MIN to FIRST_PIECE_CHARS); then each
+    twice the one before (NEXT_PIECE_MIN at least), up to PIECE_CHARS, made while the one before it plays.
     A paragraph too long for its piece is cut where a sentence ends."""
     paragraphs = [p.strip() for p in re.split(r'\n\s*\n', script or '') if p.strip()]
     out, current = [], ''
 
     def limit():
-        return (FIRST_PIECE_CHARS, SECOND_PIECE_CHARS)[len(out)] if len(out) < 2 else PIECE_CHARS
+        if not out:
+            return FIRST_PIECE_CHARS
+        return min(PIECE_CHARS, max(NEXT_PIECE_MIN, 2 * len(out[-1])))
     while paragraphs:
         paragraph = paragraphs.pop(0)
         if clip_piece(paragraph):  # a clip: heard as itself, between what's read either side
@@ -598,14 +635,24 @@ def pieces(script):
                 current = ''
             out.append(paragraph)
             continue
+        if not out:
+            # The first piece: the fewest whole sentences that make it FIRST_PIECE_MIN long, gathered across short
+            # paragraphs ("Shipped." alone is too short to cover the making of the next), never a sentence cut.
+            head, rest = _first_sentences(paragraph, FIRST_PIECE_MIN - (len(current) + 2 if current else 0), FIRST_PIECE_CHARS)
+            joined = f'{current}\n\n{head}' if current else head
+            if len(joined) >= FIRST_PIECE_MIN or rest:
+                out.append(joined)
+                current = ''
+                if rest:
+                    paragraphs.insert(0, rest)
+            else:
+                current = joined
+            continue
         joined = f'{current}\n\n{paragraph}' if current else paragraph
         if len(joined) <= limit():
             current = joined
-            if not out and len(current) >= FIRST_PIECE_MIN:
-                out.append(current)  # the first is out as soon as it's enough
-                current = ''
             continue
-        if current and (out or len(current) >= FIRST_PIECE_MIN):
+        if current:
             out.append(current)  # what's gathered is a piece; this paragraph starts the next
             current = ''
             paragraphs.insert(0, paragraph)

@@ -35,12 +35,21 @@ class FakeEleven:
 
 class PiecesTest(TestCase):
 
-    def test_a_short_first_piece_then_a_middling_one_then_the_rest(self):
+    def test_a_short_first_piece_then_each_about_twice_the_one_before(self):
+        # Justin's voice_log, 11 Dec 2026: a 400-character first piece was 7 to 8 s of ElevenLabs before a word.
         script = '\n\n'.join(f'Paragraph {n}. ' + SENTENCE * 6 for n in range(1, 6))  # ~380 characters each
         parts = voice.pieces(script)
         self.assertTrue(voice.FIRST_PIECE_MIN <= len(parts[0]) <= voice.FIRST_PIECE_CHARS)
-        self.assertLessEqual(len(parts[1]), voice.SECOND_PIECE_CHARS)
-        self.assertTrue(parts[0].startswith('Paragraph 1.') and parts[1].startswith('Paragraph 2.'))
+        self.assertEqual(parts[0], 'Paragraph 1. The bus leaves the lot at nine, with the banjo in the back.')
+        for before, after in zip(parts, parts[1:]):
+            self.assertLessEqual(len(after), min(voice.PIECE_CHARS, max(voice.NEXT_PIECE_MIN, 2 * len(before))))
+        self.assertEqual(''.join(parts).replace(' ', '').replace('\n', ''), script.replace(' ', '').replace('\n', ''))
+
+    def test_one_long_first_sentence_is_never_cut(self):
+        long = 'The bus leaves the lot at nine with the banjo and the fiddle and the upright bass and everybody who ' \
+               'said they would come, and it does not wait for anyone, not even for the singer this time.'
+        parts = voice.pieces(long + ' Then the show.')
+        self.assertEqual(parts[0], long)
 
     def test_a_one_line_opening_borrows_from_the_next_paragraph(self):
         script = 'Here is where things stand.\n\n' + SENTENCE * 12
@@ -81,7 +90,7 @@ class StitchedTest(TestCase):
         self.mood = Mood.objects.create(slug='general', title='general')
         self.message = Message.objects.create(
             id=uuid.uuid4(), sender=self.magent, mood=self.mood, timestamp=1,
-            content=[{'type': 'text', 'text': 'Shipped.\n\n' + '\n\n'.join(f'Paragraph {n}. ' + SENTENCE * 20 for n in (1, 2))}])
+            content=[{'type': 'text', 'text': 'Shipped.\n\n' + '\n\n'.join(f'Paragraph {n}. ' + SENTENCE * 3 for n in (1, 2))}])
 
     def test_each_piece_is_made_knowing_the_ones_before_and_kept(self):
         fake = FakeEleven()
@@ -129,15 +138,18 @@ class AsideTest(TestCase):
         script, _, _ = voice.script_for('Merged 85d0964ab, see https://github.com/x/y and https://example.com/z. Done.')
         parts = voice.pieces(script)
         self.assertEqual([voice.unmarked(p) for p in parts],
-                         ['Merged', 'a hash', 'see', 'a link to github.com', 'and', 'a link to example.com', 'Done.'])
+                         ['Merged', '8 5 d 0 9', 'see', 'a link to github.com', 'and', 'a link to example.com', 'Done.'])
         self.assertEqual([voice.aside(p) for p in parts], [False, True, False, True, False, True, False])
 
     def test_asides_side_by_side_are_one(self):
         parts = voice.pieces(voice.script_for('commits 85d0964ab 77de52fcc landed')[0])
-        self.assertEqual([voice.unmarked(p) for p in parts], ['commits', 'a hash, a hash', 'landed'])
+        self.assertEqual([voice.unmarked(p) for p in parts], ['commits', '8 5 d 0 9, 7 7 d e 5', 'landed'])
 
     def test_plain_reading_is_unmarked(self):
-        self.assertEqual(voice.plain('commit 85d0964ab'), 'commit a hash')
+        self.assertEqual(voice.plain('commit 85d0964ab'), 'commit 8 5 d 0 9')
+        # A branch is read whole, however long (Justin, 11 Dec 2026); a hash as its first five characters, spaced.
+        self.assertEqual(voice.plain('Merge magenta:magent/voice-drive-and-everything-else-from-the-road at the stop.'),
+                         'Merge magenta: magent slash voice drive and everything else from the road at the stop.')
 
     def test_an_aside_is_said_in_the_narrators_voice(self):
         fake = FakeEleven()
@@ -148,7 +160,7 @@ class AsideTest(TestCase):
         theirs, narrator = voice.voice_of('magent', fake), voice.voice_of(voice.NARRATOR, fake)
         self.assertNotEqual(theirs, narrator)
         self.assertEqual([(m['text'], m['voice']) for m in fake.made],
-                         [('Merged', theirs), ('a hash', narrator), ('see', theirs)])
+                         [('Merged', theirs), ('8 5 d 0 9', narrator), ('see', theirs)])
         self.assertEqual(fake.made[2]['previous_request_ids'], ['req-1'])  # stitched onto their own piece, not the aside
 
     def test_an_ask_is_the_narrators_and_its_tag_isnt_counted(self):

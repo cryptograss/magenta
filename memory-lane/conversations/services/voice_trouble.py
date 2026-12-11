@@ -28,19 +28,28 @@ def report(mood, person, tier, what, why, doing='', button='', at=''):
                   at=at[:40], tools='full' if tier == 'key' else 'look')
 
 
+def _while(doing):
+    """What it was doing, as a few words for "while ...": the post being read if one was ("reading magent in #ramp")."""
+    bits = [b.strip() for b in (doing or '').split(';') if b.strip()]
+    return next((b for b in bits if ' in #' in b and b.startswith('reading ')), bits[0] if bits else 'voice mode was running')
+
+
 def mention(msg, agent):
     """A trouble row as the turn that wakes `agent` (views_moods.api_mentions), or None."""
     c = msg.content if isinstance(msg.content, dict) else {}
     if c.get('type') != 'trouble' or agent != TROUBLE_FOR:
         return None
     when = (c.get('at') or msg.created_at.isoformat())[11:19] + 'Z'
-    pressed = f", pressing {c['button']}" if c.get('button') else ''
+    pressed = f", pressing {c['button']}" if c.get('button') else ', with nothing pressed'
+    # Nothing pressed (a piece that didn't come while reading, 22:14Z): opened with what it was doing instead.
+    opening = (f"There was a failure at {when} when you pressed {c['button']}. Here's what I found." if c.get('button')
+               else f"There was a failure at {when} while {_while(c.get('doing'))}. "
+                    "Here's what I found.")
     text = (f"@{agent}: voice mode on {c.get('by')}'s phone reported a failure at {when}{pressed}: "
             f"{c.get('what')} didn't work: {c.get('why')}\n\n"
             f"What the app was doing: {c.get('doing') or 'not said'}\n\n"
             f"Look into it (voice_log reads their heard rows around then), and open your answer with what happened, "
-            f"as {c.get('by')} would want to hear it driving: \"There was a failure at {when} when you pressed "
-            f"{c.get('button') or 'a button'}. Here's what I found.\" They didn't write this; their phone did.")
+            f"as {c.get('by')} would want to hear it driving: \"{opening}\" They didn't write this; their phone did.")
     return {'id': str(msg.id), 'sender': c.get('by') or 'someone', 'is_human': False,
             'created_at': msg.created_at.isoformat(), 'via': 'trouble', 'tier': None, 'text': text,
             'mentions': [agent], 'reply': None, 'full_tools': c.get('tools') == 'full'}
