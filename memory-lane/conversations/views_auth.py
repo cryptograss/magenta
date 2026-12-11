@@ -2046,7 +2046,8 @@ def api_voice_go(request):
     didn't catch it. {"slug" (or null), "heard", "url"}. Nothing is posted (Justin, 22 Oct).
     Or where to read aloud from ("read back two messages ago in general", "...only in general"): with
     "read": {"from" (that message's time), "id", "back", "everywhere"}; the page reads from there.
-    Or "read aloud starting three hundred blocks ago": "blocks", and "from" that block's time."""
+    Or "read aloud starting three hundred blocks ago": "blocks", and "from" that block's time.
+    Or a clip ("clip huh", "the Tony Clifton clip"): posted here, with "clip" (_clip_by_voice)."""
     from .services import mood_switch, settings as knobs, voice
     from .views_admin import locked_response
     if locked_response():
@@ -2067,6 +2068,11 @@ def api_voice_go(request):
     try:
         heard = voice.hear(data, mime, here, device.entity_id, budget_minutes=1)['text']
         moods = [m for m in Mood.objects.all() if m.slug not in archived]
+        # "Clip huh", "play the Tony Clifton clip": the clip, posted where they are (Justin, #interfaces,
+        # 10 Dec 2026: clips by voice, for a day of voice mode with Skyler).
+        wanted = mood_switch.clip_request(heard)
+        if wanted is not None:
+            return _clip_by_voice(request, device, here, heard, wanted)
         # "Start read back two messages ago in general": where reading aloud starts, and whether only there
         # (Justin, #interfaces, 9 Dec 2026). Otherwise, as ever, a Mood to go to.
         asked = mood_switch.read_request(heard)
@@ -2097,6 +2103,30 @@ def api_voice_go(request):
     except voice.VoiceError as e:
         return JsonResponse({'error': str(e)}, status=e.status)
     return JsonResponse({'slug': slug, 'heard': heard, 'url': url})
+
+
+def _clip_by_voice(request, device, here, heard, wanted):
+    """The 🧭 asked for a clip: posted in `here` as the composer posts '/clips <name>', and {"clip": {"name",
+    "id", "sound"}} -- the clip's sound, for the page to play to whoever asked (their own posts aren't read
+    to them); or {"clip": null} and the narrator saying it wasn't caught."""
+    from .services import clips, voice, yarn_kept
+    name = clips.heard_clip(wanted)
+    if name is None:
+        url = voice.narrate_clip(here, device.entity_id, None)
+        return JsonResponse({'slug': None, 'heard': heard, 'url': url, 'clip': None})
+    recent = Message.objects.filter(sender=device.entity, source_file=WEB_SOURCE,
+                                    created_at__gt=timezone.now() - timedelta(minutes=1)).count()
+    if recent >= PER_MINUTE:
+        return JsonResponse({'error': 'slow down'}, status=429)
+    text = clips.clip_line(name)
+    message = Message.objects.create(id=uuid.uuid4(), sender=device.entity, content=text, mood=here,
+                                     timestamp=int(time.time() * 1000), source_file=WEB_SOURCE,
+                                     client_version=web_client(request, device))
+    yarn_kept.keep_later(text)
+    sound = voice._clip_sound(text.split()[-1])
+    url = None if sound else voice.narrate_clip(here, device.entity_id, name)
+    return JsonResponse({'slug': None, 'heard': heard, 'url': url,
+                         'clip': {'name': name, 'id': str(message.id), 'sound': sound}})
 
 
 @require_POST

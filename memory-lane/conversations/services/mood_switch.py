@@ -194,3 +194,27 @@ def first_since(when, mood=None):
     """The first message since `when` that reading aloud would read, in `mood` or (None) any Mood; None if
     nothing's been said since."""
     return next(_readable(_spoken_rows(mood).filter(created_at__gte=when).order_by('created_at')[:400]), None)
+
+
+# --- A clip by voice (Justin, #interfaces, 10 Dec 2026) ---------------------------------------------------------
+# The same 🧭 tap, and "clip huh", "play the Tony Clifton clip", "huh clip": the clip is posted where they are,
+# as "/clips huh" in the composer would (services/clips.heard_clip finds which).
+_CLIP = re.compile(r'\b(?:slash\s+)?clips?\b')
+_CLIP_LEAD = set('ok okay hey um uh so please play do post drop hit give gimme me us the a an that slash called '
+                 'named lets let s our'.split())
+_CLIP_TAIL = set('please now one here again thanks thank you clip clips'.split())
+
+
+def clip_request(heard):
+    """The words naming a clip, if they asked for one ("clip huh" -> 'huh', "play the Tony Clifton clip" ->
+    'tony clifton'), else None."""
+    words = _plain(heard)
+    m = _CLIP.search(words)
+    if not m:
+        return None
+    rest = (words[:m.start()] + ' ' + words[m.end():]).split()
+    while rest and rest[0] in _CLIP_LEAD:
+        rest.pop(0)
+    while rest and rest[-1] in _CLIP_TAIL:
+        rest.pop()
+    return ' '.join(rest) or None
