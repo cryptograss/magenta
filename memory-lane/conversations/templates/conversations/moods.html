@@ -4650,6 +4650,7 @@
     if (cont) el.title = t.sender + ' · ' + stamp(t.created_at);
     el.dataset.mentions = JSON.stringify(t.mentions || []);
     el.dataset.id = t.id;
+    el.dataset.who = t.sender;  // who said it: @ suggests whoever spoke last first (atOrder)
     el.id = 'm-' + t.id;
     if (pinsNow.some(p => p.id === t.id)) el.classList.add('pinned');
     if (!t.is_human) el.style.setProperty('--who', agentColor(t.sender));
@@ -8912,6 +8913,16 @@
     }).catch(() => {});
   }
   setTimeout(loadMergeables, 4000);  // after the page has what it needs first
+  // Who @ suggests first: whoever spoke here last, then the rest of who's been here, then everyone; yourself
+  // last. Alphabetical alone, a bare @ in #general showed its first eight names, and Justin, ninth, never came
+  // up (Skyler, #interfaces, 11 Dec 2026).
+  function atOrder(here) {
+    const spoke = new Map();
+    [...document.querySelectorAll('article.turn[data-who]')].reverse()
+      .forEach(el => { if (!spoke.has(el.dataset.who)) spoke.set(el.dataset.who, spoke.size); });
+    const rank = n => n === viewer ? 3e9 : spoke.has(n) ? spoke.get(n) : here.has(n) ? 1e9 : 2e9;
+    return (a, b) => (rank(a) - rank(b)) || a.localeCompare(b);
+  }
   function closeSuggest() { suggest.classList.remove('on'); choices = []; }
   function showSuggest() {
     const at = wordAtCaret();
@@ -9032,7 +9043,7 @@
         .map(g => ({ insert: g.name + ' ', html: `<span class="emo">👥</span>@${esc(g.name)}<small>${esc(g.is)}: `
           + `${g.members.length ? g.members.map(n => esc(shown(n))).join(', ') : 'nobody yet'}</small>` }))
         .concat(people.map(p => p.name).filter(n => n.startsWith(typed) || shown(n).toLowerCase().startsWith(typed))
-        .sort((a, b) => (here.has(b) - here.has(a)) || a.localeCompare(b)).slice(0, 8)
+        .sort(atOrder(here)).slice(0, 8)
         // An emergent says what it's for, from its own page (Skyler, 29 Oct: "which ones do what").
         .map(n => ({ insert: shown(n) + ' ', html: `${icon(n)}@${esc(shown(n))}<small${powers[n] ? ` title="${esc(powers[n].for)}"` : ''}>${shown(n) !== n ? esc(n) + ' · ' : ''}`
           + `${pronounsOf[n] ? esc(pronounsOf[n]) + ' · ' : ''}${human[n] ? 'person' : powers[n] ? esc(powers[n].short) : 'emergent'}${here.has(n) ? '' : ' · not here yet'}</small>` })));
