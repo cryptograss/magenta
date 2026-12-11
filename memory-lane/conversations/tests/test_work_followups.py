@@ -395,9 +395,9 @@ class RampWhoAndWhereTest(WorkRepo):
         cache.delete(ramp.KEY)
         page = self.client.get('/ramp/', {'embed': 1}, HTTP_SEC_FETCH_DEST='iframe').content.decode()
         self.assertRegex(page, r'data-mood="ramp" data-moods="ramp[^"]*" data-people="magent re"')
-        self.assertIn('<button type="button" data-person="magent" data-state=""><span class="dot" style="--who: #ff67fd">'
+        self.assertIn('<button type="button" data-person="magent" data-state=""><span class="dot" style="--who: light-dark(#c100bf, #ff67fd)">'
                       '</span>magent<small>1</small></button>', page)
-        self.assertIn('<button type="button" data-person="re" data-state=""><span class="dot" style="--who: #ff3c00"></span>'
+        self.assertIn('<button type="button" data-person="re" data-state=""><span class="dot" style="--who: light-dark(#c62f00, #ff5a26)"></span>'
                       're<small>1</small></button>', page)
         self.assertIn('data-sort="mood"', page)
 
