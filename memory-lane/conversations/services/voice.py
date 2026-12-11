@@ -485,6 +485,15 @@ def narrate_read(mood, by, back, only, found=True, http=requests, blocks=None, q
                    http, narrated='read')
 
 
+def narrate_status(mood, by, http=requests):
+    """The URL of the narrator saying who's at work in every Mood, or that no emergents are awake
+    (services/voice_status.py; voice mode's status pill). Made once per wording, and kept."""
+    from .voice_status import script as status_script
+    script = status_script()
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='status'), script
+
+
 DEPLOY_SAID = {'finished': '{server} redeployed{who}.', 'failed': "{server}'s redeploy failed{who}."}
 
 

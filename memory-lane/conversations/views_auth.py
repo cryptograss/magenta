@@ -2013,6 +2013,29 @@ def api_narrate(request):
         return JsonResponse({'error': str(e)}, status=e.status)
 
 
+@require_POST
+def api_voice_status(request):
+    """Voice mode's status (Justin, #ramp, 11 Dec 2026): {"url", "said"}, the narrator saying which emergents are
+    at work in every Mood and for how long, or that no emergents are awake (services/voice_status.py)."""
+    from .services import voice
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in to hear who is at work'}, status=401)
+    if not voice.enabled():
+        return JsonResponse({'error': 'no voice here'}, status=503)
+    if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
+        return JsonResponse({'error': 'slow down'}, status=429)
+    here = Mood.by_slug(request.GET.get('mood') or '') or Mood.by_slug('general')
+    try:
+        url, said = voice.narrate_status(here, device.entity_id)
+    except voice.VoiceError as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+    return JsonResponse({'url': url, 'said': said})
+
+
 GO_MAX_BYTES = 600_000  # a few seconds said: "go to jams"
 
 

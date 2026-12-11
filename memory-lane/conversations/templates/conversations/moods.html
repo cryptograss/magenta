@@ -369,6 +369,7 @@
   #voiceMode .pill.on { border: 2px solid var(--who, var(--accent)); color: var(--ink); background: var(--hover); padding: 5px 13px; }
   #voiceMode .pill.on::after { content: '📌'; font-size: 13px; }
   #voiceMode .pill .kit { font-size: 14px; }
+  #voiceMode .pill.status { color: var(--ink); }
   #voiceMode .pads button.hot { background: var(--accent); color: #fff; border-color: transparent; }
   #voiceMode .pads button.hot small { color: #fff; }
   #voiceMode .pads button:disabled { opacity: .4; }
@@ -12496,14 +12497,16 @@
       if (d && slug === current) { pinsHere = { slug, pinned: d.pinned || [] }; renderVoiceMode(); }
     });
   }
+  // First, 🗣 status: who's at work in every Mood, and how long, said aloud (Justin, #ramp, 11 Dec 2026).
+  const STATUS_PILL = '<button type="button" class="pill status" data-status="1" aria-label="Status: who is at work in every Mood, said aloud">🗣 status</button>';
   function pillsIn(slug) {
     const m = moods.find(x => x.slug === slug);
-    if (!m) return '';
+    if (!m) return STATUS_PILL;
     if (pinsHere.slug !== slug) { loadPins(slug); }
     const pinned = pinsHere.slug === slug ? pinsHere.pinned : [];
     const around = aroundIn(slug);
     const agents = [...new Set([...(m.participants || []), ...around.names, ...pinned])].filter(n => human[n] === false).sort();
-    return agents.map(n => `<button type="button" class="pill${pinned.includes(n) ? ' on' : ''}" data-pill="${esc(n)}" style="--who: ${agentColor(n)}"`
+    return STATUS_PILL + agents.map(n => `<button type="button" class="pill${pinned.includes(n) ? ' on' : ''}" data-pill="${esc(n)}" style="--who: ${agentColor(n)}"`
       + ` aria-pressed="${pinned.includes(n)}" aria-label="${esc(shown(n))}${pinned.includes(n) ? ': pinned, every post of yours here wakes it; press to unpin' : ': press to pin, so every post of yours here wakes it'}">`
       + nameSpan(n, around) + kitMark(n, around) + '</button>').join('');
   }
@@ -12519,8 +12522,28 @@
     } catch (err) { showError('pin: ' + err.message); }
     renderVoiceMode();
   }
-  // Its own listener, apart from the pads': a pill is no pad (its data-pill, not data-v).
+  // Heard over what's being read: reading holds, the narrator says who's at work, and reading goes on.
+  let statusAsking = false;
+  async function sayStatus() {
+    if (statusAsking) return;
+    statusAsking = true;
+    const recording = memoBtn.classList.contains('recording');
+    try {
+      const r = await fetch('/api/voice/status/?mood=' + encodeURIComponent(current || ''), { method: 'POST', headers: { 'X-CSRFToken': csrf() } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || r.status);
+      showNote('🗣 ' + d.said, 8000);
+      if (!recording) recordingHold(true);
+      await playThrough(d.url);
+    } catch (err) { showError('status: ' + err.message); }
+    finally {
+      statusAsking = false;
+      if (!recording && !memoBtn.classList.contains('recording')) recordingHold(false);
+    }
+  }
+  // Its own listener, apart from the pads': a pill is no pad (its data-pill or data-status, not data-v).
   voiceMode.addEventListener('click', e => {
+    if (e.target.closest('[data-status]')) { sayStatus(); return; }
     const pill = e.target.closest('[data-pill]');
     if (pill) togglePin(pill.dataset.pill);
   });
