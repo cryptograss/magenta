@@ -797,6 +797,7 @@ def _make(mood, by, key, voice_id, body, script, http, details):
     def ask(body):
         return http.post(f'{API}/text-to-speech/{voice_id}', params={'output_format': 'mp3_44100_128'},
                          headers=_headers(), json=body, timeout=110)
+    asked_at = time.monotonic()
     response = ask(body)
     speed = (body.get('voice_settings') or {}).get('speed')
     if response.status_code in (400, 422) and speed is not None:
@@ -815,8 +816,9 @@ def _make(mood, by, key, voice_id, body, script, http, details):
     # How long it runs (128 kbps: 16,000 bytes a second) and any speed it was asked at: a voice's pace, read
     # from the record. (Eleven v4 takes a speed and ignores it -- 23 Oct, the same words at 0.8, 1.0 and 1.2
     # ran within 1% -- so a Mood's speed is gone; each listener's words a minute, in the browser, is the pace.)
+    # took: how long ElevenLabs was making it, in seconds -- what a listener waits for, the first time a line's said.
     record(mood, 'spoken', by, **details, key=key, media=stored.sha256, voice=voice_id, chars=len(script), usd=usd,
-           seconds=round(len(response.content) / 16000, 2), **({'speed': speed} if speed is not None else {}),
+           seconds=round(len(response.content) / 16000, 2), took=round(time.monotonic() - asked_at, 2), **({'speed': speed} if speed is not None else {}),
            **({'request_id': request_id} if request_id else {}))
     return stored.url
 
