@@ -90,9 +90,13 @@ TABLES = (
     whole('tiding', 'tidings', 'tidings'),
     whole('tiding_comment', 'tiding_comments', 'tiding_comments'),
     whole('tiding_vote', 'tiding_votes', 'tiding_votes'),
+    whole('ramp_work_tiding', 'ramp_work_tidings', 'ramp_work_tidings', key='tiding_id'),
     whole('face_name', 'face_names', 'face_names'),
     whole('yarn_clip', 'yarn_clips', 'yarn_clips', key='clip'),
     whole('bundle_record', 'bundle_records', 'bundle_records'),
+    whole('ramp_thumb', 'ramp_thumbs', 'ramp_thumbs'),
+    whole('merge_order', 'merge_orders', 'merge_orders'),
+    whole('deploy_need', 'deploy_needs', 'deploy_needs'),
     Table('participant', PARTICIPANT_SQL, 'name', 'participants',
           ('conversation_participants', 'thinking_entities')),
     whole('topic', 'topics', 'topics'),
@@ -118,6 +122,9 @@ NOT_COMMITTED = {
     'harness_models': 'what an agent\'s harness reports it can run',
     'face_looks': 'a face-finding model\'s guesses, not anything said',
     'sealed_copies': 'the words an edit or deletion took out, sealed to a recovery key: taken out is taken out',
+    'chain_heads': 'the newest blocks, a day of them, rewritten by a reorg: block_anchors is the record\'s clock',
+    'plan_windows': 'what a harness reports of the plan\'s limits, not anything said',
+    'wiki_hook_runs': 'a log of what our own hooks did when a wiki page changed: the wiki keeps the change itself',
 }
 
 MEDIA_EXTENSIONS = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp',
@@ -264,6 +271,12 @@ def export(out, secret, epoch, eth_block, sealed, withhold=(), allow_missing=Fal
             c.execute('SELECT now(), (SELECT max(created_at) FROM conversations_message)')
             taken_at, newest = c.fetchone()
         present = existing_tables()
+        # The same rule the tests hold the two lists to, held here to the database being committed: the tests
+        # see the tables this code makes, and the record's own database may hold one they never met.
+        unknown = sorted(present - {t for table in TABLES for t in table.needs} - set(NOT_COMMITTED))
+        if unknown:
+            raise ExportError(f"table {', '.join(unknown)}: neither committed nor in NOT_COMMITTED. "
+                              'Say which it is in commitment/export.py; nothing was written')
 
         for table in TABLES:
             missing = [t for t in table.needs if t not in present]

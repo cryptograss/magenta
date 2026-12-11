@@ -37,6 +37,10 @@ The tables, and the name each is given in a key:
 | `face_name` | whose face is in a picture, as someone said |
 | `yarn_clip` | a film clip from Yarn, kept as media |
 | `bundle_record` | the instructions an agent's turn was given: their parts (pages and revisions), their SHA-256, and when they were asked for, made and delivered |
+| `ramp_work_tiding` | which piece of work (a repository and a branch) a tiding is the page for, so what was said there says what it was said about |
+| `ramp_thumb` | that a person liked one commit of a piece of work, and when |
+| `merge_order` | an order to merge a branch, as it was received: its words, its signature, and who it says it is from. What it claims, not what anyone checked |
+| `deploy_need` | one reason a server wanted a deploy: a merge, a branch waited for, or someone's words; who asked, where, and what cleared it |
 | `participant` | everyone and everything that sends or receives messages |
 | `topic`, `message_topic`, `conversation_file` | tagging and import bookkeeping |
 | `block_anchor` | real Ethereum blocks and their timestamps, from which block heights in the record are interpolated |
@@ -46,10 +50,12 @@ The tables, and the name each is given in a key:
 
 Not part of the record, and not committed: sign-in devices, login codes,
 push subscriptions, sessions and administrator accounts; how far each
-person has read; what an agent's harness reports it can run; a
-face-finding model's guesses; and the words an edit or deletion took out,
-which are kept only sealed to a recovery key. What was taken out of the
-record is not committed with it.
+person has read; what an agent's harness reports it can run, and what it
+reports of the plan's limits; a face-finding model's guesses; the newest
+blocks at the head of the chain, which a reorg rewrites; the log of what
+our own hooks did when a wiki page changed; and the words an edit or
+deletion took out, which are kept only sealed to a recovery key. What was
+taken out of the record is not committed with it.
 
 ### The record text
 
@@ -118,8 +124,9 @@ not prevent checking the rest.
 - Every other table is one chunk, named for the table in the plural:
   `heaps`, `eras`, `compacting_actions`, `summaries`, `notes`, `moods`,
   `mood_aliases`, `mood_sessions`, `message_changes`, `tidings`,
-  `tiding_comments`, `tiding_votes`, `face_names`, `yarn_clips`, `bundle_records`,
-  `participants`, `topics`, `message_topics`,
+  `tiding_comments`, `tiding_votes`, `ramp_work_tidings`, `face_names`,
+  `yarn_clips`, `bundle_records`, `ramp_thumbs`, `merge_orders`,
+  `deploy_needs`, `participants`, `topics`, `message_topics`,
   `conversation_files`, `block_anchors`, `settings`, `content_types`,
   `media`.
 
@@ -218,6 +225,7 @@ confirms that each disclosed record is the one its key names: a key is
 | `mood_session` | `session_id` |
 | `message_change` | `message_id` |
 | `yarn_clip` | `clip` |
+| `ramp_work_tiding` | `tiding_id` |
 | `participant` | `name` |
 | `block_anchor` | `number` |
 | `media` | `sha256` |

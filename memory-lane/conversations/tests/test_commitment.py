@@ -9,11 +9,12 @@ import random
 import tempfile
 import uuid
 from pathlib import Path
-from unittest import mock
+from unittest import mock, skipUnless
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
 
 from commitment import compare_memory, export, merkle, prove_memory, verify_memory
@@ -83,6 +84,10 @@ class TreeHashTest(SimpleTestCase):
         self.assertNotEqual(merkle.tree_hash('sha256', [a, b]), merkle.h('sha256', merkle.LEAF + a + b))
 
 
+# The exporter reads Postgres itself: pg_tables for what exists, and one repeatable-read snapshot for the whole
+# record. ci/test runs the suite on SQLite in memory, which has neither, so these run where there is a Postgres
+# and say so where there isn't. The tree's own tests, above, need no database and run everywhere.
+@skipUnless(connection.vendor == 'postgresql', 'the commitment is exported from Postgres; this database is not one')
 class CommitmentTest(TestCase):
 
     def setUp(self):
@@ -393,16 +398,36 @@ class CommitmentTest(TestCase):
             self.assertNotIn(private, committed)
             self.assertIn(private, export.NOT_COMMITTED)
 
+    def test_what_a_machine_reported_is_not_part_of_the_record(self):
+        # The chain's newest blocks, the plan's meter and our hooks' own log: nobody said them.
+        committed = {t for table in export.TABLES for t in table.needs}
+        for reported in ('harness_models', 'face_looks', 'chain_heads', 'plan_windows', 'wiki_hook_runs'):
+            self.assertNotIn(reported, committed)
+            self.assertIn(reported, export.NOT_COMMITTED)
+
     def test_every_table_is_committed_or_said_not_to_be(self):
         committed = {t for table in export.TABLES for t in table.needs}
         self.assertEqual(committed & set(export.NOT_COMMITTED), set())
         self.assertEqual(export.existing_tables() - committed - set(export.NOT_COMMITTED), set(),
                          'a table that is neither committed nor in export.NOT_COMMITTED')
 
+    def test_a_table_nobody_decided_about_stops_the_export(self):
+        # A table the database holds and neither list names: on the real record that is one made by hand, or
+        # by code newer than this. The export stops before it writes a chunk, and names it.
+        with connection.cursor() as c:
+            c.execute('CREATE TABLE made_by_hand (id integer)')
+        with self.assertRaises(export.ExportError) as stopped:
+            self.bundle('stray')
+        self.assertIn('made_by_hand', str(stopped.exception))
+        self.assertFalse((Path(self.tmp.name) / 'stray' / 'manifest.json').exists())
+        with connection.cursor() as c:
+            c.execute('DROP TABLE made_by_hand')
+        self.bundle('clean')
+
     def test_every_table_of_the_record_has_keys_that_name_its_records(self):
         from django.utils import timezone
-        from conversations.models import (FaceName, MessageChange, MoodAlias, Tiding, TidingComment,
-                                          TidingVote, YarnClip)
+        from conversations.models import (DeployNeed, FaceName, MergeOrder, MessageChange, MoodAlias, Thumb, Tiding,
+                                          TidingComment, TidingVote, WorkTiding, YarnClip)
         picture = Media.objects.get(sha256=hashlib.sha256(self.picture).hexdigest())
         MoodAlias.objects.create(slug='old-porch', mood=self.mood)
         MessageChange.objects.create(message=self.reply, mood=self.mood, kind='edited', by='magent')
@@ -412,15 +437,26 @@ class CommitmentTest(TestCase):
         FaceName.objects.create(media=picture, box=[0, 0, 1, 1], person='Justin Holmes', by=self.justin,
                                 at=timezone.now())
         YarnClip.objects.create(clip=uuid.uuid4(), media=picture)
+        # The ramp's part of the record: the work a tiding is the page for, a 👍 on a commit of it, the order
+        # that merged it, and why a server then wanted a deploy.
+        WorkTiding.objects.create(tiding=tiding, repo='magenta', branch='magent/porch-light')
+        Thumb.objects.create(repo='magenta', branch='magent/porch-light', commit='a' * 40, by='justin')
+        MergeOrder.objects.create(order='merge magenta:magent/porch-light', signature='not a real one', nonce='n1',
+                                  repo='magenta', branch='magent/porch-light', by='justin', expires=1)
+        need = DeployNeed.objects.create(server='hunter', kind='reason', key='rebuild the image',
+                                         reason='rebuild the image', who='justin', source='person',
+                                         arose_at=timezone.now())
         out, manifest, _ = self.bundle('a')
         names = {c['name'] for c in manifest['chunks']}
         for chunk in ('mood_aliases', 'message_changes', 'tidings', 'tiding_comments', 'tiding_votes',
-                      'face_names', 'yarn_clips'):
+                      'face_names', 'yarn_clips', 'ramp_work_tidings', 'ramp_thumbs', 'merge_orders', 'deploy_needs'):
             self.assertIn(chunk, names)
         status, printed = run(verify_memory, out)
         self.assertEqual(status, 0, printed)
-        status, printed = self.check_one(self.prove(out, f'tiding_comment/{comment.id}'))
-        self.assertEqual(status, 0, printed)
+        # One whose key is its id, one whose key is another table's, and one with a number for a key.
+        for key in (f'tiding_comment/{comment.id}', f'ramp_work_tiding/{tiding.id}', f'deploy_need/{need.id}'):
+            status, printed = self.check_one(self.prove(out, key))
+            self.assertEqual(status, 0, printed)
 
     def test_a_clip_that_is_not_ours_is_committed_and_not_published(self):
         clip = b'\x00\x00\x00\x18ftypmp42 a film'
