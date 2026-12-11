@@ -3692,8 +3692,12 @@
                         // A memo's journey, three soft single notes a step apart, each its own moment: sending (G),
                         // sent (A), its words in and posted (B). Quiet, and left out when anything else sounds
                         // (Justin, #ramp, 11 Dec 2026, 22:09Z: "a very subtle little message ... lower priority").
-                        memo1: [[392, .09]], memo2: [[440, .09]], memo3: [[493.9, .16]] };
-  const CHIME_GAIN = { tick: .07, drop: .48, ready: .45, stopped: .45, memo1: .12, memo2: .12, memo3: .12 };
+                        memo1: [[392, .09]], memo2: [[440, .09]], memo3: [[493.9, .16]],
+                        // A memo paused: two low taps (E). Going on: three quick taps, higher (A). Send ends it, with
+                        // "stopped" (Justin, #ramp, 11 Dec 2026, 22:08Z; a real pause, 23:10Z).
+                        pause: [[329.6, .08], [0, .07], [329.6, .1]],
+                        resume: [[440, .06], [0, .05], [440, .06], [0, .05], [440, .08]] };
+  const CHIME_GAIN = { tick: .07, drop: .48, ready: .45, stopped: .45, memo1: .12, memo2: .12, memo3: .12, pause: .4, resume: .4 };
   const chimeUrls = {};
   function chimeUrl(kind) {
     if (chimeUrls[kind]) return chimeUrls[kind];
@@ -10358,6 +10362,27 @@
   function stoppedChime() {
     try { new Audio(chimeUrl('stopped')).play().catch(() => {}); } catch (e) {}
   }
+  // A real pause (Justin, #ramp, 11 Dec 2026, 22:08Z; 23:10Z): voice mode's record pad pauses a memo and goes on
+  // with it, one recording and one message; Send ends it. Paused, the clock stops and the quiet-watch rests.
+  // Going on, the "resume" taps play first and the recording picks up as they end, so they aren't in it.
+  function memoPause() {
+    if (!recorder || recorder.state !== 'recording') return;
+    try { recorder.pause(); } catch (e) { showError('pausing: ' + e.message); return; }
+    recorder._pausedAt = Date.now();
+    try { new Audio(chimeUrl('pause')).play().catch(() => {}); } catch (e) {}  // (the pad has ticked for the press)
+    renderVoiceMode();
+  }
+  async function memoResume() {
+    const rec = recorder;
+    if (!rec || rec.state !== 'paused' || rec._resuming) return;
+    rec._resuming = true;
+    await readyChime('resume', 'resume');
+    rec._resuming = false;
+    if (recorder !== rec || rec.state !== 'paused') return;
+    try { rec.resume(); } catch (e) { showError('going on: ' + e.message); return; }
+    rec._pausedMs = (rec._pausedMs || 0) + (Date.now() - rec._pausedAt);
+    renderVoiceMode();
+  }
   let memoStarting = false;
   function micOpen() {
     return new Promise((resolve, reject) => {
@@ -10418,7 +10443,7 @@
         voicePending = null; renderVoiceMode(); showDiscard();
         return;
       }
-      let seconds = (Date.now() - started) / 1000;
+      let seconds = (Date.now() - started - (rec._pausedMs || 0)) / 1000;  // what was recorded, pauses left out
       recorder = null; memoSaving = true;
       memoBtn.classList.remove('recording'); memoBtn.classList.add('busy'); memoBtn.textContent = 'saving…';
       memoStatus(`🎙 Saving your memo (${clock(seconds)})…`);
@@ -10501,12 +10526,13 @@
     let recordingSaid = Date.now();
     timer = memoTimer = setInterval(() => {
       if (recorder !== rec) { clearInterval(timer); return; }  // not the one recording now: nothing of its to show
-      const s = (Date.now() - started) / 1000;
+      if (rec.state === 'paused') { memoBtn.textContent = '❚❚ ' + clock((rec._pausedAt - started - (rec._pausedMs || 0)) / 1000); return; }
+      const s = (Date.now() - started - (rec._pausedMs || 0)) / 1000;
       if (Date.now() - recordingSaid > 3000) { recordingSaid = Date.now(); sendTyping(true, 'recording'); }
       memoBtn.textContent = '■ ' + clock(s);
       if (voicePending && voicePending.state === 'recording') { voicePending.seconds = s; renderVoiceMode(); }
       if (s >= MEMO_MAX_S) { alerted = true; alertDrop(); rec.stop(); return; }
-      const since = mic.quietSince();
+      const since = mic.quietSince();  // (not while paused: returned above)
       if (since !== null) { wentQuiet = Math.max(0, (since - started) / 1000); alerted = true; alertDrop(); rec.stop(); }
     }, 500);
   });
@@ -13097,6 +13123,7 @@
       + workBars().map(w => bar('work', 'at work', w, -1)).join('')
       + readQueue.slice(0, 6).map((item, i) => bar('', i === 0 && !now ? 'next' : 'then', readLabel(item), i)).join('')
       + (readQueue.length > 6 ? `<div class="where">+ ${readQueue.length - 6} more</div>` : '');
+    const memoPaused = !!(recorder && recorder.state === 'paused');
     const recording = memoBtn.classList.contains('recording'), saving = memoBtn.classList.contains('busy'),
           opening = memoBtn.classList.contains('starting');
     const held = readHeld || readBlocked, every = readMode === 'everywhere', going = goBtn.classList.contains('listening');
@@ -13108,9 +13135,10 @@
                  !moodLeft().left],
       warp: ['↪', 'go there', warpTo() ? `Make #${warpTo()} this Mood: the one being heard` : 'Nothing heard yet to go to', false, !warpTo()],
       go: ['🧭', 'go / read…', going ? 'Listening: go to a Mood, or read back from where' : 'Go to a Mood, or read back, by voice', going, false],
-      memo: ['🎙', recording ? 'stop' : saving ? 'saving' : opening ? 'opening…' : 'record',
-             recording ? 'Stop recording' : saving ? 'Saving the memo' : opening ? 'Opening the microphone' : 'Record a voice memo',
-             recording || opening, saving],
+      memo: ['🎙', memoPaused ? 'go on' : recording ? 'pause' : saving ? 'saving' : opening ? 'opening…' : 'record',
+             memoPaused ? 'Go on recording' : recording ? 'Pause recording (send ends it)' : saving ? 'Saving the memo'
+               : opening ? 'Opening the microphone' : 'Record a voice memo',
+             (recording && !memoPaused) || opening, saving],
       // Send while recording or saving sends the memo once it's in (say: memoThenSend), as the composer's does
       // (Justin, 28 Oct: greyed out while recording, so a memo could only be sent from outside voice mode).
       send: ['➤', recording || saving ? 'send it' : 'send', recording || saving ? 'Send the memo' : 'Send', false,
@@ -13207,7 +13235,11 @@
     else if (v === 'skipmood') skipMood();
     else if (v === 'warp') warp();
     else if (v === 'go') pressUnder(() => goBtn.click());
-    else if (v === 'memo') pressUnder(() => memoBtn.click());
+    else if (v === 'memo') {  // recording: pause, and go on; otherwise record (the composer's 🎙 still stops it)
+      if (recorder && recorder.state === 'recording' && memoBtn.classList.contains('recording')) memoPause();
+      else if (recorder && recorder.state === 'paused') memoResume();
+      else pressUnder(() => memoBtn.click());
+    }
     else if (v === 'again') { const link = voicePending?.memoLink; memoClearDraft(link); pressUnder(() => memoBtn.click()); }
     else if (v === 'drop-memo') memoClearDraft(voicePending?.memoLink);
     else if (v === 'send') pressUnder(() => composer.requestSubmit());
