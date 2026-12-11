@@ -11063,6 +11063,13 @@
     let words = null;
     if (!memo && item.kind !== 'thinking' && item.kind !== 'deploy') {
       words = early ? early.words : speakFetch(item, {});
+      // Its first piece made, the second is asked for at once, not when the first starts playing: made while the
+      // narrator names who speaks and the first piece plays, stitched onto it (the server makes a piece once, and a
+      // second asking waits for it).
+      if (!early) words.then(r => r.ok ? r.clone().json() : null).then(b => {
+        if (b && b.pieces > 1) fetch(`/api/moods/${encodeURIComponent(item.mood)}/speak/${encodeURIComponent(item.id)}/?part=0&piece=1`,
+                                     { method: 'POST', headers: { 'X-CSRFToken': csrf() } }).catch(() => {});
+      }).catch(() => {});
       // Ticking from the chime on, the narrator's line included: fetched, it could take fifteen seconds with
       // nothing heard (Justin, #ramp, 11 Dec 2026, driving: "a chime, then no ticks for about fifteen seconds").
       // Not over anything playing: only into silence.

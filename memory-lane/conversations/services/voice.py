@@ -66,10 +66,15 @@ STT_MODEL = 'scribe_v2'
 TTS_USD_PER_KCHAR = 0.08   # Eleven v4, list price
 STT_USD_PER_HOUR = 0.22    # Scribe v2
 MAX_SCRIPT_CHARS = 10_000  # one generation's limit
-FIRST_PIECE_MIN = 150      # the first piece read aloud: long enough to cover the making of the next,
-FIRST_PIECE_CHARS = 400    # short enough to start at once
-SECOND_PIECE_CHARS = 800   # the second: made while the first plays
-PIECE_CHARS = 1500         # every piece after them, at most
+# A reading waits on ElevenLabs making its first piece: about 0.6 s and 2 s more each 100 characters (Justin's
+# voice_log, 11 Dec 2026: 7.69 s for 325, 8.14 s for 380, 0.95 s for 26), so a 400-character first piece was 8 s of
+# ticks. Now the first is a sentence or two, about 2 s to make; each after it about twice the one before, made while
+# that one plays: heard at his fastest, 2x, a character plays in about 0.043 s and is made in about 0.02 (the same
+# log: 28.06 s of audio for 325 characters), so each is ready before the one before it ends.
+FIRST_PIECE_MIN = 60       # the first piece read aloud: whole sentences, at least this long,
+FIRST_PIECE_CHARS = 160    # and no longer, unless its one sentence is (never cut inside it)
+NEXT_PIECE_MIN = 130       # every piece after it: twice the one before, at least this,
+PIECE_CHARS = 1500         # and at most this
 STITCH_WITHIN = 7000       # seconds a piece's request id may condition the next (ElevenLabs: two hours)
 SOURCE = 'voice'           # source_file of the system rows that keep the record
 VOICES_FOR = 3600          # seconds the voice list is cached
@@ -580,16 +585,27 @@ def _cut(text, limit):
     return text[:at].strip(), text[at:].strip()
 
 
+def _first_sentences(text, least, most):
+    """(the fewest whole sentences of `text` at least `least` characters long, even past `most` if one sentence
+    is; the rest). With no sentence ending there, as _cut would."""
+    for m in re.finditer(r'[.!?…][\'")\]]*(?=\s|$)', text):
+        if m.end() >= max(least, 1):
+            return text[:m.end()].strip(), text[m.end():].strip()
+    return _cut(text, most)
+
+
 def pieces(script):
     """`script` in the pieces it's read in, paragraphs kept together where they fit:
-    a short first one, to start at once (FIRST_PIECE_MIN to FIRST_PIECE_CHARS);
-    a second made while it plays (SECOND_PIECE_CHARS); then up to PIECE_CHARS.
+    a short first one of whole sentences, to start at once (FIRST_PIECE_MIN to FIRST_PIECE_CHARS); then each
+    twice the one before (NEXT_PIECE_MIN at least), up to PIECE_CHARS, made while the one before it plays.
     A paragraph too long for its piece is cut where a sentence ends."""
     paragraphs = [p.strip() for p in re.split(r'\n\s*\n', script or '') if p.strip()]
     out, current = [], ''
 
     def limit():
-        return (FIRST_PIECE_CHARS, SECOND_PIECE_CHARS)[len(out)] if len(out) < 2 else PIECE_CHARS
+        if not out:
+            return FIRST_PIECE_CHARS
+        return min(PIECE_CHARS, max(NEXT_PIECE_MIN, 2 * len(out[-1])))
     while paragraphs:
         paragraph = paragraphs.pop(0)
         if clip_piece(paragraph):  # a clip: heard as itself, between what's read either side
@@ -598,14 +614,24 @@ def pieces(script):
                 current = ''
             out.append(paragraph)
             continue
+        if not out:
+            # The first piece: the fewest whole sentences that make it FIRST_PIECE_MIN long, gathered across short
+            # paragraphs ("Shipped." alone is too short to cover the making of the next), never a sentence cut.
+            head, rest = _first_sentences(paragraph, FIRST_PIECE_MIN - (len(current) + 2 if current else 0), FIRST_PIECE_CHARS)
+            joined = f'{current}\n\n{head}' if current else head
+            if len(joined) >= FIRST_PIECE_MIN or rest:
+                out.append(joined)
+                current = ''
+                if rest:
+                    paragraphs.insert(0, rest)
+            else:
+                current = joined
+            continue
         joined = f'{current}\n\n{paragraph}' if current else paragraph
         if len(joined) <= limit():
             current = joined
-            if not out and len(current) >= FIRST_PIECE_MIN:
-                out.append(current)  # the first is out as soon as it's enough
-                current = ''
             continue
-        if current and (out or len(current) >= FIRST_PIECE_MIN):
+        if current:
             out.append(current)  # what's gathered is a piece; this paragraph starts the next
             current = ''
             paragraphs.insert(0, paragraph)
