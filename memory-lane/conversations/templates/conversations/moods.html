@@ -3683,8 +3683,11 @@
                         // "The microphone is open: speak now": three notes climbing fast, C E G, bright and short --
                         // not the message chime's two (Justin, #ramp, 11 Dec 2026, driving: "I would like a chime so I
                         // know that I'm good to start speaking").
-                        ready: [[523.3, .06], [659.3, .06], [784, .12]] };
-  const CHIME_GAIN = { tick: .07, drop: .48, ready: .45 };
+                        ready: [[523.3, .06], [659.3, .06], [784, .12]],
+                        // "The microphone has stopped": the same three falling -- G E C -- a memo stopped or sent, or the
+                        // compass done listening. Up to speak, down when it's done (Justin, #ramp, 11 Dec 2026).
+                        stopped: [[784, .06], [659.3, .06], [523.3, .12]] };
+  const CHIME_GAIN = { tick: .07, drop: .48, ready: .45, stopped: .45 };
   const chimeUrls = {};
   function chimeUrl(kind) {
     if (chimeUrls[kind]) return chimeUrls[kind];
@@ -10310,16 +10313,36 @@
   // The "speak now" chime, played through: resolved when it ends, fails or (a sound route changing as the microphone
   // opens can hold it) after READY_CHIME_MS at most, so a recording never waits on a chime that won't play.
   const READY_CHIME_MS = 700;
-  function readyChime() {
+  // Resolves 'ended', 'failed' (it wouldn't play) or 'late' (it hadn't ended in READY_CHIME_MS), and leaves a row
+  // saying which (chimeRow): "there's a chime, but not always" can be read afterwards.
+  function readyChime(clip = 'ready', kind = 'ready', waited = null) {
     return new Promise(done => {
-      const timer = setTimeout(done, READY_CHIME_MS);
-      const finish = () => { clearTimeout(timer); done(); };
+      let settled = false;
+      const finish = how => {
+        if (settled) return;
+        settled = true; clearTimeout(timer);
+        chimeRow(clip, how, waited);
+        done(how);
+      };
+      const timer = setTimeout(() => finish('late'), READY_CHIME_MS);
       try {
-        const a = new Audio(chimeUrl('ready'));
-        a.onended = finish; a.onerror = finish;
-        a.play().catch(finish);
-      } catch (e) { finish(); }
+        const a = new Audio(chimeUrl(kind));
+        a.onended = () => finish('ended'); a.onerror = () => finish('failed');
+        a.play().catch(err => { clipError = String(err && err.message || err).slice(0, 200); finish('failed'); });
+      } catch (e) { finish('failed'); }
     });
+  }
+  // One of the page's own sounds, told to the server as a heard row: clip 'ready' (the memo's "speak now") or
+  // 'compass' (the compass's); outcome ended, failed or blocked (late); waited, seconds from the press until
+  // the microphone opened.
+  function chimeRow(clip, how, waited) {
+    fetch('/api/voice/heard/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+      body: JSON.stringify({ mood: current || '', message: '', clip, outcome: how === 'late' ? 'blocked' : how,
+                             error: how === 'ended' ? '' : how === 'late' ? `no end in ${READY_CHIME_MS} ms` : clipError,
+                             hidden: document.hidden, ...(waited !== null ? { waited } : {}) }) }).catch(() => {});
+  }
+  function stoppedChime() {
+    try { new Audio(chimeUrl('stopped')).play().catch(() => {}); } catch (e) {}
   }
   let memoStarting = false;
   function micOpen() {
@@ -10337,6 +10360,7 @@
     if (recorder) { recorder.stop(); return; }
     if (memoStarting) return;  // the first press is opening the microphone: once is enough
     memoStarting = true;
+    const pressedAt = Date.now();
     memoBtn.classList.add('starting');
     if (Date.now() - padActed > 700) playTick();  // a voice-mode pad has ticked for this press already
     voiceTrouble = null;
@@ -10348,7 +10372,7 @@
       // isn't in the memo (a phone's speaker into its own microphone, or a car's, can get past echo cancelling),
       // and a word said after the chime is never before the recording. Presses meanwhile are still let go by.
       recordingHold(true);
-      await readyChime();
+      await readyChime('ready', 'ready', Math.round((Date.now() - pressedAt) / 100) / 10);
     }
     catch (e) { showError('the microphone: ' + e.message); return; }
     finally { memoStarting = false; memoBtn.classList.remove('starting'); renderVoiceMode(); }
@@ -10369,6 +10393,7 @@
     recorder.addEventListener('error', () => { if (!alerted) { alerted = true; alertDrop(); } });
     recorder.addEventListener('stop', async () => {
       clearInterval(timer);
+      if (!alerted) stoppedChime();  // stopped, or sent: heard, as the start was (the drop chime says it if it went quiet)
       sendTyping(false);
       recordingHold(false);
       mic.close();
@@ -12615,17 +12640,27 @@
     const a = atSpeed(new Audio(src));
     a.onended = done; a.onerror = done; a.play().catch(done);
   });
+  // "When I press the compass, there's a chime, but not always" (Justin, #ramp, 11 Dec 2026, driving). It waited
+  // on the microphone opening with nothing heard, then played the message chime and waited for it to end -- as the
+  // microphone opening switches the sound route, which can swallow a sound or never end it, and then it never
+  // listened. Now: a tick at the press, presses while it opens let go by, the "speak now" chime (the memo's own)
+  // waited on 0.7 s at most, and each one leaves a row (chimeRow) saying whether it was heard to the end.
+  let goOpening = false;
   goBtn.addEventListener('click', async () => {
     if (going) { going.stop(); return; }
-    if (goBtn.classList.contains('busy')) return;
+    if (goBtn.classList.contains('busy') || goOpening) return;
+    goOpening = true;
+    const pressedAt = Date.now();
+    if (Date.now() - padActed > 700) playTick();  // a voice-mode pad has ticked for this press already
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch (e) { showError('microphone: ' + e.message); return; }
+    try { stream = await micOpen(); }
+    catch (e) { goOpening = false; showError('the microphone: ' + e.message); return; }
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
     recordingHold(true);
     goBtn.classList.add('listening'); goBtn.title = 'Listening: say “go to” and a Mood, or “read back” and from where';
-    await playThrough(chimeUrl('in'));  // before listening: the chime isn't taken for words
+    await readyChime('compass', 'ready', Math.round((Date.now() - pressedAt) / 100) / 10);  // before listening: not taken for words
+    goOpening = false;
     const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
     const chunks = [];
     recorder.addEventListener('dataavailable', e => { if (e.data.size) chunks.push(e.data); });
@@ -12653,7 +12688,7 @@
       stream.getTracks().forEach(t => t.stop());
       going = null;
       goBtn.classList.remove('listening'); goBtn.classList.add('busy');
-      playThrough(chimeUrl('end'));
+      stoppedChime();  // done listening: the microphone's own sound, not the reader's falling all-heard chime
       try {
         const kind = chunks[0]?.type || type || 'audio/webm';
         const r = await fetch('/api/voice/go/?mood=' + encodeURIComponent(current || ''), { method: 'POST',
