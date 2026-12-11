@@ -138,15 +138,18 @@ class AsideTest(TestCase):
         script, _, _ = voice.script_for('Merged 85d0964ab, see https://github.com/x/y and https://example.com/z. Done.')
         parts = voice.pieces(script)
         self.assertEqual([voice.unmarked(p) for p in parts],
-                         ['Merged', 'a hash', 'see', 'a link to github.com', 'and', 'a link to example.com', 'Done.'])
+                         ['Merged', '8 5 d 0 9', 'see', 'a link to github.com', 'and', 'a link to example.com', 'Done.'])
         self.assertEqual([voice.aside(p) for p in parts], [False, True, False, True, False, True, False])
 
     def test_asides_side_by_side_are_one(self):
         parts = voice.pieces(voice.script_for('commits 85d0964ab 77de52fcc landed')[0])
-        self.assertEqual([voice.unmarked(p) for p in parts], ['commits', 'a hash, a hash', 'landed'])
+        self.assertEqual([voice.unmarked(p) for p in parts], ['commits', '8 5 d 0 9, 7 7 d e 5', 'landed'])
 
     def test_plain_reading_is_unmarked(self):
-        self.assertEqual(voice.plain('commit 85d0964ab'), 'commit a hash')
+        self.assertEqual(voice.plain('commit 85d0964ab'), 'commit 8 5 d 0 9')
+        # A branch is read whole, however long (Justin, 11 Dec 2026); a hash as its first five characters, spaced.
+        self.assertEqual(voice.plain('Merge magenta:magent/voice-drive-and-everything-else-from-the-road at the stop.'),
+                         'Merge magenta: magent slash voice drive and everything else from the road at the stop.')
 
     def test_an_aside_is_said_in_the_narrators_voice(self):
         fake = FakeEleven()
@@ -157,7 +160,7 @@ class AsideTest(TestCase):
         theirs, narrator = voice.voice_of('magent', fake), voice.voice_of(voice.NARRATOR, fake)
         self.assertNotEqual(theirs, narrator)
         self.assertEqual([(m['text'], m['voice']) for m in fake.made],
-                         [('Merged', theirs), ('a hash', narrator), ('see', theirs)])
+                         [('Merged', theirs), ('8 5 d 0 9', narrator), ('see', theirs)])
         self.assertEqual(fake.made[2]['previous_request_ids'], ['req-1'])  # stitched onto their own piece, not the aside
 
     def test_an_ask_is_the_narrators_and_its_tag_isnt_counted(self):

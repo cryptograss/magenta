@@ -84,7 +84,7 @@ class DirectionTest(TestCase):
         said = voice.plain('Read /moods/magenta-26-million/#m-b1623e2c-24ba-4f1c-bac1-237ee20110a2 and '
                            'session 7ba09e1d-b666-4416-bf15-c4fb9beddc1e; commit 85d0964, in '
                            'conversations/services/voice.py. Press ▶, or ■ to stop; key AAAAC3NzaC1lZDI1NTE5AAAAINKHaQ2Nt6I.')
-        self.assertEqual(said, 'Read a message in magenta-26-million and session an ID ; commit a hash , in '
+        self.assertEqual(said, 'Read a message in magenta-26-million and session an ID ; commit 8 5 d 0 9 , in '
                                'voice.py. Press play , or stop to stop; key a long string')
         self.assertEqual(voice.plain('a decade of bluegrass, 1975 to 1985'), 'a decade of bluegrass, 1975 to 1985')
 

@@ -159,6 +159,9 @@ _MOOD_LINK = re.compile(r'(?:https?://\S+?)?/moods/([\w.-]+)/#m-[0-9a-f-]{36}', 
 _UUID = re.compile(r'(?:#m-)?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', re.I)
 _HASH = re.compile(r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b', re.I)  # commits, digests
 _LONG_TOKEN = re.compile(r'(?<!\S)[^\s]{33,}(?!\S)')  # keys, base64, anything nobody would read out
+# A branch named as repo:who/topic (magenta:magent/voice-drive) is read whole, however long: "A branch name is never
+# too long to read" (Justin, #ramp, 11 Dec 2026, driving).
+_BRANCH = re.compile(r'\b([a-z][\w.-]*):([a-z][\w.-]*)/([\w.-]+(?:/[\w.-]+)*)', re.I)
 _PATH = re.compile(r'(?<![\w/.:])(?:~|\.{1,2})?(?:/?[\w.-]+/){1,}([\w.-]+)')  # a path: its last part
 
 
@@ -192,9 +195,12 @@ def plain(text, asides=False):
     text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', text)             # links: their words
     text = _MOOD_LINK.sub(lambda m: named(f'a message in {m.group(1)}'), text)
     text = re.sub(r'https?://[^\s)>\]]+', _spoken_link, text)
+    text = _BRANCH.sub(lambda m: f"{m.group(1)}: {m.group(2)} slash {m.group(3).replace('/', ' slash ').replace('-', ' ')}", text)
     text = _UUID.sub(lambda m: named('a message link' if m.group(0).startswith('#m-') else 'an ID'), text)
     text = re.sub(r'`([^`]*)`', lambda m: re.sub(r'(?<!\[)\[([^\[\]\n]+)\](?!\])', r'\1', m.group(1)), text)
-    text = _HASH.sub(named('a hash'), text)
+    # A hash: its first five characters, spaced, said quickly ("8 5 d 0 9"): enough to tell one from another
+    # (Justin, 11 Dec: "really quickly say the first five characters, put like some spaces between them").
+    text = _HASH.sub(lambda m: named(' '.join(m.group(0)[:5].lower())), text)
     text = _PATH.sub(lambda m: m.group(1), text)
     text = _LONG_TOKEN.sub(named('a long string'), text)
     text = re.sub(r'(?<![\w&])#(\d+)\b', r'number \1', text)             # #69: "number 69", not "hashtag"
