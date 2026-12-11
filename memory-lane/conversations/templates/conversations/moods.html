@@ -362,6 +362,7 @@
   #voiceMode .pads button.hot { background: var(--accent); color: #fff; border-color: transparent; }
   #voiceMode .pads button.hot small { color: #fff; }
   #voiceMode .pads button:disabled { opacity: .4; }
+  #voiceMode .pads button { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #voiceMode button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   #voiceMode .leave { font: inherit; font-size: 14px; border: 0; background: none; color: var(--muted); padding: 10px; cursor: pointer; }
   #readBar #voiceModeBtn { font-size: 14px; }
@@ -12602,7 +12603,52 @@
       if (btn.disabled !== disabled) btn.disabled = disabled;
     }
   }
+  // A pad acts when a finger comes up on it, however it wandered or lingered on the way (Justin, #ramp, 11 Dec
+  // 2026, driving: "a lot of times I touch them... they turn blue for a moment... but then they don't actually
+  // kick on", the microphone, send and the compass alike). A click is the browser's own judgement of a tap, and
+  // a thumb that slides a few pixels or rests a moment too long is no tap to it: the pad lit, and nothing
+  // happened. So the press is read from the pointer, and the browser's click for the same press, where it does
+  // come, is let go by. A keyboard's press, or a screen reader's, is still a click and nothing else.
+  function onPad(rect, x, y, slack = 12) {
+    return x >= rect.left - slack && x <= rect.right + slack && y >= rect.top - slack && y <= rect.bottom + slack;
+  }
+  // And heard: one short tick, made here as the chimes are, on any phone that will sound at all (Justin, 18:50Z:
+  // "any way I can know that I successfully pressed the button").
+  function padTick() {
+    const ctx = sound();
+    if (!ctx) return false;
+    const at = ctx.currentTime, osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = 'square'; osc.frequency.value = 1400;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.12, at + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.045);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(at); osc.stop(at + 0.06);
+    return true;
+  }
+  let padDown = null, padActed = 0;
+  function padPointer(kind, e, now = Date.now()) {
+    if (kind === 'down') {
+      const btn = e.target.closest('.pads button');
+      padDown = btn && !btn.disabled ? { btn, id: e.pointerId } : null;
+      return false;
+    }
+    const down = padDown;
+    padDown = null;
+    if (kind !== 'up' || !down || down.id !== e.pointerId || down.btn.disabled) return false;
+    if (!onPad(down.btn.getBoundingClientRect(), e.clientX, e.clientY)) return false;  // slid right off it: let go
+    padActed = now;
+    if (navigator.vibrate) navigator.vibrate(25);  // felt, where the phone can: the press took, eyes on the road
+    padTick();
+    down.btn.click();
+    return true;
+  }
+  voiceMode.addEventListener('pointerdown', e => padPointer('down', e));
+  voiceMode.addEventListener('pointerup', e => padPointer('up', e));
+  voiceMode.addEventListener('pointercancel', e => padPointer('cancel', e));
   voiceMode.addEventListener('click', e => {
+    // The browser's own click for a press padPointer has already taken: once is enough.
+    if (e.isTrusted && Date.now() - padActed < 700 && e.target.closest('.pads button')) return;
     const drop = e.target.closest('.drop[data-i]');
     if (drop) { readQueue.splice(+drop.dataset.i, 1); saveReadPlace(); renderReadBar(); return; }
     const v = e.target.closest('[data-v]')?.dataset.v;
