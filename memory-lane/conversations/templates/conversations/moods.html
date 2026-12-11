@@ -362,7 +362,7 @@
   #voiceMode .bar.still { animation: none; }
   #voiceMode .bar .drop { flex: none; font: inherit; font-size: 20px; border: 0; background: none; color: var(--muted); padding: 8px 12px; cursor: pointer; }
   #voiceMode .none { color: var(--muted); font-size: 18px; text-align: center; padding: 24px 0; }
-  #voiceMode .pads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }  /* seven pads: four and three */
+  #voiceMode .pads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }  /* eight pads: four and four */
   #voiceMode .pads button { font: inherit; font-size: 26px; min-height: 76px; border-radius: 16px; border: 1px solid var(--line);
                             background: var(--panel); color: var(--ink); cursor: pointer; }
   #voiceMode .pads button small { display: block; font-size: 15px; color: var(--muted); margin-top: 2px; }
@@ -12932,6 +12932,39 @@
     } catch (err) { showError('pin: ' + err.message); }
     renderVoiceMode();
   }
+  // Warp (Justin, #ramp, 11 Dec 2026, 22:23Z and 22:41Z): one press makes the Mood of the message being read, or
+  // just read, the one he's in, so a memo goes there; the narrator says its name, over a held reading that then
+  // goes on. Only that: it doesn't open the microphone. "I've got messages that I know are coming in from three
+  // different Moods ... I might wanna hear from three different Moods, even though I wanna warp into that first
+  // one and then after I'll go on and record." Reading everywhere goes on, other Moods included.
+  function warpTo() {
+    const item = (readNow && readNow.item) || readLastDone;
+    return item && item.mood ? item.mood : '';
+  }
+  let warping = false;
+  async function warp() {
+    const slug = warpTo();
+    if (!slug || warping) return;
+    warping = true;
+    const recording = memoBtn.classList.contains('recording');
+    try {
+      const already = slug === current;
+      if (!already) {
+        if (sectionNow !== 'moods') showSection('moods', true);
+        open(slug, true);
+      }
+      const r = await fetch(`/api/voice/warp/?mood=${encodeURIComponent(slug)}&already=${already ? 1 : 0}`,
+                            { method: 'POST', headers: { 'X-CSRFToken': csrf() } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || r.status);
+      if (!recording) recordingHold(true);
+      await playThrough(d.url);
+    } catch (err) { showError('go there: ' + err.message); }
+    finally {
+      warping = false;
+      if (!recording && !memoBtn.classList.contains('recording')) recordingHold(false);
+    }
+  }
   // Heard over what's being read: reading holds, the narrator says who's at work, and reading goes on.
   let statusAsking = false;
   async function sayStatus() {
@@ -13040,6 +13073,7 @@
       skip: ['⏭', 'skip', 'Skip to the next', false, false],
       skipmood: ['⏩', 'skip Mood', moodLeft().left ? `Skip everything left from this Mood: ${moodLeft().left}` : 'Skip everything left from this Mood', false,
                  !moodLeft().left],
+      warp: ['↪', 'go there', warpTo() ? `Make #${warpTo()} this Mood: the one being heard` : 'Nothing heard yet to go to', false, !warpTo()],
       go: ['🧭', 'go / read…', going ? 'Listening: go to a Mood, or read back from where' : 'Go to a Mood, or read back, by voice', going, false],
       memo: ['🎙', recording ? 'stop' : saving ? 'saving' : opening ? 'opening…' : 'record',
              recording ? 'Stop recording' : saving ? 'Saving the memo' : opening ? 'Opening the microphone' : 'Record a voice memo',
@@ -13138,6 +13172,7 @@
     if (v === 'pause') pressUnder(() => readPause.click());
     else if (v === 'skip') skipClip();
     else if (v === 'skipmood') skipMood();
+    else if (v === 'warp') warp();
     else if (v === 'go') pressUnder(() => goBtn.click());
     else if (v === 'memo') pressUnder(() => memoBtn.click());
     else if (v === 'again') { const link = voicePending?.memoLink; memoClearDraft(link); pressUnder(() => memoBtn.click()); }

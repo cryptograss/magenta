@@ -2046,6 +2046,31 @@ def api_voice_status(request):
     return JsonResponse({'url': url, 'said': said})
 
 
+@require_POST
+def api_voice_warp(request):
+    """Voice mode's warp pad (Justin, #ramp, 11 Dec 2026): {"url"}, the narrator saying the Mood they're now in
+    ("Now in pound ramp.", or "Already in ..."), ?mood= that Mood. The page has gone there itself."""
+    from .services import voice
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in first'}, status=401)
+    if not voice.enabled():
+        return JsonResponse({'error': 'no voice here'}, status=503)
+    mood = Mood.by_slug(request.GET.get('mood') or '')
+    if mood is None:
+        return JsonResponse({'error': 'no such Mood'}, status=404)
+    if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
+        return JsonResponse({'error': 'slow down'}, status=429)
+    try:
+        url = voice.narrate_switch(mood, device.entity_id, found=True, already=request.GET.get('already') == '1')
+    except voice.VoiceError as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+    return JsonResponse({'url': url})
+
+
 GO_MAX_BYTES = 600_000  # a few seconds said: "go to jams"
 
 
