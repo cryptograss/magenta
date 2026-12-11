@@ -3679,8 +3679,12 @@
                         tick: [[1760, .035]],  // "still coming": the tiniest sound (Justin, 28 Oct)
                         // "Another app has the sound, so I'm waiting": low, two notes falling, unlike any other
                         // (Justin, #ramp, 11 Dec 2026: "more ticks and less understanding").
-                        held: [[329.6, .16], [246.9, .3]] };
-  const CHIME_GAIN = { tick: .07, drop: .48 };
+                        held: [[329.6, .16], [246.9, .3]],
+                        // "The microphone is open: speak now": three notes climbing fast, C E G, bright and short --
+                        // not the message chime's two (Justin, #ramp, 11 Dec 2026, driving: "I would like a chime so I
+                        // know that I'm good to start speaking").
+                        ready: [[523.3, .06], [659.3, .06], [784, .12]] };
+  const CHIME_GAIN = { tick: .07, drop: .48, ready: .45 };
   const chimeUrls = {};
   function chimeUrl(kind) {
     if (chimeUrls[kind]) return chimeUrls[kind];
@@ -10303,6 +10307,20 @@
   // indicate to the user that they have successfully pressed the button"). Now a press ticks and says "opening…"
   // at once, a second press meanwhile is let go by, and a microphone that won't open in MIC_OPEN_S says so.
   const MIC_OPEN_S = 8;
+  // The "speak now" chime, played through: resolved when it ends, fails or (a sound route changing as the microphone
+  // opens can hold it) after READY_CHIME_MS at most, so a recording never waits on a chime that won't play.
+  const READY_CHIME_MS = 700;
+  function readyChime() {
+    return new Promise(done => {
+      const timer = setTimeout(done, READY_CHIME_MS);
+      const finish = () => { clearTimeout(timer); done(); };
+      try {
+        const a = new Audio(chimeUrl('ready'));
+        a.onended = finish; a.onerror = finish;
+        a.play().catch(finish);
+      } catch (e) { finish(); }
+    });
+  }
   let memoStarting = false;
   function micOpen() {
     return new Promise((resolve, reject) => {
@@ -10324,12 +10342,23 @@
     voiceTrouble = null;
     renderVoiceMode();
     let stream;
-    try { stream = await micOpen(); }
+    try {
+      stream = await micOpen();
+      // Open: reading holds, the "speak now" chime plays, and the recorder starts as it ends -- so the chime
+      // isn't in the memo (a phone's speaker into its own microphone, or a car's, can get past echo cancelling),
+      // and a word said after the chime is never before the recording. Presses meanwhile are still let go by.
+      recordingHold(true);
+      await readyChime();
+    }
     catch (e) { showError('the microphone: ' + e.message); return; }
     finally { memoStarting = false; memoBtn.classList.remove('starting'); renderVoiceMode(); }
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
-    recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    try { recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined); }
+    catch (e) {  // no recorder for it: the microphone closed, and reading goes on
+      stream.getTracks().forEach(t => t.stop()); recordingHold(false);
+      showError('recording: ' + e.message); return;
+    }
     const rec = recorder;  // this recording's own: its clock and its quiet-watch touch nothing else
     let timer = null;
     const chunks = [], started = Date.now();
@@ -10416,6 +10445,7 @@
     try { recorder.start(1000); }
     catch (e) {  // a microphone that can't be recorded: nothing under way, nothing for Send to wait on
       recorder = null; stream.getTracks().forEach(t => t.stop());
+      recordingHold(false);
       showError('recording: ' + e.message); return;
     }
     voicePending = { state: 'recording', seconds: 0, pct: 0, who: viewer, mood: current };
