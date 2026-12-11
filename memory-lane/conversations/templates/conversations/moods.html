@@ -10824,7 +10824,7 @@
     const fresh = events.filter(e => (said(e) || redeployed(e)) && e.id && !readHeard.has(e.id))
       .sort((a, b) => new Date(a.at) - new Date(b.at));
     for (const e of fresh) { readHeard.add(e.id); readQueue.push(e); }
-    if (fresh.length) orderReadQueue();
+    if (fresh.length) { orderReadQueue(); makeAhead(); }
     if (fresh.some(said) && readHeld && readHeldWhy === 'another app is playing') waitingChime();
     if (readRecording) prefetchNext();  // came while recording: ready for when it stops
     if (fresh.length) saveReadPlace();
@@ -11079,13 +11079,117 @@
   // heard the moment the recording stops, not after the upload has had the connection (Justin, 28 Oct, in the woods).
   const prefetched = new Map();  // item id -> {intro, said, words}
   function prefetchNext() {
-    const item = readQueue[0];
-    if (!item || prefetched.has(item.id) || item.kind === 'thinking' || item.kind === 'deploy'
-        || (item.text || '').match(MEMO_AUDIO)) return;
+    prefetchItem(readQueue[0]);
+  }
+  function aheadable(item) {
+    return item && item.kind !== 'thinking' && item.kind !== 'deploy' && !(item.text || '').match(MEMO_AUDIO);
+  }
+  function prefetchItem(item) {
+    if (!aheadable(item) || prefetched.has(item.id)) return prefetched.get(item && item.id);
     const intro = introFor(item);
     prefetched.set(item.id, { intro, words: speakFetch(item, {}, true),
                               said: intro ? speakFetch(item, { intro, only: 'intro', check: 1 }, true) : null });
-    while (prefetched.size > 4) prefetched.delete(prefetched.keys().next().value);
+    while (prefetched.size > 40) prefetched.delete(prefetched.keys().next().value);
+    return prefetched.get(item.id);
+  }
+
+  // --- Speech made ahead (Justin, #ramp, 11 Dec 2026, driving: "keep plowing through ... each segment ... as many
+  // segments as there are in the audio queue ... even across other Moods"; "at any given time, we always have audio
+  // as ready as we can have it to play"). Once a piece is made, the next is asked for at once, whatever is playing:
+  // on through the post being read, then the posts queued, in the order they'll be read, each one's narrator line
+  // and pieces; each piece's audio kept on the phone, so a dead spot on the road can't stop a post already begun.
+  // One making at a time (memory-lane is four workers of eight threads, and was slow to answer this evening), and
+  // no more than AHEAD_SECONDS in hand: a skipped post's speech is paid for and never heard ("thirty cents at risk
+  // is totally fine"). A piece that won't come is asked for again PIECE_TRIES times, a pause between (22:15Z: one
+  // failed fetch dropped three quarters of a post, unsaid).
+  const AHEAD_SECONDS = 300;
+  const PIECE_TRIES = 4;
+  const madeAhead = new Map();  // `${id}|${piece}` -> {p: Promise<{url, seconds}>, url?, seconds?}
+  let makingAhead = false, voiceSpentSaid = false;
+  function spentSaid(why) {
+    if (voiceSpentSaid) return;
+    voiceSpentSaid = true;
+    sayAloud("Today's voice budget is spent. Reading aloud starts again at midnight U T C.");
+    announce(why || "voice has spent today's budget");
+  }
+  async function fetchPiece(item, i) {
+    let last = null;
+    for (let t = 0; t < PIECE_TRIES; t++) {
+      if (t) await new Promise(r => setTimeout(r, 2000 * t));
+      try {
+        const r = await fetch(`/api/moods/${encodeURIComponent(item.mood)}/speak/${encodeURIComponent(item.id)}/?part=0&piece=${i}`,
+                              { method: 'POST', headers: { 'X-CSRFToken': csrf() } });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          const err = new Error(body.error || String(r.status));
+          if (r.status === 429 && /spent/.test(body.error || '')) { spentSaid(body.error); err.final = true; }
+          if (r.status === 400 || r.status === 404 || r.status === 503) err.final = true;
+          throw err;
+        }
+        const said = body.url.includes('#') ? body.url.slice(body.url.indexOf('#')) : '';
+        const blob = await (await fetch(body.url.split('#')[0])).blob();
+        return { url: URL.createObjectURL(blob) + said, seconds: blob.size / 16000 };  // 128 kbps: 16,000 bytes a second
+      } catch (e) { last = e; if (e.final) break; }
+    }
+    throw last || new Error('it never came');
+  }
+  function pieceOf(item, i) {  // piece i's audio, made once (asked for again only after it failed)
+    const key = item.id + '|' + i;
+    if (!madeAhead.has(key)) {
+      const entry = { p: fetchPiece(item, i) };
+      entry.p.then(v => Object.assign(entry, v), () => { if (madeAhead.get(key) === entry) madeAhead.delete(key); });
+      madeAhead.set(key, entry);
+    }
+    return madeAhead.get(key).p;
+  }
+  function pieceHeard(item, i) {
+    item.heardTo = Math.max(item.heardTo ?? -1, i);
+    const key = item.id + '|' + i, entry = madeAhead.get(key);
+    if (entry && entry.url) URL.revokeObjectURL(entry.url.split('#')[0]);
+    madeAhead.delete(key);
+  }
+  function secondsInHand() {
+    // Only what's still to be heard: a post skipped or read already doesn't count against the bound (its speech
+    // is let go of instead).
+    const live = new Set([readNow && readNow.item, ...readQueue].filter(Boolean).map(item => item.id));
+    let s = 0;
+    for (const [key, e] of madeAhead) {
+      if (live.has(key.split('|')[0])) s += e.seconds || 0;
+      else if (e.url) { URL.revokeObjectURL(e.url.split('#')[0]); madeAhead.delete(key); }
+    }
+    for (const id of prefetched.keys()) if (live.has(id)) s += 8;  // a post's first piece and narrator line: about 8 s
+    return s;
+  }
+  // The next thing to make, in the order it'll be heard: what's left of the post being read, then each queued post.
+  function nextToMake() {
+    const items = [readNow && readNow.item, ...readQueue].filter(aheadable);
+    for (const item of items) {
+      const own = readNow && item === readNow.item;
+      if (!own && !prefetched.has(item.id)) {
+        return async () => {
+          const got = prefetchItem(item);
+          const b = await got.words.then(r => r.clone().json()).catch(() => null);
+          if (got.said) await got.said.catch(() => null);
+          if (b && b.pieces) item.pieces = b.pieces;
+          if (!b || b.error) throw new Error((b && b.error) || 'no answer');
+        };
+      }
+      for (let i = Math.max(1, (item.heardTo ?? -1) + 1); i < (item.pieces || 1); i++) {
+        if (!madeAhead.has(item.id + '|' + i)) return () => pieceOf(item, i);
+      }
+    }
+    return null;
+  }
+  async function makeAhead() {
+    if (makingAhead || readMode === 'off') return;
+    makingAhead = true;
+    try {
+      while (secondsInHand() < AHEAD_SECONDS) {
+        const job = nextToMake();
+        if (!job) break;
+        try { await job(); } catch (e) { break; }  // the reader asks again when it comes to it, and says why if it can't
+      }
+    } finally { makingAhead = false; }
   }
 
   // A message with nothing to say aloud: on to the next, quietly, as if it had been heard.
@@ -11110,21 +11214,19 @@
     const chimed = item.kind !== 'thinking' && item.kind !== 'deploy' ? playClip(chimeUrl('in')) : null;
     const memo = (item.text || '').match(MEMO_AUDIO);  // heard as recorded: only who's speaking needs saying
     const intro = introFor(item);
-    const early = prefetched.get(item.id);  // fetched while a memo was recorded
+    const early = prefetched.get(item.id);  // made ahead (makeAhead), or fetched while a memo was recorded
     prefetched.delete(item.id);
+    const resume = item.fromPiece || 0;  // stopped partway (a piece that wouldn't come): on from there
+    makeAhead();
     const clips = [];
     // Who and where, said at once after the chime, while the message's own words are still being made (Justin,
     // 28 Oct: "chime, then narrator, immediately"); a tick every 3 s after it until they're ready.
     let words = null;
-    if (!memo && item.kind !== 'thinking' && item.kind !== 'deploy') {
+    if (!memo && item.kind !== 'thinking' && item.kind !== 'deploy' && !resume) {
       words = early ? early.words : speakFetch(item, {});
-      // Its first piece made, the second is asked for at once, not when the first starts playing: made while the
-      // narrator names who speaks and the first piece plays, stitched onto it (the server makes a piece once, and a
-      // second asking waits for it).
-      if (!early) words.then(r => r.ok ? r.clone().json() : null).then(b => {
-        if (b && b.pieces > 1) fetch(`/api/moods/${encodeURIComponent(item.mood)}/speak/${encodeURIComponent(item.id)}/?part=0&piece=1`,
-                                     { method: 'POST', headers: { 'X-CSRFToken': csrf() } }).catch(() => {});
-      }).catch(() => {});
+      // Its first piece made, the rest are made at once, one after another (makeAhead), not as each one before
+      // starts playing: stitched onto the ones before, and kept.
+      words.then(r => r.ok ? r.clone().json() : null).then(b => { if (b && b.pieces) { item.pieces = b.pieces; makeAhead(); } }).catch(() => {});
       // Ticking from the chime on, the narrator's line included: fetched, it could take fifteen seconds with
       // nothing heard (Justin, #ramp, 11 Dec 2026, driving: "a chime, then no ticks for about fifteen seconds").
       // Not over anything playing: only into silence.
@@ -11157,6 +11259,8 @@
         const body = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(body.error || r.status);
         clips.push([item.kind, body.url]);
+      } else if (resume) {
+        for (let i = resume; i < (item.pieces || resume + 1); i++) clips.push(['message', () => pieceOf(item, i).then(v => v.url), null, i]);
       } else if (intro || !memo) {
         const ask = new URLSearchParams(intro && !words ? { intro } : {});
         if (memo) ask.set('only', 'intro');
@@ -11171,15 +11275,17 @@
           return;
         }
         if (!r.ok) {
+          if (r.status === 429 && /spent/.test(body.error || '')) spentSaid(body.error);  // said aloud, at once
           if (r.status === 429 || r.status === 503) setReadMode('off');  // the day's voice budget spent, or no voice here
           throw new Error(body.error || r.status);
         }
         clips.push(['intro', body.intro]);
-        if (!memo && body.pieces > 1) {  // the rest of it, each asked for as the one before starts
-          const more = laterPieces(item.mood, item.id, 0, body.pieces);
-          clips.push(['message', body.url, () => more(1)]);
-          for (let i = 1; i < body.pieces; i++) clips.push(['message', () => more(i), () => more(i + 1)]);
-        } else clips.push(['message', body.url]);
+        if (!memo && body.pieces > 1) {  // the rest of it: made ahead (makeAhead), kept on the phone
+          item.pieces = body.pieces;
+          makeAhead();
+          clips.push(['message', body.url, null, 0]);
+          for (let i = 1; i < body.pieces; i++) clips.push(['message', () => pieceOf(item, i).then(v => v.url), null, i]);
+        } else clips.push(['message', body.url, null, 0]);
       }
       if (memo) {
         clips.push(['memo', memo[1]]);
@@ -11210,11 +11316,23 @@
       return;
     }
     if (chimed) await chimed;  // its chime, done (or stopped) before its first words
-    for (const [clip, source, after] of clips.filter(([, src]) => src)) {
+    for (const [clip, source, after, idx] of clips.filter(([, src]) => src)) {
       if (now.skipped || readMode === 'off' || readNow !== now) break;
       let src = source;
-      if (typeof source === 'function') {  // a later piece: made while the one before played
-        try { src = await source(); } catch (err) { showError('read aloud: ' + err.message); break; }
+      if (typeof source === 'function') {  // a later piece: made ahead, or now, asked for again if it fails
+        try { src = await source(); }
+        catch (err) {
+          // Still not there after asking again: the reading holds its place at this piece, and says why. Never
+          // on to the next post as if this one were heard (Justin, #ramp, 11 Dec 2026, 22:15Z). ▶ goes on from here.
+          if (readNow !== now) return;
+          clipError = String(err && err.message || err).slice(0, 200);
+          readReport(item, clip, 'failed');
+          if (idx !== undefined) item.fromPiece = idx;
+          readQueue.unshift(item); readBlocked = true; readWhy = clipError; readNow = null;
+          keepAwake(false); renderReadBar();
+          troubleSaid('Reading aloud', `the rest of that message didn't come (${clipError}). Press play to try again from there`);
+          return;
+        }
         if (now.skipped || readMode === 'off' || readNow !== now) break;
       }
       if (after) after();  // the piece after this one: made while this one plays
@@ -11228,6 +11346,7 @@
         how = await playClip(src);
       }
       if (item.kind !== 'thinking' && item.kind !== 'deploy') readReport(item, clip, how, waited !== null ? { waited } : null);
+      if (idx !== undefined && how === 'ended') { pieceHeard(item, idx); item.fromPiece = 0; }
       if (how === 'blocked' || how === 'failed') {
         // Not on to the next as if this were heard: wait, and say why. ▶ (or the car's play)
         // tries it again -- a press is what a phone wants -- and ⏭ leaves it.

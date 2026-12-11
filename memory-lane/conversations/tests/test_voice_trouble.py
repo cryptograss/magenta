@@ -44,6 +44,14 @@ class TroubleTest(TestCase):
         self.assertIn('"There was a failure at 20:41:07Z when you pressed memo. Here\'s what I found."', turn['text'])
         self.assertEqual(self.mentions('re'), [])  # magent's to look into
 
+    def test_with_nothing_pressed_it_opens_with_what_was_being_read(self):
+        # 22:14Z: "Read aloud: Failed to fetch", a piece that didn't come, with nothing pressed.
+        self.tell(error='Read aloud: Failed to fetch', button='',
+                  doing='reading everywhere; reading magent in #ramp; 2 queued; in #ramp')
+        text = self.mentions()[0]['turn']['text']
+        self.assertIn('reported a failure at 20:41:07Z, with nothing pressed:', text)
+        self.assertIn('"There was a failure at 20:41:07Z while reading magent in #ramp. Here\'s what I found."', text)
+
     def test_once_in_a_few_minutes(self):
         self.tell()
         self.assertEqual(self.tell(error='Send: it failed').json(), {'kept': True})
