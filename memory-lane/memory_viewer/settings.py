@@ -33,7 +33,7 @@ SECRET_KEY = os.getenv('DJANGO_SECRET_KEY') or 'django-insecure-zqun#rs1hda@a#za
 DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
 
 # Base allowed hosts
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.hunter.cryptograss.live', 'memory-lane', '5.78.83.4', 'justin-arthel', '172.18.0.2']
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.hunter.cryptograss.live', 'memory-lane', '5.78.83.4', '172.18.0.2']
 
 # Add any additional hosts from environment
 extra_hosts = os.getenv('DJANGO_ALLOWED_HOSTS', '')

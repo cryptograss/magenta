@@ -1,5 +1,12 @@
 # SSH Key-Based Routing
 
+> **Retired, 1 Nov 2026.** This is how hunter routed ssh from Nov 2025 until the per-person containers
+> (`justin-arthel`, `rj-arthel`, `skyler-arthel`) were retired. With them gone, a key lands nobody in a container of their own. The router
+> still answers at `sshrouter@hunter.cryptograss.live`, and now takes a name after the address: `workbench`
+> (the people's box) or a Mood's slug (a shell in that Mood's directory). What it does today is in
+> maybelle-config: `hunter/README.md`, and `hunter/ansible/roles/ssh-router/`. The rest of this page is kept
+> as the record of how it was.
+
 The magenta environment uses SSH key-based routing to automatically direct users to their containers.
 
 ## How It Works
