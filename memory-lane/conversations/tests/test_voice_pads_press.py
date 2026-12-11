@@ -49,13 +49,22 @@ class VoicePadsPressTest(TestCase):
     def test_a_finger_that_comes_up_on_the_pad_presses_it_whatever_it_did_between(self):
         on_pad = re.search(r'(function onPad\(.*?\n  \})', self.html, flags=re.S)
         pointer = re.search(r'(function padPointer\(.*?\n  \})', self.html, flags=re.S)
+        tick = re.search(r'(function padTick\(\)\s*\{.*?\n  \})', self.html, flags=re.S)
         self.assertIsNotNone(on_pad)
         self.assertIsNotNone(pointer)
+        self.assertIsNotNone(tick)
         driver = """
 let padDown = null, padActed = 0;
 const buzzed = [];
 const navigator = { vibrate: ms => buzzed.push(ms) };
-""" + on_pad.group(1) + pointer.group(1) + r"""
+// The page's sound(): an audio context, or null where the browser will not make one.
+const ticks = [];
+let canSound = true;
+const param = () => ({ setValueAtTime() {}, exponentialRampToValueAtTime() {} });
+const sound = () => canSound ? { currentTime: 5, destination: {},
+  createOscillator: () => ({ frequency: {}, connect: g => g, start: at => ticks.push(at), stop() {} }),
+  createGain: () => ({ gain: param(), connect: d => d }) } : null;
+""" + on_pad.group(1) + tick.group(1) + pointer.group(1) + r"""
 const pad = (disabled = false) => {
   const btn = { disabled, clicks: 0, click() { this.clicks++; }, getBoundingClientRect: () => ({ left: 100, right: 200, top: 500, bottom: 580 }) };
   btn.closest = sel => (sel === '.pads button' ? btn : null);
@@ -68,6 +77,11 @@ const out = {};
 let b = pad();
 padPointer('down', at(b, 105, 505));
 out.slid = [padPointer('up', at(b, 195, 575), 1000), b.clicks, padActed, buzzed.length];
+out.ticked = ticks.slice();
+// A press on a phone that will not sound still presses.
+canSound = false; b = pad(); padPointer('down', at(b, 150, 540));
+out.silent = [padPointer('up', at(b, 150, 540)), b.clicks, ticks.length];
+canSound = true;
 
 // 2. Up just past the edge still counts; up well off it does not.
 b = pad(); padPointer('down', at(b, 150, 540));
@@ -98,6 +112,8 @@ console.log(JSON.stringify(out));
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout.strip())
         self.assertEqual(out['slid'], [True, 1, 1000, 1])
+        self.assertEqual(out['ticked'], [5])            # one tick, at the moment of the press
+        self.assertEqual(out['silent'], [True, 1, 1])   # no sound to be had: the press still counts
         self.assertEqual(out['edge'], [True, 1])
         self.assertEqual(out['off'], [False, 0])
         self.assertEqual(out['other'], [False, 0])

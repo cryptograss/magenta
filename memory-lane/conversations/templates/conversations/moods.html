@@ -12582,6 +12582,20 @@
   function onPad(rect, x, y, slack = 12) {
     return x >= rect.left - slack && x <= rect.right + slack && y >= rect.top - slack && y <= rect.bottom + slack;
   }
+  // And heard: one short tick, made here as the chimes are, on any phone that will sound at all (Justin, 18:50Z:
+  // "any way I can know that I successfully pressed the button").
+  function padTick() {
+    const ctx = sound();
+    if (!ctx) return false;
+    const at = ctx.currentTime, osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = 'square'; osc.frequency.value = 1400;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.12, at + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.045);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(at); osc.stop(at + 0.06);
+    return true;
+  }
   let padDown = null, padActed = 0;
   function padPointer(kind, e, now = Date.now()) {
     if (kind === 'down') {
@@ -12595,6 +12609,7 @@
     if (!onPad(down.btn.getBoundingClientRect(), e.clientX, e.clientY)) return false;  // slid right off it: let go
     padActed = now;
     if (navigator.vibrate) navigator.vibrate(25);  // felt, where the phone can: the press took, eyes on the road
+    padTick();
     down.btn.click();
     return true;
   }
