@@ -505,6 +505,21 @@ def narrate_status(mood, by, http=requests):
                    http, narrated='status'), script
 
 
+def narrate_from(mood, by, sender, where_slug=None, blocks=None, http=requests):
+    """The URL of the narrator saying whose last message comes next, where, and how long ago ("The last from
+    Skyler, in pound ramp, 40 blocks back."), or that it wasn't caught (sender None) or there's none
+    (where_slug None). Made once per wording, and kept."""
+    if not sender:
+        script = "I didn't catch whose."
+    elif not where_slug:
+        script = f"Nothing from {spoken_name(sender)} yet."
+    else:
+        ago = '' if blocks is None else f", {blocks:,} block{'s' if blocks != 1 else ''} back"
+        script = f"The last from {spoken_name(sender)}, in {said_mood(where_slug)}{ago}."
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='from')
+
+
 def narrate_clip(mood, by, name, http=requests):
     """The narrator saying a clip was posted ("Posted huh.") -- for when its sound can't be played -- or that
     no clip was caught. Made once per wording, and kept."""

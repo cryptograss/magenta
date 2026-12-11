@@ -2095,7 +2095,7 @@
   </span>
   <button id="reloadNudge" type="button" title="This page changed since you opened it: reload for the new one" hidden>↻ new version</button>
   <button id="searchBtn" data-tour="search" type="button" title="Search what was said (/)" aria-label="Search what was said">⌕</button>
-  <button id="goBtn" type="button" hidden title="By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “clip huh”" aria-label="Go to a Mood, or read back, by voice">🧭</button>
+  <button id="goBtn" type="button" hidden title="By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “read me the last message from Skyler”, or “clip huh”" aria-label="Go to a Mood, or read back, by voice">🧭</button>
   <span class="statuswrap">
     <button type="button" class="status" id="status" popovertarget="statusPop" title="connecting…" aria-label="Status: online. Click for version"></button>
     <div id="statusPop" class="statuspop" popover>
@@ -12824,7 +12824,16 @@
           open(d.slug, true);
           if (!readNow) { readLast = null; orderReadQueue(); renderReadBar(); }
         }
-        if ('clip' in d) {
+        if ('one' in d) {
+          // "Read me the last message from Skyler": the narrator says whose, where and how long ago (below), then
+          // it's read next, wherever it is (Justin, #ramp, 11 Dec 2026).
+          if (d.one) {
+            if (readMode === 'off') setReadMode('everywhere');
+            readHeard.add(d.one.id);
+            readQueue.unshift(d.one);
+            showNote(`🧭 The last from ${shown(d.one.who)}, in #${d.one.mood}${d.blocks != null ? `, ${d.blocks} blocks back` : ''}`, 6000);
+          } else showNote(d.who ? `🧭 Nothing from ${shown(d.who)} yet` : `🧭 Didn't catch whose${d.heard ? ` (heard “${d.heard}”)` : ''}`, 6000);
+        } else if ('clip' in d) {
           // "Clip huh": posted here, and its sound played to whoever asked, since their own posts aren't read to
           // them (Justin, 10 Dec 2026: clips by voice). Not caught, the narrator says so.
           showNote(d.clip ? `🎬 ${d.clip.name}` : `🧭 Didn't catch which clip${d.heard ? ` (heard “${d.heard}”)` : ''}.`, 6000);
@@ -12846,7 +12855,7 @@
         if (d.url) await playThrough(d.url);
       } catch (err) { showError('go by voice: ' + err.message); }
       finally {
-        goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “clip huh”';
+        goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “read me the last message from Skyler”, or “clip huh”';
         recordingHold(false);
       }
     });
