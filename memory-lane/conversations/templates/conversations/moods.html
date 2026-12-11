@@ -11055,6 +11055,9 @@
 
   // Who's said to speak, for an item read next: the narrator names them when the Mood or the speaker changes.
   function introFor(item) {
+    // Reading everywhere, a person's message always says its Mood first (Justin, #ramp, 11 Dec 2026, 23:04Z): which
+    // Mood it's in is what an answer by voice needs, and the last one heard may have been somewhere else.
+    if (readMode === 'everywhere' && human[item.who] && item.kind !== 'thinking' && item.kind !== 'deploy') return 'where';
     const newMood = !readLast || readLast.mood !== item.mood;
     return newMood && readMode === 'everywhere' ? 'where' : newMood || readLast.who !== item.who ? '1' : '';
   }
