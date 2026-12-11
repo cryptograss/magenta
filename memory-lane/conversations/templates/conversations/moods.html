@@ -3688,8 +3688,12 @@
                         ready: [[523.3, .06], [659.3, .06], [784, .12]],
                         // "The microphone has stopped": the same three falling -- G E C -- a memo stopped or sent, or the
                         // compass done listening. Up to speak, down when it's done (Justin, #ramp, 11 Dec 2026).
-                        stopped: [[784, .06], [659.3, .06], [523.3, .12]] };
-  const CHIME_GAIN = { tick: .07, drop: .48, ready: .45, stopped: .45 };
+                        stopped: [[784, .06], [659.3, .06], [523.3, .12]],
+                        // A memo's journey, three soft single notes a step apart, each its own moment: sending (G),
+                        // sent (A), its words in and posted (B). Quiet, and left out when anything else sounds
+                        // (Justin, #ramp, 11 Dec 2026, 22:09Z: "a very subtle little message ... lower priority").
+                        memo1: [[392, .09]], memo2: [[440, .09]], memo3: [[493.9, .16]] };
+  const CHIME_GAIN = { tick: .07, drop: .48, ready: .45, stopped: .45, memo1: .12, memo2: .12, memo3: .12 };
   const chimeUrls = {};
   function chimeUrl(kind) {
     if (chimeUrls[kind]) return chimeUrls[kind];
@@ -10343,6 +10347,14 @@
                              error: how === 'ended' ? '' : how === 'late' ? `no end in ${READY_CHIME_MS} ms` : clipError,
                              hidden: document.hidden, ...(waited !== null ? { waited } : {}) }) }).catch(() => {});
   }
+  // One step of a memo's journey (1 sending, 2 sent, 3 posted with its words), only into silence: not over the
+  // reader, the browser's voice or a recording. An error is never this: it's the drop chime, and said.
+  function memoStep(n, delay = 0) {
+    setTimeout(() => {
+      if ((reader && !reader.paused) || recorder || ('speechSynthesis' in window && speechSynthesis.speaking)) return;
+      try { new Audio(chimeUrl('memo' + n)).play().catch(() => {}); } catch (e) {}
+    }, delay);
+  }
   function stoppedChime() {
     try { new Audio(chimeUrl('stopped')).play().catch(() => {}); } catch (e) {}
   }
@@ -10424,6 +10436,7 @@
         }
         if (quiet || wentQuiet !== null) memoThenSend = false;  // not sent unseen: they choose, below
         // How long it is goes with it: a browser's WebM doesn't say, and a phone can't seek it (media.webm_with_duration).
+        memoStep(1, 450);  // sending: after the "stopped" chime has had its moment
         const r = await postMemo('/api/moods/' + encodeURIComponent(current) + '/memo/?seconds=' + seconds.toFixed(3),
           blob, done => {
             const pct = Math.round(done * 100);
@@ -10433,6 +10446,7 @@
           });
         const body = r.body;
         if (!r.ok) throw new Error(body.error || r.status);
+        memoStep(2);  // sent
         memoLink = `🎙 [voice memo · ${clock(seconds)}](${body.url})`;
         insertAtCaret(memoLink);
         sayBox.dispatchEvent(new Event('input'));
@@ -10651,6 +10665,11 @@
       if (arrived) {
         clearInterval(look);
         place()?.remove();
+        // Its words in and posted: the journey's last step. Posted without them is an error, said.
+        const words = (arrived.closest('.turn')?.querySelector('.body')?.innerText || '');
+        const missing = words.match(/\(not transcribed: ([^)]*)\)/);
+        if (missing) troubleSaid("Your memo's words", `they didn't come: ${missing[1]}`);
+        else memoStep(3);
         if (voicePending && voicePending.sha === sha) {
           const turnNode = arrived.closest('.turn');
           const rawText = (turnNode && turnNode._text) || (turnNode?.querySelector('.body')?.innerText || '');
@@ -10666,6 +10685,7 @@
       if (Date.now() - started > 300e3) {
         clearInterval(look);
         pendingSays(place(), "sent · taking a while: it'll show here when its words are in");
+        sayAloud("Your memo is sent, but its words are taking a while.");
         if (voicePending && voicePending.sha === sha) {
           readLastDone = { who: viewer, mood: current, text: '🎙 voice memo', whenLabel: 'sent' };
           voicePending = null;
@@ -12093,6 +12113,7 @@
       recordPosted(current);
       composer.querySelectorAll('.note').forEach(el => el.remove());
       if (done.pending) memoOnItsWay(done.pending);
+      else if (/🎙 \[voice memo/.test(text) && done.id) memoStep(3);  // its words were in already: posted with them
       if (/^\/(?:clips?|yarn)\s+(save|forget)\b/i.test(text)) clipsCache = null;  // the library changed
       if (done.note) {  // what a /clips command did, for whoever sent it
         composer.insertAdjacentHTML('beforeend', `<span class="note">${esc(done.note)}</span>`);
