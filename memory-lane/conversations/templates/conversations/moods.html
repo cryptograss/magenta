@@ -2420,7 +2420,12 @@
   // page's magenta, re red (the red agent), blu blue, anyone after from a
   // palette by name.
   // Brighter, to tell apart in the thought and quiet dots (Justin, 21 Oct); blu's as its own PR gives it (#89).
-  const AGENT_COLORS = { magent: '#ff67fd', re: '#ff3c00', blu: '#1976d2' };
+  // Each emergent's own, as light-dark(the day's, the night's): a name is text, and text needs 4.5:1 on every ground
+  // it sits on -- the page (--bg), the panel, and --code (the people chips, handoff blocks). Each picked its own
+  // (docs-tests-qa, 5 Dec): magent #c100bf by day (its #ff67fd was 2.44:1 on white); re #c62f00 by day, #ff5a26
+  // by night; blu #1565c0 by day, #2196f3 by night. A CSS value, so it goes only where CSS reads it: style=,
+  // --who, color-mix. Never into a canvas or an SVG attribute.
+  const AGENT_COLORS = { magent: 'light-dark(#c100bf, #ff67fd)', re: 'light-dark(#c62f00, #ff5a26)', blu: 'light-dark(#1565c0, #2196f3)' };
   const AGENT_PALETTE = ['#1f8a70', '#c77c02', '#5b5bd6', '#0b7fab', '#8e5a2b', '#6b8e23'];
   // "waiting for re, blu to settle the schema": each it waits for in its own colour, then what for (Justin, 24 Oct).
   // Each that has answered already, with a ✓ (a wait for several goes on until the last has).
