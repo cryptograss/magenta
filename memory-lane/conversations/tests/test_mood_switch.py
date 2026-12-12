@@ -342,3 +342,42 @@ class LastFromTest(TestCase):
             answer = _go(self.client, 'read me the last message from skyler', 'jams').json()
         self.assertEqual((answer['one']['id'], answer['one']['mood'], answer['one']['who']), (str(newest.id), 'ramp', 'skyler'))
         self.assertEqual(said, ['The last from Skyler, in pound ramp, 40 blocks back.'])
+
+
+@override_settings(ELEVENLABS_API_KEY='test-eleven-key')
+class PeoplePillsTest(TestCase):
+    """Voice mode's pills for people (Justin, #ramp, 12 Dec 2026, 01:36Z: "the pills for the last couple people are a
+    good idea"): the last two people to post, not the listener; pressed, that one's newest is read next."""
+
+    def setUp(self):
+        import uuid
+        from django.core.cache import cache
+        cache.clear()
+        self.listener = ThinkingEntity.objects.create(name='listener', is_biological_human=True)
+        ann, bo, cy = (ThinkingEntity.objects.create(name=n, is_biological_human=True) for n in ('ann', 'bo', 'cy'))
+        bot = ThinkingEntity.objects.create(name='botty', is_biological_human=False)
+        ramp, jams = Mood.objects.create(slug='ramp', title='ramp'), Mood.objects.create(slug='jams', title='jams')
+        say = lambda who, mood, text, ts: Message.objects.create(id=uuid.uuid4(), sender=who, mood=mood, content=text, timestamp=ts)
+        say(cy, ramp, 'the oldest', 1)
+        say(bo, jams, 'an older one from bo', 2)
+        self.ann_last = say(ann, ramp, 'from ann', 3)
+        say(bo, ramp, 'the newest from bo', 4)
+        say(bot, ramp, 'an emergent is no person', 5)
+        say(self.listener, jams, 'the listener is never a pill', 6)
+        _, token = mood_auth.enrol_device(self.listener, 'phone', tier='key')
+        self.client.cookies[mood_auth.COOKIE] = token
+
+    def test_the_last_two_people(self):
+        people = self.client.get('/api/voice/people/').json()['people']
+        self.assertEqual([(p['who'], p['mood']) for p in people], [('bo', 'ramp'), ('ann', 'ramp')])
+
+    def test_pressed_their_newest_is_read_next_with_where_said(self):
+        from conversations.services import voice as voice_service
+        said = []
+        with mock.patch.object(voice_service, '_spoken', lambda mood, by, vid, body, script, http, **kw: said.append(script) or 'u'), \
+                mock.patch.object(voice_service, 'voice_of', lambda *a, **k: 'v'), \
+                mock.patch('conversations.services.chain_head.blocks_since', lambda ts, now=None: 7):
+            answer = self.client.post('/api/voice/last/?who=ann&mood=jams').json()
+        self.assertEqual((answer['one']['id'], answer['one']['mood']), (str(self.ann_last.id), 'ramp'))
+        self.assertEqual(said, ['The last from Ann, in pound ramp, 7 blocks back.'])
+        self.assertEqual(self.client.post('/api/voice/last/?mood=jams').status_code, 400)

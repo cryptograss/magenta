@@ -376,9 +376,9 @@
   #voiceMode .pill.on { border: 2px solid var(--who, var(--accent)); color: var(--ink); background: var(--hover); padding: 5px 13px; }
   #voiceMode .pill.on::after { content: '📌'; font-size: 16px; }
   #voiceMode .pill .kit { font-size: 16px; }
-  #voiceMode .pill.status { color: var(--ink); position: relative; }
+  #voiceMode .pill.status, #voiceMode .pill.person { color: var(--ink); position: relative; }
   /* Easier to hit, no bigger to see (Justin, 11 Dec): the press reaches 14px above and below it. */
-  #voiceMode .pill.status::before { content: ''; position: absolute; inset: -14px -3px; }  /* above and below; not over the pill beside it */
+  #voiceMode .pill.status::before, #voiceMode .pill.person::before { content: ''; position: absolute; inset: -14px -3px; }  /* above and below; not over the pill beside it */
   #voiceMode .pads button.hot { background: var(--accent); color: #fff; border-color: transparent; }
   #voiceMode .pads button.hot small { color: #fff; }
   #voiceMode .pads button:disabled { opacity: .4; }
@@ -10278,8 +10278,9 @@
   // The last thing pressed in voice mode, for a failure's report: which, and when.
   let lastPress = null;
   ['pointerdown', 'click'].forEach(kind => document.getElementById('voiceMode').addEventListener(kind, e => {
-    const b = e.target.closest && e.target.closest('[data-v], [data-pill], [data-status], [data-trouble]');
-    if (b) lastPress = { what: b.dataset.v || (b.dataset.pill ? 'pill ' + b.dataset.pill : b.dataset.status ? 'status' : 'trouble'), at: Date.now() };
+    const b = e.target.closest && e.target.closest('[data-v], [data-pill], [data-person], [data-status], [data-trouble]');
+    if (b) lastPress = { what: b.dataset.v || (b.dataset.pill ? 'pill ' + b.dataset.pill : b.dataset.person ? 'person ' + b.dataset.person
+                                                : b.dataset.status ? 'status' : 'trouble'), at: Date.now() };
   }, true));
   ['memoBtn', 'goBtn'].forEach(id => document.getElementById(id)?.addEventListener('pointerdown', () => {
     if (!lastPress || Date.now() - lastPress.at > 1000) lastPress = { what: id === 'memoBtn' ? 'memo' : 'go', at: Date.now() };
@@ -10962,6 +10963,7 @@
       .sort((a, b) => new Date(a.at) - new Date(b.at));
     for (const e of fresh) { readHeard.add(e.id); readQueue.push(e); }
     if (fresh.length) { orderReadQueue(); makeAhead(); }
+    if (fresh.some(e => human[e.who] && e.who !== viewer)) loadPeople(true);  // a person's post: their pill, at once
     if (fresh.some(said) && readHeld && readHeldWhy === 'another app is playing') waitingChime();
     if (readRecording) prefetchNext();  // came while recording: ready for when it stops
     if (fresh.length) saveReadPlace();
@@ -13114,14 +13116,61 @@
   }
   // First, 🗣 status: who's at work in every Mood, and how long, said aloud (Justin, #ramp, 11 Dec 2026).
   const STATUS_PILL = '<button type="button" class="pill status" data-status="1" aria-label="Status: who is at work in every Mood, said aloud">🗣 status</button>';
+  // Then the last two people to post, anywhere, not counting the listener (Justin, #ramp, 11 Dec 2026, 23:04Z; yes
+  // 12 Dec, 01:36Z): pressed, their newest is read next, its Mood said first. One pill, one job: going there is the
+  // warp pad's (23:12Z). Asked of the server once a minute, and at once when a person's post comes in.
+  let peopleLately = { at: 0, list: [] }, peopleAsking = false;
+  function loadPeople(now) {
+    if (!viewer || peopleAsking || (!now && Date.now() - peopleLately.at < 60000)) return;
+    peopleAsking = true;
+    peopleLately.at = Date.now();
+    fetch('/api/voice/people/').then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+      peopleAsking = false;
+      if (d && d.people) { peopleLately = { at: Date.now(), list: d.people }; renderVoiceMode(); }
+    });
+  }
+  function peoplePills() {
+    loadPeople(false);
+    return peopleLately.list.map(p => `<button type="button" class="pill person" data-person="${esc(p.who)}"`
+      + ` aria-label="${esc(shown(p.who))}: their last message, in #${esc(p.mood)}, read again, its Mood said first">`
+      + `▶ ${esc(shown(p.who))}</button>`).join('');
+  }
+  let personAsking = false;
+  async function replayPerson(n) {
+    if (personAsking) return;
+    personAsking = true;
+    const recording = memoBtn.classList.contains('recording');
+    playTick();  // heard at once, then the waiting tick every 3 s until it speaks (as status)
+    const waiting = setInterval(playTick, 3000);
+    try {
+      const r = await fetch(`/api/voice/last/?who=${encodeURIComponent(n)}&mood=${encodeURIComponent(current || '')}`,
+                            { method: 'POST', headers: { 'X-CSRFToken': csrf() } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || r.status);
+      clearInterval(waiting);
+      if (d.one) {  // read next, wherever it is, as the compass's "read me the last message from ..."
+        if (readMode === 'off') setReadMode('everywhere');
+        readHeard.add(d.one.id);
+        readQueue.unshift(d.one);
+        showNote(`▶ The last from ${shown(n)}, in #${d.one.mood}${d.blocks != null ? `, ${d.blocks} blocks back` : ''}`, 6000);
+      } else showNote(`▶ Nothing from ${shown(n)} yet`, 6000);
+      if (!recording) recordingHold(true);
+      await playThrough(d.url);
+    } catch (err) { clearInterval(waiting); showError(`${shown(n)}'s last message: ` + err.message); }
+    finally {
+      clearInterval(waiting);
+      personAsking = false;
+      if (!recording && !memoBtn.classList.contains('recording')) recordingHold(false);
+    }
+  }
   function pillsIn(slug) {
     const m = moods.find(x => x.slug === slug);
-    if (!m) return STATUS_PILL;
+    if (!m) return STATUS_PILL + peoplePills();
     if (pinsHere.slug !== slug) { loadPins(slug); }
     const pinned = pinsHere.slug === slug ? pinsHere.pinned : [];
     const around = aroundIn(slug);
     const agents = [...new Set([...(m.participants || []), ...around.names, ...pinned])].filter(n => human[n] === false).sort();
-    return STATUS_PILL + agents.map(n => `<button type="button" class="pill${pinned.includes(n) ? ' on' : ''}" data-pill="${esc(n)}" style="--who: ${agentColor(n)}"`
+    return STATUS_PILL + peoplePills() + agents.map(n => `<button type="button" class="pill${pinned.includes(n) ? ' on' : ''}" data-pill="${esc(n)}" style="--who: ${agentColor(n)}"`
       + ` aria-pressed="${pinned.includes(n)}" aria-label="${esc(shown(n))}${pinned.includes(n) ? ': pinned, every post of yours here wakes it; press to unpin' : ': press to pin, so every post of yours here wakes it'}">`
       + nameSpan(n, around) + kitMark(n, around) + '</button>').join('');
   }
@@ -13199,6 +13248,8 @@
   // Its own listener, apart from the pads': a pill is no pad (its data-pill or data-status, not data-v).
   voiceMode.addEventListener('click', e => {
     if (e.target.closest('[data-status]')) { sayStatus(); return; }
+    const person = e.target.closest('[data-person]');
+    if (person) { replayPerson(person.dataset.person); return; }
     const pill = e.target.closest('[data-pill]');
     if (pill) togglePin(pill.dataset.pill);
   });
@@ -13314,9 +13365,11 @@
     }
     const pillsEl = voiceMode.querySelector('.pills'), pillsHtml = pillsIn(current);
     if (pillsEl.innerHTML !== pillsHtml) {
-      const on = pillsEl.contains(document.activeElement) ? document.activeElement.dataset.pill : null;
+      const was = pillsEl.contains(document.activeElement) ? document.activeElement : null;
+      const on = was && (was.dataset.pill != null ? `[data-pill="${CSS.escape(was.dataset.pill)}"]`
+                         : was.dataset.person != null ? `[data-person="${CSS.escape(was.dataset.person)}"]` : was.dataset.status ? '[data-status]' : null);
       pillsEl.innerHTML = pillsHtml;
-      if (on) pillsEl.querySelector(`[data-pill="${CSS.escape(on)}"]`)?.focus();
+      if (on) pillsEl.querySelector(on)?.focus();
     }
     for (const [v, [glyph, word, label, hot, disabled]] of Object.entries(pads)) {
       const btn = voiceMode.querySelector(`.pads [data-v="${v}"]`);

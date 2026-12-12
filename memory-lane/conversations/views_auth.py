@@ -2072,6 +2072,44 @@ def api_voice_warp(request):
     return JsonResponse({'url': url})
 
 
+@require_GET
+def api_voice_people(request):
+    """Voice mode's pills for people: {"people": [{"who", "mood", "at"}]}, the last two people to post anything
+    reading aloud reads, in any Mood, not counting whoever asks (mood_switch.last_people)."""
+    from .services import mood_switch, settings as knobs
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in first'}, status=401)
+    return JsonResponse({'people': mood_switch.last_people(device.entity_id, knobs.archived_slugs())})
+
+
+@require_POST
+def api_voice_last(request):
+    """A person's pill pressed: ?who= their name, ?mood= where the listener is. As the compass's "read me the last
+    message from Skyler" (_last_from_by_voice), with no words to hear: {"one": their newest message, for the page to
+    read next, its Mood said first}, and "url", the narrator saying whose, where and how many blocks back. The pill
+    only replays; going there is the warp pad's (Justin, #ramp, 11 Dec 2026, 23:12Z: one pill, one job)."""
+    from .services import settings as knobs, voice
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in first'}, status=401)
+    if not voice.enabled():
+        return JsonResponse({'error': 'no voice here'}, status=503)
+    who = str(request.GET.get('who') or '').strip()[:60]
+    if not who:
+        return JsonResponse({'error': 'whose? ?who= a name'}, status=400)
+    if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
+        return JsonResponse({'error': 'slow down'}, status=429)
+    here = Mood.by_slug(request.GET.get('mood') or '') or Mood.by_slug('general')
+    try:
+        return _last_from_by_voice(device, here, '', who, knobs.archived_slugs())
+    except voice.VoiceError as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+
+
 GO_MAX_BYTES = 600_000  # a few seconds said: "go to jams"
 
 
