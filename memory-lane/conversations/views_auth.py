@@ -2083,8 +2083,10 @@ def api_voice_go(request):
     Or where to read aloud from ("read back two messages ago in general", "...only in general"): with
     "read": {"from" (that message's time), "id", "back", "everywhere"}; the page reads from there.
     Or "read aloud starting three hundred blocks ago": "blocks", and "from" that block's time.
-    Or a clip ("clip huh", "the Tony Clifton clip"): posted here, with "clip" (_clip_by_voice)."""
-    from .services import mood_switch, settings as knobs, voice
+    Or a clip ("clip huh", "the Tony Clifton clip"): posted here, with "clip" (_clip_by_voice).
+    ?key=: the page's own name for this one asking. Asked again with the same key (the page tries once more when
+    the first didn't come back), it's answered as the first was, never heard or acted on twice: a clip posted once."""
+    from .services import voice
     from .views_admin import locked_response
     if locked_response():
         return locked_response()
@@ -2093,6 +2095,35 @@ def api_voice_go(request):
         return JsonResponse({'error': 'sign in to go by voice'}, status=401)
     if not voice.enabled():
         return JsonResponse({'error': 'no voice here'}, status=503)
+    key = re.sub(r'[^0-9A-Za-z-]', '', request.GET.get('key') or '')[:40]
+    if not key:
+        return _voice_go(request, device)
+    from django.core.cache import cache
+    answered, asking = f'voice:go:{device.pk}:{key}', f'voice:go:{device.pk}:{key}:asking'
+    for _ in range(GO_WAIT_S):
+        kept = cache.get(answered)
+        if kept is not None:
+            return JsonResponse(kept)
+        if cache.add(asking, 1, GO_WAIT_S + 60):
+            break
+        time.sleep(1)  # the first asking is still being heard: its answer is this one's
+    else:
+        return JsonResponse({'error': 'still hearing the first try; a moment'}, status=409)
+    try:
+        response = _voice_go(request, device)
+        if response.status_code == 200:
+            cache.set(answered, json.loads(response.content), GO_KEEP_S)
+        return response
+    finally:
+        cache.delete(asking)
+
+
+GO_WAIT_S = 45     # how long a second asking waits on the first's answer
+GO_KEEP_S = 600    # how long an answer is kept for asking again
+
+
+def _voice_go(request, device):
+    from .services import mood_switch, settings as knobs, voice
     if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
         return JsonResponse({'error': 'slow down'}, status=429)
     data = request.body

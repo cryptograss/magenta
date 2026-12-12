@@ -12903,6 +12903,27 @@
   // listened. Now: a tick at the press, presses while it opens let go by, the "speak now" chime (the memo's own)
   // waited on 0.7 s at most, and each one leaves a row (chimeRow) saying whether it was heard to the end.
   let goOpening = false;
+  // What was said, sent to be heard: GO_ASK_S at most, and once more if it didn't come back -- said aloud, so the
+  // wait isn't silent (Justin, #ramp, 12 Dec 2026, 01:23Z: "Go by voice: Failed to fetch" a minute after the press,
+  // and nothing of it reached the server). Both ask with the same key: if the first did arrive, the second gets
+  // its answer, never a second hearing (views_auth.api_voice_go).
+  const GO_ASK_S = 30;
+  async function goAsk(blob, kind) {
+    const key = (crypto.randomUUID && crypto.randomUUID()) || String(Math.random()).slice(2);
+    const url = '/api/voice/go/?mood=' + encodeURIComponent(current || '') + '&key=' + key;
+    const once = () => {
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), GO_ASK_S * 1000);
+      return fetch(url, { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': kind, 'X-CSRFToken': csrf() }, body: blob })
+        .finally(() => clearTimeout(timer));
+    };
+    try {
+      const r = await once();
+      if (![502, 504].includes(r.status)) return r;  // an answer, even a refusal: not asked again
+    } catch (e) {}
+    sayAloud("That didn't reach magenta. Trying once more.");
+    try { return await once(); }
+    catch (e) { throw new Error(e && e.name === 'AbortError' ? `no answer in ${GO_ASK_S} seconds, twice` : `${e && e.message || e}, twice`); }
+  }
   goBtn.addEventListener('click', async () => {
     if (going) { going.stop(); return; }
     if (goBtn.classList.contains('busy') || goOpening) return;
@@ -12949,8 +12970,7 @@
       stoppedChime('gostopped');  // done listening: the microphone's own sound, not the reader's falling all-heard chime
       try {
         const kind = chunks[0]?.type || type || 'audio/webm';
-        const r = await fetch('/api/voice/go/?mood=' + encodeURIComponent(current || ''), { method: 'POST',
-          headers: { 'Content-Type': kind, 'X-CSRFToken': csrf() }, body: new Blob(chunks, { type: kind }) });
+        const r = await goAsk(new Blob(chunks, { type: kind }), kind);
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.error || r.status);
         if (d.slug && d.slug !== current) {

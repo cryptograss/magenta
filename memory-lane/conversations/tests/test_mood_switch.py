@@ -51,7 +51,7 @@ class GoByVoiceTest(TestCase):
         _, token = mood_auth.enrol_device(self.justin, 'phone', tier='key')
         self.client.cookies[mood_auth.COOKIE] = token
 
-    def go(self, heard, mood='general'):
+    def go(self, heard, mood='general', key=''):
         class Heard(FakeEleven):
             def post(self, url, **kw):
                 if url.endswith('/speech-to-text'):
@@ -61,7 +61,7 @@ class GoByVoiceTest(TestCase):
         fake = Heard()
         with override_settings(ELEVENLABS_API_KEY='test-eleven-key'), \
                 mock.patch('requests.get', fake.get), mock.patch('requests.post', fake.post):
-            answer = self.client.post(f'/api/voice/go/?mood={mood}', b'\x1aE\xdf\xa3 a few seconds',
+            answer = self.client.post(f'/api/voice/go/?mood={mood}' + (f'&key={key}' if key else ''), b'\x1aE\xdf\xa3 a few seconds',
                                       content_type='audio/webm;codecs=opus')
         said = [kw['json']['text'] for method, url, kw in fake.asked if method == 'POST' and 'json' in kw]
         return answer, said
@@ -81,6 +81,16 @@ class GoByVoiceTest(TestCase):
     def test_signed_in_only(self):
         from django.test import Client
         self.assertEqual(Client().post('/api/voice/go/', b'x', content_type='audio/webm').status_code, 401)
+
+    def test_asked_again_with_its_key_is_answered_as_the_first_was(self):
+        # The page tries once more when the first didn't come back (Justin, #ramp, 12 Dec 2026, 01:23Z: "Go by voice:
+        # Failed to fetch", a minute after the press). If the first did arrive, it isn't heard or acted on twice.
+        first, said = self.go('Go to jams.', key='k-1')
+        again, said_again = self.go('go to lunch', key='k-1')
+        self.assertEqual((again.status_code, again.json()), (200, first.json()))
+        self.assertEqual(said_again, [])  # nothing heard, nothing said: the first's answer
+        other, _ = self.go('go to lunch', key='k-2')
+        self.assertIsNone(other.json()['slug'])
 
 
 class ListeningTest(TestCase):
