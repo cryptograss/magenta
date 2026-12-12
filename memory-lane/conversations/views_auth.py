@@ -2246,8 +2246,9 @@ def _heard_how(body):
     """How fast a clip was played and the pace it was taken to have, if the page said: numbers, or nothing."""
     out = {}
     # waited: seconds from the chime to the first sound of it (Justin, 11 Dec: "why is it taking the narrator three
-    # or five seconds?"). ran: seconds one of the page's own sounds played before it ended (a chime's row).
-    for key, low, high in (('rate', 0.25, 4.0), ('pace', 0, 600), ('waited', 0, 600), ('ran', 0, 600)):
+    # or five seconds?"). ran: seconds one of the page's own sounds played before it ended (a chime's row); flowed:
+    # seconds from the microphone opening to sound coming from it, before "speak now" (a Bluetooth call link).
+    for key, low, high in (('rate', 0.25, 4.0), ('pace', 0, 600), ('waited', 0, 600), ('ran', 0, 600), ('flowed', 0, 600)):
         try:
             value = float(body.get(key))
         except (TypeError, ValueError):

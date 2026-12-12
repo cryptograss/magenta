@@ -10355,8 +10355,10 @@
   // at once, a second press meanwhile is let go by, and a microphone that won't open in MIC_OPEN_S says so.
   const MIC_OPEN_S = 8;
   // The "speak now" chime, played through: resolved when it ends, fails or after READY_CHIME_MS at most, so a
-  // recording never waits on a chime that won't play.
-  const READY_CHIME_MS = 700;
+  // recording never waits on a chime that won't play. (0.7 s was less than a Bluetooth call link takes to come up.)
+  const READY_CHIME_MS = 1500;
+  // How long an open microphone is waited on for sound to flow from it (micFlowing).
+  const MIC_FLOW_MS = 1500;
   // How long a sound is watched for its end, after the caller has stopped waiting on it: its row says when it
   // ended, or that it never did.
   const CHIME_WATCH_MS = 5000;
@@ -10365,8 +10367,9 @@
   // play to its end, however late), failed, or no end in CHIME_WATCH_MS. On the road every "speak now" was cut
   // off and none ended (Justin, #ramp, 12 Dec 2026, 01:22Z-01:24Z, Bluetooth earbuds); the memo's three notes,
   // "stopped" and the pause taps left no row at all, so nobody knew whether they played. Now each says.
-  // waited: a number, or a promise of one (seconds from the press to the microphone open), for the row.
-  function ownSound(kind, clip, { waited = null, bound = READY_CHIME_MS } = {}) {
+  // waited: a number, or a promise of one (seconds from the press to the microphone open), for the row; flowed:
+  // seconds more until sound came from it (micFlowing).
+  function ownSound(kind, clip, { waited = null, flowed = null, bound = READY_CHIME_MS } = {}) {
     let release;
     const released = new Promise(r => { release = r; });
     const began = performance.now();
@@ -10376,7 +10379,7 @@
       settled = true; clearTimeout(watch);
       release(how);
       const ran = how === 'ended' ? Math.round((performance.now() - began) / 10) / 100 : null;
-      Promise.resolve(waited).catch(() => null).then(w => chimeRow(clip, how, w, ran, why));
+      Promise.resolve(waited).catch(() => null).then(w => chimeRow(clip, how, w, ran, why, flowed));
     };
     setTimeout(() => release('late'), bound);
     const watch = setTimeout(() => settle('late'), CHIME_WATCH_MS);
@@ -10388,17 +10391,54 @@
     } catch (e) { why = String(e && e.message || e).slice(0, 200); settle('failed'); }
     return released;
   }
-  function readyChime(clip = 'ready', kind = 'ready', waited = null) { return ownSound(kind, clip, { waited }); }
+  function readyChime(clip = 'ready', kind = 'ready', waited = null, flowed = null) { return ownSound(kind, clip, { waited, flowed }); }
+  // Resolved once sound is really coming from an opened microphone, with the seconds that took (MIC_FLOW_MS at
+  // most). Opening one on Bluetooth earbuds asks for their call link, and output moves to it; a chime played
+  // before the link is up was cut off every time (Justin, #ramp, 12 Dec 2026, 01:22Z-01:24Z, five of five). Android's
+  // own rule is to wait for the link before playing or recording, and its phone app holds the ringtone for it, a
+  // second at most. A page can't see the link, so it waits for what it can see: the track unmuted, and samples
+  // that aren't all zero. On a phone's own microphone that's at once.
+  function micFlowing(stream) {
+    const began = performance.now(), track = stream.getAudioTracks()[0];
+    return new Promise(done => {
+      let ctx = null, poll = null;
+      const finish = () => {
+        clearInterval(poll); clearTimeout(cap);
+        if (ctx) ctx.close().catch(() => {});
+        done(Math.round((performance.now() - began) / 10) / 100);
+      };
+      const cap = setTimeout(finish, MIC_FLOW_MS);
+      try {
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const level = new Float32Array(analyser.fftSize);
+        poll = setInterval(() => {
+          if (track && track.muted) return;
+          analyser.getFloatTimeDomainData(level);
+          if (level.some(v => v !== 0)) finish();
+        }, 25);
+      } catch (e) { finish(); }
+    });
+  }
+  // A microphone opened, and sound coming from it: then the "speak now" chime, over the link that's up now, and the
+  // caller records as it ends. Its row says how long each step took: waited (press to open), flowed, ran.
+  async function micReady(stream, pressedAt, clip) {
+    const waited = Math.round((Date.now() - pressedAt) / 100) / 10;
+    const flowed = await micFlowing(stream);
+    return readyChime(clip, 'ready', waited, flowed);
+  }
   // One of the page's own sounds, told to the server as a heard row: clip 'ready' (the memo's "speak now"),
   // 'compass' (the compass's), 'stopped' / 'gostopped' (the microphone done, memo or compass), 'memo1'-'memo3'
   // (a memo's journey), 'pause' / 'resume' (the record pad); outcome ended, failed or blocked (no end in
   // CHIME_WATCH_MS); ran, seconds from play to its end; waited, seconds from the press until the microphone opened.
-  function chimeRow(clip, how, waited, ran, why) {
+  function chimeRow(clip, how, waited, ran, why, flowed = null) {
     fetch('/api/voice/heard/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
       body: JSON.stringify({ mood: current || '', message: '', clip, outcome: how === 'late' ? 'blocked' : how,
                              error: how === 'ended' ? '' : how === 'late' ? `no end in ${CHIME_WATCH_MS / 1000} s` : why,
                              hidden: document.hidden, ...(waited !== null && waited !== undefined ? { waited } : {}),
-                             ...(ran !== null ? { ran } : {}) }) }).catch(() => {});
+                             ...(ran !== null ? { ran } : {}), ...(flowed !== null ? { flowed } : {}) }) }).catch(() => {});
   }
   // One step of a memo's journey (1 sending, 2 sent, 3 posted with its words), only into silence: not over the
   // reader, the browser's voice or a recording. An error is never this: it's the drop chime, and said.
@@ -10448,22 +10488,21 @@
     memoStarting = true;
     const pressedAt = Date.now();
     memoBtn.classList.add('starting');
+    if (Date.now() - padActed > 700) playTick();  // a voice-mode pad has ticked for this press already
     voiceTrouble = null;
     renderVoiceMode();
-    // Reading holds, the "speak now" chime plays (it is the press's sound: no tick), and the microphone opens as it
-    // ends, with the recorder started at once -- so the chime isn't in the memo. Played after the microphone had
-    // opened, Bluetooth earbuds swallowed it every time: opening the microphone moves them from the media route to
-    // the call route, and a sound sent across the move never ended (Justin, #ramp, 12 Dec 2026, 01:22Z-01:24Z).
-    // Before it, they're still on the media route. Presses meanwhile are still let go by.
+    // Reading holds; the microphone opens; once sound comes from it, the "speak now" chime plays, and the recorder
+    // starts as it ends -- so the chime means the microphone is on (Justin, #ramp, 12 Dec 2026, 01:36Z: "the whole
+    // point of the chime is to let me know the microphone's on"), it isn't in the memo (a phone's speaker into its
+    // own microphone, or a car's, can get past echo cancelling), and a word said after it is never before the
+    // recording. Presses meanwhile are still let go by.
     recordingHold(true);
-    let stream, opened;
-    const openedIn = new Promise(r => { opened = r; });  // for the chime's row: seconds from the press to an open microphone
+    let stream;
     try {
-      await readyChime('ready', 'ready', openedIn);
       stream = await micOpen();
-      opened(Math.round((Date.now() - pressedAt) / 100) / 10);
+      await micReady(stream, pressedAt, 'ready');
     }
-    catch (e) { opened(null); recordingHold(false); showError('the microphone: ' + e.message); return; }
+    catch (e) { recordingHold(false); showError('the microphone: ' + e.message); return; }
     finally { memoStarting = false; memoBtn.classList.remove('starting'); renderVoiceMode(); }
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
@@ -12929,16 +12968,16 @@
     if (goBtn.classList.contains('busy') || goOpening) return;
     goOpening = true;
     const pressedAt = Date.now();
-    // The chime first, on the media route, and the microphone as it ends (as the memo's: memoBtn's click).
+    if (Date.now() - padActed > 700) playTick();  // a voice-mode pad has ticked for this press already
+    // As the memo's (memoBtn's click): the microphone, sound from it, then the chime, then listening.
     recordingHold(true);
-    let stream, opened;
-    const openedIn = new Promise(r => { opened = r; });
-    await readyChime('compass', 'ready', openedIn);  // before listening: not taken for words
-    try { stream = await micOpen(); opened(Math.round((Date.now() - pressedAt) / 100) / 10); }
-    catch (e) { opened(null); goOpening = false; recordingHold(false); showError('the microphone: ' + e.message); return; }
+    let stream;
+    try { stream = await micOpen(); }
+    catch (e) { goOpening = false; recordingHold(false); showError('the microphone: ' + e.message); return; }
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
     goBtn.classList.add('listening'); goBtn.title = 'Listening: say “go to” and a Mood, or “read back” and from where';
+    await micReady(stream, pressedAt, 'compass');  // before listening: not taken for words
     goOpening = false;
     const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
     const chunks = [];
