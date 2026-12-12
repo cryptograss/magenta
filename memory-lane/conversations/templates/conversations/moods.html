@@ -10963,7 +10963,7 @@
     clipError = '';
     return new Promise(resolve => {
       clipDone = resolve;
-      reader.src = src;
+      reader.src = inHand(src);
       if (readHeld || readRecording) return;  // played when they go on (holdRead, recordingHold)
       atSpeed(reader).play().catch(err => {
         if (clipDone !== resolve) return;
@@ -11157,24 +11157,47 @@
     const newMood = !readLast || readLast.mood !== item.mood;
     return newMood && readMode === 'everywhere' ? 'where' : newMood || readLast.who !== item.who ? '1' : '';
   }
-  // A message's clip (speak/), its audio brought into this browser too, so it plays without the network.
+  // A message's clip (speak/), its audio brought into this browser too (keep), so it plays without the network.
+  // Answered as soon as its address is known, not once the whole file is in: the first piece of a reading waited
+  // on its whole download, four to nine seconds on a thin signal (Justin, #ramp, 12 Dec 2026, driving). Played
+  // before it's all in, it plays from its address as it arrives, and the download is let go (inHand).
   function speakFetch(item, ask, keep) {
     const url = `/api/moods/${encodeURIComponent(item.mood)}/speak/${encodeURIComponent(item.id)}/?${new URLSearchParams(ask)}`;
     const asked = fetch(url, { method: 'POST', headers: { 'X-CSRFToken': csrf() } });
     if (!keep) return asked;
-    return asked.then(async r => {
-      if (!r.ok) return r;
-      const body = await r.json();
-      for (const k of ['url', 'intro']) {
-        if (body[k] && body[k].startsWith('/')) {
-          // Its #words=…&who=… comes along: without it the page took the clip for a chime and played it at 1x
-          // (Justin, 9 Nov: re's message after his memo "didn't seem to respect the words" a minute).
-          const said = body[k].includes('#') ? body[k].slice(body[k].indexOf('#')) : '';
-          try { body[k] = URL.createObjectURL(await (await fetch(body[k])).blob()) + said; } catch (e) {}
-        }
-      }
-      return new Response(JSON.stringify(body), { status: r.status, headers: { 'Content-Type': 'application/json' } });
+    return asked.then(r => {
+      if (r.ok) r.clone().json().then(body => ['url', 'intro'].forEach(k => holdAudio(body[k]))).catch(() => {});
+      return r;
     });
+  }
+  // Audio being brought in (speakFetch's keep): its address (no #fragment) -> {url: a blob's, once all in; stop}.
+  const heldAudio = new Map();
+  function holdAudio(src) {
+    if (!src || !src.startsWith('/')) return;
+    const path = src.split('#')[0];
+    if (heldAudio.has(path)) return;
+    const ctrl = new AbortController(), entry = { url: null, stop: () => ctrl.abort() };
+    heldAudio.set(path, entry);
+    fetch(path, { signal: ctrl.signal }).then(r => r.ok ? r.blob() : Promise.reject(r.status))
+      .then(blob => { if (heldAudio.get(path) === entry) entry.url = URL.createObjectURL(blob); })
+      .catch(() => { if (heldAudio.get(path) === entry) heldAudio.delete(path); });
+    while (heldAudio.size > 80) {
+      const [oldest, e] = heldAudio.entries().next().value;
+      e.stop(); if (e.url) URL.revokeObjectURL(e.url);
+      heldAudio.delete(oldest);
+    }
+  }
+  // What to play for `src`: its audio from this browser if all of it is in, else its address -- and what was
+  // still coming is let go, so the two don't split a thin signal. Its #words=…&who=… comes along either way:
+  // without it the page took the clip for a chime and played it at 1x (Justin, 9 Nov: re's message after his
+  // memo "didn't seem to respect the words" a minute).
+  function inHand(src) {
+    if (typeof src !== 'string' || !src.startsWith('/')) return src;
+    const path = src.split('#')[0], entry = heldAudio.get(path);
+    if (!entry) return src;
+    if (entry.url) return entry.url + src.slice(path.length);
+    entry.stop(); heldAudio.delete(path);
+    return src;
   }
   // While a memo is recorded, what's next is fetched -- its words and its narrator line, audio and all -- so it's
   // heard the moment the recording stops, not after the upload has had the connection (Justin, 28 Oct, in the woods).
@@ -11229,10 +11252,23 @@
         }
         const said = body.url.includes('#') ? body.url.slice(body.url.indexOf('#')) : '';
         const blob = await (await fetch(body.url.split('#')[0])).blob();
-        return { url: URL.createObjectURL(blob) + said, seconds: blob.size / 16000 };  // 128 kbps: 16,000 bytes a second
+        const url = URL.createObjectURL(blob);
+        return { url: url + said, seconds: await audioSeconds(url, blob) };
       } catch (e) { last = e; if (e.final) break; }
     }
     throw last || new Error('it never came');
+  }
+  // How long a clip in hand runs, read from the file itself: speech is made at 64 kbps since 12 Dec 2026, and what
+  // was kept before at 128, so its size alone can't say. Unread, its size at 64 kbps (8,000 bytes a second).
+  function audioSeconds(url, blob) {
+    return new Promise(done => {
+      const a = new Audio(), guess = () => done(blob.size / 8000);
+      const timer = setTimeout(guess, 2000);
+      a.preload = 'metadata';
+      a.onloadedmetadata = () => { clearTimeout(timer); isFinite(a.duration) && a.duration > 0 ? done(a.duration) : guess(); };
+      a.onerror = () => { clearTimeout(timer); guess(); };
+      a.src = url;
+    });
   }
   function pieceOf(item, i) {  // piece i's audio, made once (asked for again only after it failed)
     const key = item.id + '|' + i;
