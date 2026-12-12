@@ -1811,7 +1811,8 @@ HEARD_OUTCOMES = ('ended', 'failed', 'blocked', 'skipped', 'paused', 'resumed', 
 @require_POST
 def api_voice_heard(request):
     """What a page's reader (reading as they come) did with one clip: {"mood", "message",
-    "clip": intro|message|memo, "outcome": ended|failed|blocked|skipped, "error", "hidden"}.
+    "clip": intro|message|memo, or one of the page's own sounds (ready, compass, stopped, memo1...: moods.html's
+    chimeRow), "outcome": ended|failed|blocked|skipped, "error", "hidden"}.
     Kept as a voice row in that Mood, so what a phone's player did can be read afterwards."""
     from .services import voice
     device = mood_auth.device_for(request)
@@ -2214,8 +2215,8 @@ def _heard_how(body):
     """How fast a clip was played and the pace it was taken to have, if the page said: numbers, or nothing."""
     out = {}
     # waited: seconds from the chime to the first sound of it (Justin, 11 Dec: "why is it taking the narrator three
-    # or five seconds?").
-    for key, low, high in (('rate', 0.25, 4.0), ('pace', 0, 600), ('waited', 0, 600)):
+    # or five seconds?"). ran: seconds one of the page's own sounds played before it ended (a chime's row).
+    for key, low, high in (('rate', 0.25, 4.0), ('pace', 0, 600), ('waited', 0, 600), ('ran', 0, 600)):
         try:
             value = float(body.get(key))
         except (TypeError, ValueError):

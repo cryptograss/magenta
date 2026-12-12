@@ -325,6 +325,12 @@ class ReaderReportsTest(TestCase):
                                                      'rate': 2.06, 'pace': 165, 'error': ''}), content_type='application/json')
         row = Message.objects.filter(source_file='voice', content__message='b1').get().content
         self.assertEqual((row['rate'], row['pace']), (2.06, 165))
+        # One of the page's own sounds: how long it ran before it ended, and how long the microphone took to open
+        # (Justin, #ramp, 12 Dec 2026: every "speak now" cut off on Bluetooth, and nothing said by how much).
+        client.post('/api/voice/heard/', json.dumps({'mood': 'general', 'message': '', 'clip': 'gostopped', 'outcome': 'ended',
+                                                     'ran': 1.43, 'waited': 1.6, 'error': ''}), content_type='application/json')
+        row = Message.objects.filter(source_file='voice', content__clip='gostopped').get().content
+        self.assertEqual((row['ran'], row['waited']), (1.43, 1.6))
         # Paused by another app's sound mid-clip, and going on again (Justin, 22 Oct: "at Jus--", then nothing).
         for outcome in ('paused', 'resumed'):
             self.assertEqual(client.post('/api/voice/heard/', json.dumps({'mood': 'general', 'message': 'a947485f',
