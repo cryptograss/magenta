@@ -1254,6 +1254,15 @@ def api_recent(request):
                        'state': c.get('state', ''),
                        'text': f"{c.get('server')} {verb}" + (f" · {c['commit'][:8]}" if c.get('commit') else '')})
 
+    # A merge githouse carried out, once (announced_at: merge_orders.announce_merged), as a redeploy is: news to
+    # whoever is reading aloud (Justin, #ramp, 12 Dec 2026, 02:19Z). One per press: a combined branch that brings in
+    # a dozen others is one order, and the branches githouse closes with it are none.
+    from .models import MergeOrder
+    for row in MergeOrder.objects.filter(announced_at__gt=since).order_by(order.replace('created_at', 'announced_at'))[:limit]:
+        events.append({'kind': 'deploy', 'state': 'merged', 'merge': str(row.id), 'id': f'merge-{row.id}',
+                       'at': row.announced_at.isoformat(), 'mood': None, 'who': row.pressed or row.by,
+                       'text': f'{row.repo}:{row.branch} merged'})
+
     for mood in Mood.objects.filter(created_at__gt=since).order_by(order)[:limit]:
         events.append({'kind': 'opened', 'at': mood.created_at.isoformat(), 'mood': mood.slug, 'who': '',
                        'text': mood.label})

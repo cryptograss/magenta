@@ -1958,7 +1958,8 @@ def api_voice_search(request):
 def api_narrate(request):
     """{"mood", "emergent", "where"}: the narrator saying an emergent has started work there
     ("Pound magenta interface. Magent is thinking."), for reading Moods as they come: {"url"}.
-    {"mood", "deploy": a deploy row's id}: saying a server redeployed, or failed to."""
+    {"mood", "deploy": a deploy row's id}: saying a server redeployed, or failed to.
+    {"mood", "merge": a merge order's id}: saying githouse merged it (voice.merge_words)."""
     from .services import voice
     from .views_admin import locked_response
     if locked_response():
@@ -1971,6 +1972,21 @@ def api_narrate(request):
     except ValueError:
         return JsonResponse({'error': 'expected JSON'}, status=400)
     mood = Mood.by_slug(str(body.get('mood') or ''))
+    if mood is None and (body.get('merge') or body.get('deploy')):
+        # News from no Mood, asked before the page had one open (seen in a browser: the first item read after a
+        # load came with "mood": null): its voice row is kept in #general.
+        mood = Mood.by_slug('general')
+    if body.get('merge'):  # a merge githouse carried out, said as a redeploy is (Justin, #ramp, 12 Dec 2026, 02:19Z)
+        from .models import MergeOrder
+        order = MergeOrder.objects.filter(id=_uuid_or_none(str(body['merge'])), announced_at__isnull=False).first()
+        if mood is None or order is None:
+            return JsonResponse({'error': 'no such Mood, or no such merge'}, status=404)
+        if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
+            return JsonResponse({'error': 'slow down'}, status=429)
+        try:
+            return JsonResponse({'url': voice.narrate_merge(order, mood, device.entity_id)})
+        except voice.VoiceError as e:
+            return JsonResponse({'error': str(e)}, status=e.status)
     if body.get('deploy'):
         row = Message.objects.filter(id=_uuid_or_none(str(body['deploy'])), source_file='deploy').first()
         if mood is None or row is None:

@@ -318,6 +318,9 @@
      next, as big bars, and big buttons found by thumb. Where you are stays, one small line (re). */
   body.voice-mode #main, body.voice-mode #composer, body.voice-mode #readBar, body.voice-mode #readQueue,
   body.voice-mode .layout > nav { display: none !important; }
+  /* The merge ticker too: too small to read while driving, and each merge is said aloud instead (Justin, #ramp, 12 Dec
+     2026, 02:19Z: "it doesn't do me any good to see the text"). */
+  body.voice-mode .mergeBar { display: none !important; }
   /* ☰ in voice mode: the Moods over it, to go to another and stay in voice mode (Justin, 30 Oct). */
   body.voice-mode.menu-open .layout > nav { display: block !important; position: fixed; top: 41px; left: 0; right: 0; z-index: 31;
                                             max-height: 70vh; overflow-y: auto; border-bottom: 1px solid var(--line);
@@ -10966,7 +10969,10 @@
     // the top"). Not marked heard: if its row turns out to be the turn's answer, a later poll reads it.
     const said = e => (e.kind === 'said' || e.kind === 'answered') && e.who !== viewer
                       && (readMode === 'everywhere' || e.mood === current) && !(e.working && e.mood !== current);
-    const redeployed = e => e.kind === 'deploy' && e.row && (e.state === 'finished' || e.state === 'failed');
+    // And a merge githouse carried out (its "merge", an order's id): said by the narrator as a redeploy is, since in voice
+    // mode the ticker that shows it isn't drawn (Justin, #ramp, 12 Dec 2026, 02:19Z: "I do like the idea of having
+    // [merges] read out loud").
+    const redeployed = e => e.kind === 'deploy' && ((e.row && (e.state === 'finished' || e.state === 'failed')) || !!e.merge);
     const fresh = events.filter(e => (said(e) || redeployed(e)) && e.id && !readHeard.has(e.id))
       .sort((a, b) => new Date(a.at) - new Date(b.at));
     for (const e of fresh) { readHeard.add(e.id); readQueue.push(e); }
@@ -11459,7 +11465,7 @@
       if (item.kind === 'thinking' || item.kind === 'deploy') {
         const r = await fetch('/api/voice/narrate/', { method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
-          body: JSON.stringify(item.kind === 'deploy' ? { mood: current, deploy: item.row }
+          body: JSON.stringify(item.kind === 'deploy' ? (item.merge ? { mood: current, merge: item.merge } : { mood: current, deploy: item.row })
                                : { mood: item.mood, emergent: item.agent, where: readMode === 'everywhere', still: !!item.still,
                                    ...(item.waiting ? { waiting: item.waiting, to: item.waitingTo || '' } : {}) }) });
         const body = await r.json().catch(() => ({}));
