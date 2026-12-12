@@ -969,6 +969,22 @@ class SideBySideTest(TestCase):
         self.assertIn('and another thing', self.waker.woken[-1][1])
         self.finish(poller)
 
+    def test_its_own_handoff_arriving_mid_turn_is_held_not_forgotten(self):
+        # 11 Dec 2026: two handoffs magent sent itself from #ramp reached #interfaces while a turn ran there.
+        # Each was held ("this one is next") and then gone: `since` moved past it, its sender being the agent.
+        api = FakeAPI([mention('a', turn('1', 'justin', 0))], sessions={'a': ['s-a']})
+        poller = self.make(api, parallel=4)
+        self.assertEqual(poller.poll_once(), ['a'])
+        api._mentions.append(mention('a', dict(turn('3', 'magent', 2, '@magent: you handed this over from #ramp: '
+                                                    'the soft sounds'), via='handoff', is_human=False)))
+        self.assertEqual(poller.poll_once(), [])  # held
+        self.assertEqual(poller.poll_once(), [])  # and still owed a pass later
+        self.finish(poller)
+        poller.reap()
+        self.assertEqual(poller.poll_once(), ['a'])
+        self.assertIn('the soft sounds', self.waker.woken[-1][1])
+        self.finish(poller)
+
     def test_slots_are_shared(self):
         api = FakeAPI([mention('a', turn('1', 'justin', 0)), mention('b', turn('2', 'skyler', 1))],
                       sessions={'a': ['s-a'], 'b': ['s-b']})
