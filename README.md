@@ -51,11 +51,13 @@ No CLAUDE.md or AGENTS.md sits at this repository's root: Claude Code and Pi rea
 
 ## Infrastructure
 
-- **hunter.cryptograss.live** - Hetzner VPS, multi-user containers
+- **hunter.cryptograss.live** - Hetzner VPS: one container per emergent (`emergent-<name>`), and `workbench` for people
 - **PostgreSQL** - Shared database for memory and projects
 - **MCP Server** - Memory access for Claude Code sessions
 
-See `FIREWALL_SETUP.md`, `SSH_ROUTING.md`, and other guides in this repo for details.
+What runs on hunter, and how to get in, is kept with the deploy logic: `hunter/README.md` and
+`hunter/CONTAINERS.md` in maybelle-config. The guides in this repo (`FIREWALL_SETUP.md`, `notes/`) are
+older; each says at its top if it describes something retired.
 
 ## Future Plans
 

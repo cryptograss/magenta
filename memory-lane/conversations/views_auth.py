@@ -2046,6 +2046,31 @@ def api_voice_status(request):
     return JsonResponse({'url': url, 'said': said})
 
 
+@require_POST
+def api_voice_warp(request):
+    """Voice mode's warp pad (Justin, #ramp, 11 Dec 2026): {"url"}, the narrator saying the Mood they're now in
+    ("Now in pound ramp.", or "Already in ..."), ?mood= that Mood. The page has gone there itself."""
+    from .services import voice
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in first'}, status=401)
+    if not voice.enabled():
+        return JsonResponse({'error': 'no voice here'}, status=503)
+    mood = Mood.by_slug(request.GET.get('mood') or '')
+    if mood is None:
+        return JsonResponse({'error': 'no such Mood'}, status=404)
+    if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
+        return JsonResponse({'error': 'slow down'}, status=429)
+    try:
+        url = voice.narrate_switch(mood, device.entity_id, found=True, already=request.GET.get('already') == '1')
+    except voice.VoiceError as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+    return JsonResponse({'url': url})
+
+
 GO_MAX_BYTES = 600_000  # a few seconds said: "go to jams"
 
 
@@ -2083,6 +2108,10 @@ def api_voice_go(request):
         wanted = mood_switch.clip_request(heard)
         if wanted is not None:
             return _clip_by_voice(request, device, here, heard, wanted)
+        # "Read me the last message from Skyler": theirs, the newest, wherever it is (Justin, #ramp, 11 Dec 2026).
+        whose = mood_switch.from_request(heard)
+        if whose is not None:
+            return _last_from_by_voice(device, here, heard, whose, archived)
         # "Start read back two messages ago in general": where reading aloud starts, and whether only there
         # (Justin, #interfaces, 9 Dec 2026). Otherwise, as ever, a Mood to go to.
         asked = mood_switch.read_request(heard)
@@ -2113,6 +2142,27 @@ def api_voice_go(request):
     except voice.VoiceError as e:
         return JsonResponse({'error': str(e)}, status=e.status)
     return JsonResponse({'slug': slug, 'heard': heard, 'url': url})
+
+
+def _last_from_by_voice(device, here, heard, whose, archived):
+    """The 🧭 asked for someone's last message: {"one": the message as /api/moods/recent/ lists one, for the page to
+    read next}, and the narrator saying whose, where and how many blocks back; or {"one": null} and why."""
+    import time as _time
+    from .services import chain_head, mood_switch, voice
+    from .services.mood_view import known_names, prose
+    sender = mood_switch.who_named(whose, sorted(known_names()))
+    msg = mood_switch.last_from(sender, archived) if sender else None
+    blocks = None
+    if msg is not None:
+        blocks = chain_head.blocks_since(int(msg.created_at.timestamp()))
+        if blocks is None:
+            blocks = int((_time.time() - msg.created_at.timestamp()) // 12)
+    url = voice.narrate_from(here, device.entity_id, sender, msg.mood_slug if msg else None, blocks)
+    agents = set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
+    one = ({'kind': 'answered' if msg.sender_id in agents else 'said', 'at': msg.created_at.isoformat(),
+            'mood': msg.mood_slug, 'who': msg.sender_id, 'id': str(msg.id), 'text': prose(msg.content)[:140]}
+           if msg is not None else None)
+    return JsonResponse({'slug': None, 'heard': heard, 'url': url, 'one': one, 'who': sender, 'blocks': blocks})
 
 
 def _clip_by_voice(request, device, here, heard, wanted):

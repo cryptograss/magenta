@@ -294,3 +294,41 @@ class ReadBackByVoiceTest(TestCase):
         answer, _ = self.ask('go to general')
         self.assertEqual(answer['slug'], 'general')
         self.assertNotIn('read', answer)
+
+
+class LastFromTest(TestCase):
+    """The 🧭 asked for someone's last message (Justin, #ramp, 11 Dec 2026): theirs, the newest, wherever it is."""
+
+    def test_heard_as_people_say_it(self):
+        ask = mood_switch.from_request
+        self.assertEqual(ask('Read me the last message from Skyler.'), 'skyler')
+        self.assertEqual(ask('play the latest post from magent please'), 'magent')
+        self.assertEqual(ask('read the most recent message by sky in any mood'), 'sky')
+        self.assertIsNone(ask('read back two messages ago in general'))
+        self.assertIsNone(ask('go to the last mood'))
+
+    def test_who_is_named(self):
+        names = ['justin', 'skyler', 'magent', 're', 'blu', 'skymanjenkins']
+        self.assertEqual(mood_switch.who_named('skyler', names), 'skyler')
+        self.assertEqual(mood_switch.who_named('Magent', names), 'magent')
+        self.assertEqual(mood_switch.who_named('justine', names), 'justin')
+        self.assertIsNone(mood_switch.who_named('lunch', names))
+
+    def test_found_said_and_read_next(self):
+        import uuid
+        from conversations.tests.test_mood_switch import go_by_voice as _go
+        from conversations.services import voice as voice_service
+        justin = ThinkingEntity.objects.create(name='justin', is_biological_human=True)
+        skyler = ThinkingEntity.objects.create(name='skyler', is_biological_human=True)
+        ramp, jams = Mood.objects.create(slug='ramp', title='ramp'), Mood.objects.create(slug='jams', title='jams')
+        Message.objects.create(id=uuid.uuid4(), sender=skyler, mood=jams, content='older', timestamp=1)
+        newest = Message.objects.create(id=uuid.uuid4(), sender=skyler, mood=ramp, content='the newest one', timestamp=2)
+        _, token = mood_auth.enrol_device(justin, 'phone', tier='key')
+        self.client.cookies[mood_auth.COOKIE] = token
+        said = []
+        with mock.patch.object(voice_service, '_spoken', lambda mood, by, vid, body, script, http, **kw: said.append(script) or 'u'), \
+                mock.patch.object(voice_service, 'voice_of', lambda *a, **k: 'v'), \
+                mock.patch('conversations.services.chain_head.blocks_since', lambda ts, now=None: 40):
+            answer = _go(self.client, 'read me the last message from skyler', 'jams').json()
+        self.assertEqual((answer['one']['id'], answer['one']['mood'], answer['one']['who']), (str(newest.id), 'ramp', 'skyler'))
+        self.assertEqual(said, ['The last from Skyler, in pound ramp, 40 blocks back.'])

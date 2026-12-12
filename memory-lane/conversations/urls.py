@@ -171,6 +171,7 @@ urlpatterns = [
     path('api/voice/speaker/', views_auth.api_speaker_voice, name='api_speaker_voice'),
     path('api/voice/go/', views_auth.api_voice_go, name='api_voice_go'),
     path('api/voice/status/', views_auth.api_voice_status, name='api_voice_status'),
+    path('api/voice/warp/', views_auth.api_voice_warp, name='api_voice_warp'),
     path('api/voice/listening/', views_auth.api_voice_listening, name='api_voice_listening'),
     path('api/voice/narrate/', views_auth.api_narrate, name='api_voice_narrate'),
     path('api/voice/heard/', views_auth.api_voice_heard, name='api_voice_heard'),

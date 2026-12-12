@@ -214,7 +214,7 @@ class AskDotsTest(RampTest):
         self.say('magent', '<merge to="magenta#7 too"/>')
         pull = next(i for i in ramp.board(now=self.now)['open'] if i['number'] == 7)
         self.assertEqual(sorted((a['by'], a['colour']) for a in pull['asks']),
-                         [('magent', '#ff67fd'), ('re', '#ff3c00')])
+                         [('magent', 'light-dark(#c100bf, #ff67fd)'), ('re', 'light-dark(#c62f00, #ff5a26)')])
         self.assertEqual(pull['asked'], pull['asks'][-1])
 
     def test_an_emergent_asking_twice_is_one_dot(self):
@@ -227,7 +227,7 @@ class AskDotsTest(RampTest):
         self.say('re', '<merge to="magenta#7"/>')
         page = self.client.get('/ramp/', {'embed': 1}, HTTP_SEC_FETCH_DEST='iframe').content.decode()
         self.assertIn('class="askdot" href="/moods/jams/#m-', page)
-        self.assertIn('style="--who: #ff3c00"', page)
+        self.assertIn('style="--who: light-dark(#c62f00, #ff5a26)"', page)
         self.assertNotIn('🪢 asked', page)
 
     def test_an_ask_carries_what_it_names_not_merged_yet(self):
@@ -299,7 +299,11 @@ class AskDotsTest(RampTest):
             self.assertEqual(ramp._size(held, 'main', self.foo, base_sha), first)
 
     def test_any_emergents_colour(self):
-        self.assertEqual(front.agent_colour('blu'), '#1976d2')
+        self.assertEqual(front.agent_colour('blu'), 'light-dark(#1565c0, #2196f3)')
+        # One colour for whatever takes one: the wiki holds ours to #rrggbb, and drops a pair.
+        for name in ('magent', 're', 'blu', 'someone-new'):
+            self.assertRegex(front.agent_hex(name), r'^#[0-9a-f]{6}$')
+        self.assertEqual(front.agent_hex('someone-new'), front.agent_colour('someone-new'))
         self.assertIn(front.agent_colour('someone-new'), front.AGENT_PALETTE)
         self.assertEqual(front.agent_colour('someone-new'), front.agent_colour('someone-new'))
 

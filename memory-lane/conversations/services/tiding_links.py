@@ -147,9 +147,12 @@ def release_cid(url):
 
 def release_embed(cid):
     """A release's player, as delivery-kid pins it: its HLS ladder, the plain file if it isn't one, its still."""
+    from .embeds import warning
     cid = norm_cid(cid)
+    said = warning(cid)
     return {'kind': 'release', 'cid': cid, 'hls': f'{RELEASE_GATEWAY}/{cid}/master.m3u8',
-            'src': f'{RELEASE_GATEWAY}/{cid}', 'poster': f'{RELEASE_GATEWAY}/{cid}/poster.jpg'}
+            'src': f'{RELEASE_GATEWAY}/{cid}', 'warning': said,
+            'poster': '' if said else f'{RELEASE_GATEWAY}/{cid}/poster.jpg'}  # a warned video's picture isn't shown
 
 
 def release_tiding(cid):
@@ -383,7 +386,7 @@ def recent(tiding, most=5):
     from django.core.cache import cache
     from conversations.models import ThinkingEntity
     from .eth_blocks import BlockClock
-    from .front import agent_colour
+    from .front import agent_hex
     most = max(0, min(most, RECENT_MOST))
     key = f'tidings:recent:{tiding.id}:{most}'
     found = cache.get(key)
@@ -406,7 +409,8 @@ def recent(tiding, most=5):
                      'at': node['at'].astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                      'block': int(block) if block is not None else None,
                      'kind': 'emergent' if emergent else 'person',
-                     'colour': agent_colour(node['sender']) if emergent else ''})
+                     # One #rrggbb: the wiki drops anything else (pickipedia, Post.php), a light-dark() pair too.
+                     'colour': agent_hex(node['sender']) if emergent else ''})
     scored, _ = _tiding_scores([tiding])
     found = {'title': tiding.title or '', 'score': scored.get(str(tiding.id), 0), 'comments': count(tree),
              'recent': rows}

@@ -171,8 +171,9 @@ def search_mine(agent, query, limit=20, exact=False):
 # --- mentions_of_me ---------------------------------------------------------------
 
 def naming(agent):
-    """The agent's name as a word: 're' in 're, look', not in 'there' or 'pre-'."""
-    return re.compile(rf'(?<![\w@-]){re.escape(agent)}(?![\w-])|@{re.escape(agent)}(?![\w-])', re.I)
+    """The agent's name as a word: 're' in 're, look', not in 'there', 'pre-' or a contraction ('we're',
+    'you’re': justin's posts to blu were listed as naming re, docs-tests-qa, 8 Dec 2026)."""
+    return re.compile(rf'(?<![\w@\'’-]){re.escape(agent)}(?![\w-])|@{re.escape(agent)}(?![\w-])', re.I)
 
 
 def mentions(agent, limit=20, named=False, before=None, scan=SCAN, answers=True):
