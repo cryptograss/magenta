@@ -13044,6 +13044,7 @@
     }, 100);
     going = { stop };
     recorder.addEventListener('stop', async () => {
+      const listened = Date.now() - began;
       clearInterval(watch);
       ctx.close().catch(() => {});
       stream.getTracks().forEach(t => t.stop());
@@ -13051,6 +13052,16 @@
       goBtn.classList.remove('listening'); goBtn.classList.add('busy');
       stoppedChime('gostopped');  // done listening: the microphone's own sound, not the reader's falling all-heard chime
       try {
+        // Nothing to hear: stopped under a second in, or stopped early with nothing as loud as speech -- go pressed
+        // again before a word (the chime unheard, so the press seemed not to take), or the microphone ending. A
+        // recording that short isn't audio ElevenLabs will take: "File is corrupted", on Justin's phone, #ramp,
+        // 12 Dec 2026, 03:23Z, a second after the compass. So it isn't sent, and isn't a failure: it's said, and
+        // they're still where they were. Five seconds with nothing loud is still sent: a quiet voice is a voice.
+        if (listened < 1000 || (!spoke && listened < 4900)) {
+          sayAloud("Didn't hear anything. Still here.");
+          showNote("🧭 Didn't hear anything: still here.", 6000);
+          return;
+        }
         const kind = chunks[0]?.type || type || 'audio/webm';
         const r = await goAsk(new Blob(chunks, { type: kind }), kind);
         const d = await r.json().catch(() => ({}));
