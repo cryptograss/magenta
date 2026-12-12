@@ -10840,6 +10840,10 @@
   const readQueue = [], readHeard = new Set();
   let readSeq = 0;  // arrival tie-breaker when grouping readQueue by Mood
   let readMode = 'off', readSinceMs = 0, readLast = null, readNow = null, readHeld = false, readBlocked = false, readWhy = '';
+  // Since the last message read: something else heard (a thinking line, a redeploy, the narrator's answer to a pad or
+  // a pill, a clip), and when that message ended. Either names the Mood again (introFor).
+  let heardBetween = false, readEndedAt = 0, endOwed = false;
+  const INTRO_GAP_MS = 30000;
   let readLastDone = null;   // what was just heard or sent: kept until the next message is completely done (Justin, 30 Oct)
   let voicePending = null;   // memo/text currently recording/uploading/transcribing/sending in voice mode
   // A voice memo being recorded here: nothing is read over it (Justin, 18 Oct); what comes meanwhile waits its turn.
@@ -10956,8 +10960,12 @@
       events = (await r.json()).events || [];
     } catch (e) { return; }
     // A server redeployed (or failing to) is news reading here or everywhere: the narrator says it.
+    // An emergent's working lines, written while its turn goes on, only in the Mood they're in: elsewhere its answer
+    // is what's read. Thirteen from #ops, each its own chime, no Mood named, were read to Justin as one muddle
+    // (#ramp, 12 Dec 2026, 01:45Z and 01:47Z: "I wanna hear the whole message with ... just one wake-up chime at
+    // the top"). Not marked heard: if its row turns out to be the turn's answer, a later poll reads it.
     const said = e => (e.kind === 'said' || e.kind === 'answered') && e.who !== viewer
-                      && (readMode === 'everywhere' || e.mood === current);
+                      && (readMode === 'everywhere' || e.mood === current) && !(e.working && e.mood !== current);
     const redeployed = e => e.kind === 'deploy' && e.row && (e.state === 'finished' || e.state === 'failed');
     const fresh = events.filter(e => (said(e) || redeployed(e)) && e.id && !readHeard.has(e.id))
       .sort((a, b) => new Date(a.at) - new Date(b.at));
@@ -11149,7 +11157,7 @@
   function recordingHold(on) {
     readRecording = on;
     syncScreenWake();
-    if (on) { keepAwake(false); reader.pause(); if (speaking) stopSpeaking(); prefetchNext(); }
+    if (on) { keepAwake(false); reader.pause(); if (speaking) stopSpeaking(); prefetchNext(); endOwed = false; }  // a memo's own sounds say it from here
     else {
       keepAwake(readMode !== 'off' && !readHeld && !readBlocked);
       if (clipDone && reader.paused && !readHeld) atSpeed(reader).play().catch(() => {});
@@ -11195,7 +11203,10 @@
     // Reading everywhere, a person's message always says its Mood first (Justin, #ramp, 11 Dec 2026, 23:04Z): which
     // Mood it's in is what an answer by voice needs, and the last one heard may have been somewhere else.
     if (readMode === 'everywhere' && human[item.who] && item.kind !== 'thinking' && item.kind !== 'deploy') return 'where';
-    const newMood = !readLast || readLast.mood !== item.mood;
+    // The Mood is named again whenever something else was heard since the last message, or it ended over
+    // INTRO_GAP_MS ago: a thinking line from #interfaces between two of #ops' left him not knowing whose Mood was
+    // speaking (Justin, #ramp, 12 Dec 2026, 01:45Z: "I don't know what mood that was in").
+    const newMood = !readLast || heardBetween || Date.now() - readEndedAt > INTRO_GAP_MS || readLast.mood !== item.mood;
     return newMood && readMode === 'everywhere' ? 'where' : newMood || readLast.who !== item.who ? '1' : '';
   }
   // A message's clip (speak/), its audio brought into this browser too (keep), so it plays without the network.
@@ -11378,6 +11389,12 @@
     readNext();
   }
   async function readNext() {
+    // All heard, and still listening: a falling chime says so, and that more will come as it's said. Owed by a post
+    // that ended, and played here, so a thinking line passed over or a post with nothing to say can't swallow it.
+    if (endOwed && !readQueue.length && !readNow && !readHeld && !readRecording && readMode !== 'off') {
+      endOwed = false;
+      playClip(chimeUrl('end'));
+    }
     if (readNow || readHeld || readRecording || readBlocked || readMode === 'off' || !readQueue.length) { renderReadBar(); return; }
     orderReadQueue();
     const item = readQueue.shift();
@@ -11388,8 +11405,19 @@
         : (liveData[item.mood] || {}).busy !== item.agent))) { readNext(); return; }
     const now = readNow = { item, skipped: false, began: Date.now() };
     renderReadBar();
-    // A message about to be read says so at once, while its words are fetched (a memo's may still be heard).
-    const chimed = item.kind !== 'thinking' && item.kind !== 'deploy' ? playClip(chimeUrl('in')) : null;
+    // A post that ended is followed within a second by one of two sounds: the message chime, if a post comes next,
+    // or the all-heard notes -- before a thinking line or a redeploy too, which have no chime of their own, so
+    // one never sounds like the post going on (Justin, #ramp, 12 Dec 2026, 01:45Z: "I don't always know if you're done").
+    if (endOwed) {
+      endOwed = false;
+      if (item.kind === 'thinking' || item.kind === 'deploy') {
+        await playClip(chimeUrl('end'));
+        if (readNow !== now) return;
+      }
+    }
+    // A message about to be read says so at once, while its words are fetched (a memo's may still be heard). Not
+    // again when it goes on from a piece that held it: one chime, at the top.
+    const chimed = item.kind !== 'thinking' && item.kind !== 'deploy' && !item.fromPiece ? playClip(chimeUrl('in')) : null;
     const memo = (item.text || '').match(MEMO_AUDIO);  // heard as recorded: only who's speaking needs saying
     const intro = introFor(item);
     const early = prefetched.get(item.id);  // made ahead (makeAhead), or fetched while a memo was recorded
@@ -11498,7 +11526,13 @@
       if (now.skipped || readMode === 'off' || readNow !== now) break;
       let src = source;
       if (typeof source === 'function') {  // a later piece: made ahead, or now, asked for again if it fails
-        try { src = await source(); }
+        // Not in hand yet: after 1.5 s of quiet, the waiting tick, every 3 s, as before a post's first words.
+        // Silence never means anything (Justin, #ramp, 12 Dec 2026, 01:45Z: "when there is a pause that's due to
+        // like waiting for audio ... we need some kind of a, a tick"). The same tick, so one sound keeps one meaning.
+        let midTicks = null;
+        const tickIfQuiet = () => { if (readNow === now && !readHeld && !readRecording && reader.paused) playTick(); };
+        const firstTick = setTimeout(() => { tickIfQuiet(); midTicks = setInterval(tickIfQuiet, 3000); }, 1500);
+        try { src = await Promise.resolve(source()).finally(() => { clearTimeout(firstTick); clearInterval(midTicks); }); }
         catch (err) {
           // Still not there after asking again: the reading holds its place at this piece, and says why. Never
           // on to the next post as if this one were heard (Justin, #ramp, 11 Dec 2026, 22:15Z). ▶ goes on from here.
@@ -11534,15 +11568,16 @@
     }
     if (readNow !== now) return;  // stopped meanwhile
     if (item.mood && thinkingToldAt[item.mood]) thinkingToldAt[item.mood] = Date.now();  // heard from there: a minute from now
-    if (item.kind === 'deploy') readLast = null;  // after the news, whoever speaks next is said again
-    else if (item.kind !== 'thinking') {
+    if (item.kind === 'deploy') { readLast = null; heardBetween = true; }  // after the news, whoever speaks next is said again
+    else if (item.kind === 'thinking') heardBetween = true;  // and the Mood: a thinking line is something heard
+    else {
       readLast = { who: item.who, mood: item.mood };  // its answer still says who speaks
+      heardBetween = false; readEndedAt = Date.now();
       if (!now.skipped) readLastDone = item;          // kept as the one before until the next is completely done
+      endOwed = true;                                 // the message chime or the all-heard notes, next (readNext)
     }
     readNow = null;
     saveReadPlace();
-    // All heard, and still listening: a falling chime says so, and that more will come as it's said.
-    if (!readQueue.length && readMode !== 'off' && !readHeld && !readRecording) playClip(chimeUrl('end'));
     readNext();
   }
 
@@ -13033,7 +13068,7 @@
           // them (Justin, 10 Dec 2026: clips by voice). Not caught, the narrator says so.
           showNote(d.clip ? `🎬 ${d.clip.name}` : `🧭 Didn't catch which clip${d.heard ? ` (heard “${d.heard}”)` : ''}.`, 6000);
           if (d.clip) poll(false);
-          if (d.clip && d.clip.sound) await playThrough(d.clip.sound);
+          if (d.clip && d.clip.sound) { await playThrough(d.clip.sound); heardBetween = true; }
         } else if ('read' in d) {
           // "Read back two messages ago in general": from there on, every Mood unless only that one was asked
           // for, in voice mode. It waits (recordingHold) until the narrator below has said so.
@@ -13047,7 +13082,7 @@
           } else showNote(d.slug ? `🧭 Nothing to read in #${d.slug} yet`
                           : `🧭 Didn't catch which Mood to read${d.heard ? ` (heard “${d.heard}”)` : ''}: still here.`, 6000);
         } else showNote(d.slug ? `🧭 Now in #${d.slug}` : `🧭 Didn't catch which Mood${d.heard ? ` (heard “${d.heard}”)` : ''}: still here.`, 6000);
-        if (d.url) await playThrough(d.url);
+        if (d.url) { await playThrough(d.url); heardBetween = true; }
       } catch (err) { showError('go by voice: ' + err.message); }
       finally {
         goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “read me the last message from Skyler”, or “clip huh”';
@@ -13156,6 +13191,7 @@
       } else showNote(`▶ Nothing from ${shown(n)} yet`, 6000);
       if (!recording) recordingHold(true);
       await playThrough(d.url);
+      heardBetween = true;  // the narrator, heard: the next message names its Mood
     } catch (err) { clearInterval(waiting); showError(`${shown(n)}'s last message: ` + err.message); }
     finally {
       clearInterval(waiting);
@@ -13213,6 +13249,7 @@
       if (!r.ok) throw new Error(d.error || r.status);
       if (!recording) recordingHold(true);
       await playThrough(d.url);
+      heardBetween = true;  // the narrator, heard: the next message names its Mood
     } catch (err) { showError('go there: ' + err.message); }
     finally {
       warping = false;
@@ -13238,6 +13275,7 @@
       clearInterval(waiting);
       if (!recording) recordingHold(true);
       await playThrough(d.url);
+      heardBetween = true;  // the narrator, heard: the next message names its Mood
     } catch (err) { clearInterval(waiting); showError('status: ' + err.message); }
     finally {
       clearInterval(waiting);

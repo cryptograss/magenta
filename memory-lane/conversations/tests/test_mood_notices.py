@@ -75,6 +75,11 @@ class NoticesTest(TestCase):
         texts = lambda **q: [e['text'] for e in self.client.get('/api/moods/recent/', q).json()['events'] if e['kind'] == 'answered']  # noqa: E731
         self.assertEqual(texts(), ['Done.'])                                  # as it was: what a turn came to
         self.assertEqual(sorted(texts(progress='1')), ['Done.', 'Working on it:'])  # for the reader: as it's said
+        # Each line said mid-turn says so: the reader passes them over outside the listener's own Mood (Justin,
+        # #ramp, 12 Dec 2026: thirteen working lines from #ops read to him, no Mood named).
+        working = {e['text']: e.get('working', False) for e in self.client.get('/api/moods/recent/', {'progress': '1'}).json()['events']
+                   if e['kind'] == 'answered'}
+        self.assertEqual(working, {'Done.': False, 'Working on it:': True})
 
     def test_an_agent_named_mid_turn_is_owed_its_wake_at_once(self):
         # Justin, 22 Oct: "if you wake an agent in a mid-turn message, does it wake right away?" It does:
