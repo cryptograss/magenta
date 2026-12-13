@@ -158,8 +158,9 @@ def wikitext(n):
     def n_(x):
         return f'{x:,}'
     lines = ['=== People ===', '{| class="wikitable sortable"', '! Who !! Messages !! Words !! Voice memos !! Recorded']
+    from .ticker import shown_who  # their PickiPedia name: justin is User:JMyles
     for who, p in n['people'].items():
-        lines.append(f"|-\n| [[User:{who}|{who}]] || {p['messages']} || {n_(p['words'])} || {p['memos']} || "
+        lines.append(f"|-\n| [[User:{shown_who(who)}|{who}]] || {p['messages']} || {n_(p['words'])} || {p['memos']} || "
                      f"{clock(p['memo_seconds']) if p['memos'] else '—'}")
     lines.append('|}')
     w = n['wakes']
