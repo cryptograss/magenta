@@ -342,3 +342,51 @@ class SharedTodoTickerTest(TestCase):
                 mock.patch.object(tt, 'verified', lambda titles: {'Kyle Tuttle': True}):
             wiki_hooks.run('Cryptograss:Moods/connectome/todo', 'TodoBot', 889, via='push')
         self.assertEqual(ticker.items(), [])
+
+
+@override_settings(ELEVENLABS_API_KEY='test-eleven-key')
+class MergeSaidAloudTest(TestCase):
+    """A merge githouse carried out is news to whoever reads aloud, as a redeploy is; in voice mode the ticker isn't
+    drawn (Justin, #ramp, 12 Dec 2026, 02:19Z: "I do like the idea of having [merges] read out loud")."""
+
+    def setUp(self):
+        from django.utils import timezone
+        cache.clear()
+        self.justin = ThinkingEntity.objects.create(name='justin', is_biological_human=True)
+        Mood.objects.create(slug='ramp', title='ramp')
+        now = int(time.time())
+        self.merged = MergeOrder.objects.create(
+            order=make_order(repo='magenta', branch='magent/road-chimes', into='main', by='justin'),
+            signature='s', nonce='a' * 32, repo='magenta', branch='magent/road-chimes', by='memory-lane',
+            pressed='justin', expires=now + 3600, announced_at=timezone.now())
+        self.promoted = MergeOrder.objects.create(
+            order=make_order(repo='maybelle-config', branch='production', into='main', by='justin'),
+            signature='s2', nonce='b' * 32, repo='maybelle-config', branch='production', by='memory-lane',
+            pressed='justin', expires=now + 3600, announced_at=timezone.now())
+        MergeOrder.objects.create(  # pressed, not merged yet: not news
+            order=make_order(repo='magenta', branch='re/waiting', into='main', by='justin'),
+            signature='s3', nonce='c' * 32, repo='magenta', branch='re/waiting', by='memory-lane',
+            pressed='justin', expires=now + 3600)
+
+    def test_the_words(self):
+        from conversations.services import voice
+        with mock.patch('conversations.services.wiki_auth.local_name_for', lambda n: n):
+            self.assertEqual(voice.merge_words(self.merged), "Merged by Justin: Magent's road chimes, in magenta.")
+            self.assertEqual(voice.merge_words(self.promoted), 'Promoted by Justin: maybelle-config, main up to production.')
+
+    def test_listed_once_each_and_said_by_the_narrator(self):
+        from conversations.services import voice
+        _, token = mood_auth.enrol_device(self.justin, 'phone', tier='key')
+        self.client.cookies[mood_auth.COOKIE] = token
+        events = [e for e in self.client.get('/api/moods/recent/', {'progress': '1', 'oldest': '1'}).json()['events']
+                  if e.get('merge')]
+        self.assertEqual(sorted(e['text'] for e in events), ['magenta:magent/road-chimes merged', 'maybelle-config:production merged'])
+        self.assertTrue(all(e['kind'] == 'deploy' and e['state'] == 'merged' and e['mood'] is None for e in events))
+        said = []
+        with mock.patch.object(voice, '_spoken', lambda mood, by, vid, body, script, http, **kw: said.append(script) or 'u'), \
+                mock.patch.object(voice, 'voice_of', lambda *a, **k: 'v'), \
+                mock.patch('conversations.services.wiki_auth.local_name_for', lambda n: n):
+            answer = self.client.post('/api/voice/narrate/', json.dumps({'mood': 'ramp', 'merge': str(self.merged.id)}),
+                                      content_type='application/json')
+        self.assertEqual((answer.status_code, answer.json()), (200, {'url': 'u'}))
+        self.assertEqual(said, ["Merged by Justin: Magent's road chimes, in magenta."])

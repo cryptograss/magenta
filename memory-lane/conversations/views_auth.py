@@ -1811,7 +1811,8 @@ HEARD_OUTCOMES = ('ended', 'failed', 'blocked', 'skipped', 'paused', 'resumed', 
 @require_POST
 def api_voice_heard(request):
     """What a page's reader (reading as they come) did with one clip: {"mood", "message",
-    "clip": intro|message|memo, "outcome": ended|failed|blocked|skipped, "error", "hidden"}.
+    "clip": intro|message|memo, or one of the page's own sounds (ready, compass, stopped, memo1...: moods.html's
+    chimeRow), "outcome": ended|failed|blocked|skipped, "error", "hidden"}.
     Kept as a voice row in that Mood, so what a phone's player did can be read afterwards."""
     from .services import voice
     device = mood_auth.device_for(request)
@@ -1957,7 +1958,8 @@ def api_voice_search(request):
 def api_narrate(request):
     """{"mood", "emergent", "where"}: the narrator saying an emergent has started work there
     ("Pound magenta interface. Magent is thinking."), for reading Moods as they come: {"url"}.
-    {"mood", "deploy": a deploy row's id}: saying a server redeployed, or failed to."""
+    {"mood", "deploy": a deploy row's id}: saying a server redeployed, or failed to.
+    {"mood", "merge": a merge order's id}: saying githouse merged it (voice.merge_words)."""
     from .services import voice
     from .views_admin import locked_response
     if locked_response():
@@ -1970,6 +1972,21 @@ def api_narrate(request):
     except ValueError:
         return JsonResponse({'error': 'expected JSON'}, status=400)
     mood = Mood.by_slug(str(body.get('mood') or ''))
+    if mood is None and (body.get('merge') or body.get('deploy')):
+        # News from no Mood, asked before the page had one open (seen in a browser: the first item read after a
+        # load came with "mood": null): its voice row is kept in #general.
+        mood = Mood.by_slug('general')
+    if body.get('merge'):  # a merge githouse carried out, said as a redeploy is (Justin, #ramp, 12 Dec 2026, 02:19Z)
+        from .models import MergeOrder
+        order = MergeOrder.objects.filter(id=_uuid_or_none(str(body['merge'])), announced_at__isnull=False).first()
+        if mood is None or order is None:
+            return JsonResponse({'error': 'no such Mood, or no such merge'}, status=404)
+        if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
+            return JsonResponse({'error': 'slow down'}, status=429)
+        try:
+            return JsonResponse({'url': voice.narrate_merge(order, mood, device.entity_id)})
+        except voice.VoiceError as e:
+            return JsonResponse({'error': str(e)}, status=e.status)
     if body.get('deploy'):
         row = Message.objects.filter(id=_uuid_or_none(str(body['deploy'])), source_file='deploy').first()
         if mood is None or row is None:
@@ -2071,6 +2088,44 @@ def api_voice_warp(request):
     return JsonResponse({'url': url})
 
 
+@require_GET
+def api_voice_people(request):
+    """Voice mode's pills for people: {"people": [{"who", "mood", "at"}]}, the last two people to post anything
+    reading aloud reads, in any Mood, not counting whoever asks (mood_switch.last_people)."""
+    from .services import mood_switch, settings as knobs
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in first'}, status=401)
+    return JsonResponse({'people': mood_switch.last_people(device.entity_id, knobs.archived_slugs())})
+
+
+@require_POST
+def api_voice_last(request):
+    """A person's pill pressed: ?who= their name, ?mood= where the listener is. As the compass's "read me the last
+    message from Skyler" (_last_from_by_voice), with no words to hear: {"one": their newest message, for the page to
+    read next, its Mood said first}, and "url", the narrator saying whose, where and how many blocks back. The pill
+    only replays; going there is the warp pad's (Justin, #ramp, 11 Dec 2026, 23:12Z: one pill, one job)."""
+    from .services import settings as knobs, voice
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in first'}, status=401)
+    if not voice.enabled():
+        return JsonResponse({'error': 'no voice here'}, status=503)
+    who = str(request.GET.get('who') or '').strip()[:60]
+    if not who:
+        return JsonResponse({'error': 'whose? ?who= a name'}, status=400)
+    if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
+        return JsonResponse({'error': 'slow down'}, status=429)
+    here = Mood.by_slug(request.GET.get('mood') or '') or Mood.by_slug('general')
+    try:
+        return _last_from_by_voice(device, here, '', who, knobs.archived_slugs())
+    except voice.VoiceError as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+
+
 GO_MAX_BYTES = 600_000  # a few seconds said: "go to jams"
 
 
@@ -2082,8 +2137,10 @@ def api_voice_go(request):
     Or where to read aloud from ("read back two messages ago in general", "...only in general"): with
     "read": {"from" (that message's time), "id", "back", "everywhere"}; the page reads from there.
     Or "read aloud starting three hundred blocks ago": "blocks", and "from" that block's time.
-    Or a clip ("clip huh", "the Tony Clifton clip"): posted here, with "clip" (_clip_by_voice)."""
-    from .services import mood_switch, settings as knobs, voice
+    Or a clip ("clip huh", "the Tony Clifton clip"): posted here, with "clip" (_clip_by_voice).
+    ?key=: the page's own name for this one asking. Asked again with the same key (the page tries once more when
+    the first didn't come back), it's answered as the first was, never heard or acted on twice: a clip posted once."""
+    from .services import voice
     from .views_admin import locked_response
     if locked_response():
         return locked_response()
@@ -2092,6 +2149,35 @@ def api_voice_go(request):
         return JsonResponse({'error': 'sign in to go by voice'}, status=401)
     if not voice.enabled():
         return JsonResponse({'error': 'no voice here'}, status=503)
+    key = re.sub(r'[^0-9A-Za-z-]', '', request.GET.get('key') or '')[:40]
+    if not key:
+        return _voice_go(request, device)
+    from django.core.cache import cache
+    answered, asking = f'voice:go:{device.pk}:{key}', f'voice:go:{device.pk}:{key}:asking'
+    for _ in range(GO_WAIT_S):
+        kept = cache.get(answered)
+        if kept is not None:
+            return JsonResponse(kept)
+        if cache.add(asking, 1, GO_WAIT_S + 60):
+            break
+        time.sleep(1)  # the first asking is still being heard: its answer is this one's
+    else:
+        return JsonResponse({'error': 'still hearing the first try; a moment'}, status=409)
+    try:
+        response = _voice_go(request, device)
+        if response.status_code == 200:
+            cache.set(answered, json.loads(response.content), GO_KEEP_S)
+        return response
+    finally:
+        cache.delete(asking)
+
+
+GO_WAIT_S = 45     # how long a second asking waits on the first's answer
+GO_KEEP_S = 600    # how long an answer is kept for asking again
+
+
+def _voice_go(request, device):
+    from .services import mood_switch, settings as knobs, voice
     if not _under_limit(f'voice:{device.pk}', VOICE_PER_MINUTE):
         return JsonResponse({'error': 'slow down'}, status=429)
     data = request.body
@@ -2214,8 +2300,9 @@ def _heard_how(body):
     """How fast a clip was played and the pace it was taken to have, if the page said: numbers, or nothing."""
     out = {}
     # waited: seconds from the chime to the first sound of it (Justin, 11 Dec: "why is it taking the narrator three
-    # or five seconds?").
-    for key, low, high in (('rate', 0.25, 4.0), ('pace', 0, 600), ('waited', 0, 600)):
+    # or five seconds?"). ran: seconds one of the page's own sounds played before it ended (a chime's row); flowed:
+    # seconds from the microphone opening to sound coming from it, before "speak now" (a Bluetooth call link).
+    for key, low, high in (('rate', 0.25, 4.0), ('pace', 0, 600), ('waited', 0, 600), ('ran', 0, 600), ('flowed', 0, 600)):
         try:
             value = float(body.get(key))
         except (TypeError, ValueError):

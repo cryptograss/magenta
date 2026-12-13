@@ -318,6 +318,9 @@
      next, as big bars, and big buttons found by thumb. Where you are stays, one small line (re). */
   body.voice-mode #main, body.voice-mode #composer, body.voice-mode #readBar, body.voice-mode #readQueue,
   body.voice-mode .layout > nav { display: none !important; }
+  /* The merge ticker too: too small to read while driving, and each merge is said aloud instead (Justin, #ramp, 12 Dec
+     2026, 02:19Z: "it doesn't do me any good to see the text"). */
+  body.voice-mode .mergeBar { display: none !important; }
   /* ☰ in voice mode: the Moods over it, to go to another and stay in voice mode (Justin, 30 Oct). */
   body.voice-mode.menu-open .layout > nav { display: block !important; position: fixed; top: 41px; left: 0; right: 0; z-index: 31;
                                             max-height: 70vh; overflow-y: auto; border-bottom: 1px solid var(--line);
@@ -376,9 +379,9 @@
   #voiceMode .pill.on { border: 2px solid var(--who, var(--accent)); color: var(--ink); background: var(--hover); padding: 5px 13px; }
   #voiceMode .pill.on::after { content: '📌'; font-size: 16px; }
   #voiceMode .pill .kit { font-size: 16px; }
-  #voiceMode .pill.status { color: var(--ink); position: relative; }
+  #voiceMode .pill.status, #voiceMode .pill.person { color: var(--ink); position: relative; }
   /* Easier to hit, no bigger to see (Justin, 11 Dec): the press reaches 14px above and below it. */
-  #voiceMode .pill.status::before { content: ''; position: absolute; inset: -14px -3px; }  /* above and below; not over the pill beside it */
+  #voiceMode .pill.status::before, #voiceMode .pill.person::before { content: ''; position: absolute; inset: -14px -3px; }  /* above and below; not over the pill beside it */
   #voiceMode .pads button.hot { background: var(--accent); color: #fff; border-color: transparent; }
   #voiceMode .pads button.hot small { color: #fff; }
   #voiceMode .pads button:disabled { opacity: .4; }
@@ -10278,8 +10281,9 @@
   // The last thing pressed in voice mode, for a failure's report: which, and when.
   let lastPress = null;
   ['pointerdown', 'click'].forEach(kind => document.getElementById('voiceMode').addEventListener(kind, e => {
-    const b = e.target.closest && e.target.closest('[data-v], [data-pill], [data-status], [data-trouble]');
-    if (b) lastPress = { what: b.dataset.v || (b.dataset.pill ? 'pill ' + b.dataset.pill : b.dataset.status ? 'status' : 'trouble'), at: Date.now() };
+    const b = e.target.closest && e.target.closest('[data-v], [data-pill], [data-person], [data-status], [data-trouble]');
+    if (b) lastPress = { what: b.dataset.v || (b.dataset.pill ? 'pill ' + b.dataset.pill : b.dataset.person ? 'person ' + b.dataset.person
+                                                : b.dataset.status ? 'status' : 'trouble'), at: Date.now() };
   }, true));
   ['memoBtn', 'goBtn'].forEach(id => document.getElementById(id)?.addEventListener('pointerdown', () => {
     if (!lastPress || Date.now() - lastPress.at > 1000) lastPress = { what: id === 'memoBtn' ? 'memo' : 'go', at: Date.now() };
@@ -10354,48 +10358,101 @@
   // indicate to the user that they have successfully pressed the button"). Now a press ticks and says "opening…"
   // at once, a second press meanwhile is let go by, and a microphone that won't open in MIC_OPEN_S says so.
   const MIC_OPEN_S = 8;
-  // The "speak now" chime, played through: resolved when it ends, fails or (a sound route changing as the microphone
-  // opens can hold it) after READY_CHIME_MS at most, so a recording never waits on a chime that won't play.
-  const READY_CHIME_MS = 700;
-  // Resolves 'ended', 'failed' (it wouldn't play) or 'late' (it hadn't ended in READY_CHIME_MS), and leaves a row
-  // saying which (chimeRow): "there's a chime, but not always" can be read afterwards.
-  function readyChime(clip = 'ready', kind = 'ready', waited = null) {
+  // The "speak now" chime, played through: resolved when it ends, fails or after READY_CHIME_MS at most, so a
+  // recording never waits on a chime that won't play. (0.7 s was less than a Bluetooth call link takes to come up.)
+  const READY_CHIME_MS = 1500;
+  // How long an open microphone is waited on for sound to flow from it (micFlowing).
+  const MIC_FLOW_MS = 1500;
+  // How long a sound is watched for its end, after the caller has stopped waiting on it: its row says when it
+  // ended, or that it never did.
+  const CHIME_WATCH_MS = 5000;
+  // One of the page's own sounds, played and followed. Resolves 'ended', 'failed' (it wouldn't play) or 'late' (it
+  // hadn't ended in `bound` ms). Its row (chimeRow) waits until it has settled for good: ended (ran: seconds from
+  // play to its end, however late), failed, or no end in CHIME_WATCH_MS. On the road every "speak now" was cut
+  // off and none ended (Justin, #ramp, 12 Dec 2026, 01:22Z-01:24Z, Bluetooth earbuds); the memo's three notes,
+  // "stopped" and the pause taps left no row at all, so nobody knew whether they played. Now each says.
+  // waited: a number, or a promise of one (seconds from the press to the microphone open), for the row; flowed:
+  // seconds more until sound came from it (micFlowing).
+  function ownSound(kind, clip, { waited = null, flowed = null, bound = READY_CHIME_MS } = {}) {
+    let release;
+    const released = new Promise(r => { release = r; });
+    const began = performance.now();
+    let settled = false, why = '';
+    const settle = how => {
+      if (settled) return;
+      settled = true; clearTimeout(watch);
+      release(how);
+      const ran = how === 'ended' ? Math.round((performance.now() - began) / 10) / 100 : null;
+      Promise.resolve(waited).catch(() => null).then(w => chimeRow(clip, how, w, ran, why, flowed));
+    };
+    setTimeout(() => release('late'), bound);
+    const watch = setTimeout(() => settle('late'), CHIME_WATCH_MS);
+    try {
+      const a = new Audio(chimeUrl(kind));
+      a.onended = () => settle('ended');
+      a.onerror = () => { why = `media error ${a.error && a.error.code}`; settle('failed'); };
+      a.play().catch(err => { why = String(err && err.message || err).slice(0, 200); settle('failed'); });
+    } catch (e) { why = String(e && e.message || e).slice(0, 200); settle('failed'); }
+    return released;
+  }
+  function readyChime(clip = 'ready', kind = 'ready', waited = null, flowed = null) { return ownSound(kind, clip, { waited, flowed }); }
+  // Resolved once sound is really coming from an opened microphone, with the seconds that took (MIC_FLOW_MS at
+  // most). Opening one on Bluetooth earbuds asks for their call link, and output moves to it; a chime played
+  // before the link is up was cut off every time (Justin, #ramp, 12 Dec 2026, 01:22Z-01:24Z, five of five). Android's
+  // own rule is to wait for the link before playing or recording, and its phone app holds the ringtone for it, a
+  // second at most. A page can't see the link, so it waits for what it can see: the track unmuted, and samples
+  // that aren't all zero. On a phone's own microphone that's at once.
+  function micFlowing(stream) {
+    const began = performance.now(), track = stream.getAudioTracks()[0];
     return new Promise(done => {
-      let settled = false;
-      const finish = how => {
-        if (settled) return;
-        settled = true; clearTimeout(timer);
-        chimeRow(clip, how, waited);
-        done(how);
+      let ctx = null, poll = null;
+      const finish = () => {
+        clearInterval(poll); clearTimeout(cap);
+        if (ctx) ctx.close().catch(() => {});
+        done(Math.round((performance.now() - began) / 10) / 100);
       };
-      const timer = setTimeout(() => finish('late'), READY_CHIME_MS);
+      const cap = setTimeout(finish, MIC_FLOW_MS);
       try {
-        const a = new Audio(chimeUrl(kind));
-        a.onended = () => finish('ended'); a.onerror = () => finish('failed');
-        a.play().catch(err => { clipError = String(err && err.message || err).slice(0, 200); finish('failed'); });
-      } catch (e) { finish('failed'); }
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const level = new Float32Array(analyser.fftSize);
+        poll = setInterval(() => {
+          if (track && track.muted) return;
+          analyser.getFloatTimeDomainData(level);
+          if (level.some(v => v !== 0)) finish();
+        }, 25);
+      } catch (e) { finish(); }
     });
   }
-  // One of the page's own sounds, told to the server as a heard row: clip 'ready' (the memo's "speak now") or
-  // 'compass' (the compass's); outcome ended, failed or blocked (late); waited, seconds from the press until
-  // the microphone opened.
-  function chimeRow(clip, how, waited) {
+  // A microphone opened, and sound coming from it: then the "speak now" chime, over the link that's up now, and the
+  // caller records as it ends. Its row says how long each step took: waited (press to open), flowed, ran.
+  async function micReady(stream, pressedAt, clip) {
+    const waited = Math.round((Date.now() - pressedAt) / 100) / 10;
+    const flowed = await micFlowing(stream);
+    return readyChime(clip, 'ready', waited, flowed);
+  }
+  // One of the page's own sounds, told to the server as a heard row: clip 'ready' (the memo's "speak now"),
+  // 'compass' (the compass's), 'stopped' / 'gostopped' (the microphone done, memo or compass), 'memo1'-'memo3'
+  // (a memo's journey), 'pause' / 'resume' (the record pad); outcome ended, failed or blocked (no end in
+  // CHIME_WATCH_MS); ran, seconds from play to its end; waited, seconds from the press until the microphone opened.
+  function chimeRow(clip, how, waited, ran, why, flowed = null) {
     fetch('/api/voice/heard/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
       body: JSON.stringify({ mood: current || '', message: '', clip, outcome: how === 'late' ? 'blocked' : how,
-                             error: how === 'ended' ? '' : how === 'late' ? `no end in ${READY_CHIME_MS} ms` : clipError,
-                             hidden: document.hidden, ...(waited !== null ? { waited } : {}) }) }).catch(() => {});
+                             error: how === 'ended' ? '' : how === 'late' ? `no end in ${CHIME_WATCH_MS / 1000} s` : why,
+                             hidden: document.hidden, ...(waited !== null && waited !== undefined ? { waited } : {}),
+                             ...(ran !== null ? { ran } : {}), ...(flowed !== null ? { flowed } : {}) }) }).catch(() => {});
   }
   // One step of a memo's journey (1 sending, 2 sent, 3 posted with its words), only into silence: not over the
   // reader, the browser's voice or a recording. An error is never this: it's the drop chime, and said.
   function memoStep(n, delay = 0) {
     setTimeout(() => {
       if ((reader && !reader.paused) || recorder || ('speechSynthesis' in window && speechSynthesis.speaking)) return;
-      try { new Audio(chimeUrl('memo' + n)).play().catch(() => {}); } catch (e) {}
+      ownSound('memo' + n, 'memo' + n);
     }, delay);
   }
-  function stoppedChime() {
-    try { new Audio(chimeUrl('stopped')).play().catch(() => {}); } catch (e) {}
-  }
+  function stoppedChime(clip = 'stopped') { ownSound('stopped', clip); }
   // A real pause (Justin, #ramp, 11 Dec 2026, 22:08Z; 23:10Z): voice mode's record pad pauses a memo and goes on
   // with it, one recording and one message; Send ends it. Paused, the clock stops and the quiet-watch rests.
   // Going on, the "resume" taps play first and the recording picks up as they end, so they aren't in it.
@@ -10403,7 +10460,7 @@
     if (!recorder || recorder.state !== 'recording') return;
     try { recorder.pause(); } catch (e) { showError('pausing: ' + e.message); return; }
     recorder._pausedAt = Date.now();
-    try { new Audio(chimeUrl('pause')).play().catch(() => {}); } catch (e) {}  // (the pad has ticked for the press)
+    ownSound('pause', 'pause');  // (the pad has ticked for the press)
     renderVoiceMode();
   }
   async function memoResume() {
@@ -10438,16 +10495,18 @@
     if (Date.now() - padActed > 700) playTick();  // a voice-mode pad has ticked for this press already
     voiceTrouble = null;
     renderVoiceMode();
+    // Reading holds; the microphone opens; once sound comes from it, the "speak now" chime plays, and the recorder
+    // starts as it ends -- so the chime means the microphone is on (Justin, #ramp, 12 Dec 2026, 01:36Z: "the whole
+    // point of the chime is to let me know the microphone's on"), it isn't in the memo (a phone's speaker into its
+    // own microphone, or a car's, can get past echo cancelling), and a word said after it is never before the
+    // recording. Presses meanwhile are still let go by.
+    recordingHold(true);
     let stream;
     try {
       stream = await micOpen();
-      // Open: reading holds, the "speak now" chime plays, and the recorder starts as it ends -- so the chime
-      // isn't in the memo (a phone's speaker into its own microphone, or a car's, can get past echo cancelling),
-      // and a word said after the chime is never before the recording. Presses meanwhile are still let go by.
-      recordingHold(true);
-      await readyChime('ready', 'ready', Math.round((Date.now() - pressedAt) / 100) / 10);
+      await micReady(stream, pressedAt, 'ready');
     }
-    catch (e) { showError('the microphone: ' + e.message); return; }
+    catch (e) { recordingHold(false); showError('the microphone: ' + e.message); return; }
     finally { memoStarting = false; memoBtn.classList.remove('starting'); renderVoiceMode(); }
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
@@ -10466,7 +10525,7 @@
     recorder.addEventListener('error', () => { if (!alerted) { alerted = true; alertDrop(); } });
     recorder.addEventListener('stop', async () => {
       clearInterval(timer);
-      if (!alerted) stoppedChime();  // stopped, or sent: heard, as the start was (the drop chime says it if it went quiet)
+      if (!alerted) stoppedChime('stopped');  // stopped, or sent: heard, as the start was (the drop chime says it if it went quiet)
       sendTyping(false);
       recordingHold(false);
       mic.close();
@@ -10784,6 +10843,10 @@
   const readQueue = [], readHeard = new Set();
   let readSeq = 0;  // arrival tie-breaker when grouping readQueue by Mood
   let readMode = 'off', readSinceMs = 0, readLast = null, readNow = null, readHeld = false, readBlocked = false, readWhy = '';
+  // Since the last message read: something else heard (a thinking line, a redeploy, the narrator's answer to a pad or
+  // a pill, a clip), and when that message ended. Either names the Mood again (introFor).
+  let heardBetween = false, readEndedAt = 0, endOwed = false;
+  const INTRO_GAP_MS = 30000;
   let readLastDone = null;   // what was just heard or sent: kept until the next message is completely done (Justin, 30 Oct)
   let voicePending = null;   // memo/text currently recording/uploading/transcribing/sending in voice mode
   // A voice memo being recorded here: nothing is read over it (Justin, 18 Oct); what comes meanwhile waits its turn.
@@ -10900,13 +10963,21 @@
       events = (await r.json()).events || [];
     } catch (e) { return; }
     // A server redeployed (or failing to) is news reading here or everywhere: the narrator says it.
+    // An emergent's working lines, written while its turn goes on, only in the Mood they're in: elsewhere its answer
+    // is what's read. Thirteen from #ops, each its own chime, no Mood named, were read to Justin as one muddle
+    // (#ramp, 12 Dec 2026, 01:45Z and 01:47Z: "I wanna hear the whole message with ... just one wake-up chime at
+    // the top"). Not marked heard: if its row turns out to be the turn's answer, a later poll reads it.
     const said = e => (e.kind === 'said' || e.kind === 'answered') && e.who !== viewer
-                      && (readMode === 'everywhere' || e.mood === current);
-    const redeployed = e => e.kind === 'deploy' && e.row && (e.state === 'finished' || e.state === 'failed');
+                      && (readMode === 'everywhere' || e.mood === current) && !(e.working && e.mood !== current);
+    // And a merge githouse carried out (its "merge", an order's id): said by the narrator as a redeploy is, since in voice
+    // mode the ticker that shows it isn't drawn (Justin, #ramp, 12 Dec 2026, 02:19Z: "I do like the idea of having
+    // [merges] read out loud").
+    const redeployed = e => e.kind === 'deploy' && ((e.row && (e.state === 'finished' || e.state === 'failed')) || !!e.merge);
     const fresh = events.filter(e => (said(e) || redeployed(e)) && e.id && !readHeard.has(e.id))
       .sort((a, b) => new Date(a.at) - new Date(b.at));
     for (const e of fresh) { readHeard.add(e.id); readQueue.push(e); }
     if (fresh.length) { orderReadQueue(); makeAhead(); }
+    if (fresh.some(e => human[e.who] && e.who !== viewer)) loadPeople(true);  // a person's post: their pill, at once
     if (fresh.some(said) && readHeld && readHeldWhy === 'another app is playing') waitingChime();
     if (readRecording) prefetchNext();  // came while recording: ready for when it stops
     if (fresh.length) saveReadPlace();
@@ -10947,7 +11018,7 @@
     clipError = '';
     return new Promise(resolve => {
       clipDone = resolve;
-      reader.src = src;
+      reader.src = inHand(src);
       if (readHeld || readRecording) return;  // played when they go on (holdRead, recordingHold)
       atSpeed(reader).play().catch(err => {
         if (clipDone !== resolve) return;
@@ -11092,7 +11163,7 @@
   function recordingHold(on) {
     readRecording = on;
     syncScreenWake();
-    if (on) { keepAwake(false); reader.pause(); if (speaking) stopSpeaking(); prefetchNext(); }
+    if (on) { keepAwake(false); reader.pause(); if (speaking) stopSpeaking(); prefetchNext(); endOwed = false; }  // a memo's own sounds say it from here
     else {
       keepAwake(readMode !== 'off' && !readHeld && !readBlocked);
       if (clipDone && reader.paused && !readHeld) atSpeed(reader).play().catch(() => {});
@@ -11138,27 +11209,53 @@
     // Reading everywhere, a person's message always says its Mood first (Justin, #ramp, 11 Dec 2026, 23:04Z): which
     // Mood it's in is what an answer by voice needs, and the last one heard may have been somewhere else.
     if (readMode === 'everywhere' && human[item.who] && item.kind !== 'thinking' && item.kind !== 'deploy') return 'where';
-    const newMood = !readLast || readLast.mood !== item.mood;
+    // The Mood is named again whenever something else was heard since the last message, or it ended over
+    // INTRO_GAP_MS ago: a thinking line from #interfaces between two of #ops' left him not knowing whose Mood was
+    // speaking (Justin, #ramp, 12 Dec 2026, 01:45Z: "I don't know what mood that was in").
+    const newMood = !readLast || heardBetween || Date.now() - readEndedAt > INTRO_GAP_MS || readLast.mood !== item.mood;
     return newMood && readMode === 'everywhere' ? 'where' : newMood || readLast.who !== item.who ? '1' : '';
   }
-  // A message's clip (speak/), its audio brought into this browser too, so it plays without the network.
+  // A message's clip (speak/), its audio brought into this browser too (keep), so it plays without the network.
+  // Answered as soon as its address is known, not once the whole file is in: the first piece of a reading waited
+  // on its whole download, four to nine seconds on a thin signal (Justin, #ramp, 12 Dec 2026, driving). Played
+  // before it's all in, it plays from its address as it arrives, and the download is let go (inHand).
   function speakFetch(item, ask, keep) {
     const url = `/api/moods/${encodeURIComponent(item.mood)}/speak/${encodeURIComponent(item.id)}/?${new URLSearchParams(ask)}`;
     const asked = fetch(url, { method: 'POST', headers: { 'X-CSRFToken': csrf() } });
     if (!keep) return asked;
-    return asked.then(async r => {
-      if (!r.ok) return r;
-      const body = await r.json();
-      for (const k of ['url', 'intro']) {
-        if (body[k] && body[k].startsWith('/')) {
-          // Its #words=…&who=… comes along: without it the page took the clip for a chime and played it at 1x
-          // (Justin, 9 Nov: re's message after his memo "didn't seem to respect the words" a minute).
-          const said = body[k].includes('#') ? body[k].slice(body[k].indexOf('#')) : '';
-          try { body[k] = URL.createObjectURL(await (await fetch(body[k])).blob()) + said; } catch (e) {}
-        }
-      }
-      return new Response(JSON.stringify(body), { status: r.status, headers: { 'Content-Type': 'application/json' } });
+    return asked.then(r => {
+      if (r.ok) r.clone().json().then(body => ['url', 'intro'].forEach(k => holdAudio(body[k]))).catch(() => {});
+      return r;
     });
+  }
+  // Audio being brought in (speakFetch's keep): its address (no #fragment) -> {url: a blob's, once all in; stop}.
+  const heldAudio = new Map();
+  function holdAudio(src) {
+    if (!src || !src.startsWith('/')) return;
+    const path = src.split('#')[0];
+    if (heldAudio.has(path)) return;
+    const ctrl = new AbortController(), entry = { url: null, stop: () => ctrl.abort() };
+    heldAudio.set(path, entry);
+    fetch(path, { signal: ctrl.signal }).then(r => r.ok ? r.blob() : Promise.reject(r.status))
+      .then(blob => { if (heldAudio.get(path) === entry) entry.url = URL.createObjectURL(blob); })
+      .catch(() => { if (heldAudio.get(path) === entry) heldAudio.delete(path); });
+    while (heldAudio.size > 80) {
+      const [oldest, e] = heldAudio.entries().next().value;
+      e.stop(); if (e.url) URL.revokeObjectURL(e.url);
+      heldAudio.delete(oldest);
+    }
+  }
+  // What to play for `src`: its audio from this browser if all of it is in, else its address -- and what was
+  // still coming is let go, so the two don't split a thin signal. Its #words=…&who=… comes along either way:
+  // without it the page took the clip for a chime and played it at 1x (Justin, 9 Nov: re's message after his
+  // memo "didn't seem to respect the words" a minute).
+  function inHand(src) {
+    if (typeof src !== 'string' || !src.startsWith('/')) return src;
+    const path = src.split('#')[0], entry = heldAudio.get(path);
+    if (!entry) return src;
+    if (entry.url) return entry.url + src.slice(path.length);
+    entry.stop(); heldAudio.delete(path);
+    return src;
   }
   // While a memo is recorded, what's next is fetched -- its words and its narrator line, audio and all -- so it's
   // heard the moment the recording stops, not after the upload has had the connection (Justin, 28 Oct, in the woods).
@@ -11213,10 +11310,23 @@
         }
         const said = body.url.includes('#') ? body.url.slice(body.url.indexOf('#')) : '';
         const blob = await (await fetch(body.url.split('#')[0])).blob();
-        return { url: URL.createObjectURL(blob) + said, seconds: blob.size / 16000 };  // 128 kbps: 16,000 bytes a second
+        const url = URL.createObjectURL(blob);
+        return { url: url + said, seconds: await audioSeconds(url, blob) };
       } catch (e) { last = e; if (e.final) break; }
     }
     throw last || new Error('it never came');
+  }
+  // How long a clip in hand runs, read from the file itself: speech is made at 64 kbps since 12 Dec 2026, and what
+  // was kept before at 128, so its size alone can't say. Unread, its size at 64 kbps (8,000 bytes a second).
+  function audioSeconds(url, blob) {
+    return new Promise(done => {
+      const a = new Audio(), guess = () => done(blob.size / 8000);
+      const timer = setTimeout(guess, 2000);
+      a.preload = 'metadata';
+      a.onloadedmetadata = () => { clearTimeout(timer); isFinite(a.duration) && a.duration > 0 ? done(a.duration) : guess(); };
+      a.onerror = () => { clearTimeout(timer); guess(); };
+      a.src = url;
+    });
   }
   function pieceOf(item, i) {  // piece i's audio, made once (asked for again only after it failed)
     const key = item.id + '|' + i;
@@ -11285,6 +11395,12 @@
     readNext();
   }
   async function readNext() {
+    // All heard, and still listening: a falling chime says so, and that more will come as it's said. Owed by a post
+    // that ended, and played here, so a thinking line passed over or a post with nothing to say can't swallow it.
+    if (endOwed && !readQueue.length && !readNow && !readHeld && !readRecording && readMode !== 'off') {
+      endOwed = false;
+      playClip(chimeUrl('end'));
+    }
     if (readNow || readHeld || readRecording || readBlocked || readMode === 'off' || !readQueue.length) { renderReadBar(); return; }
     orderReadQueue();
     const item = readQueue.shift();
@@ -11295,8 +11411,19 @@
         : (liveData[item.mood] || {}).busy !== item.agent))) { readNext(); return; }
     const now = readNow = { item, skipped: false, began: Date.now() };
     renderReadBar();
-    // A message about to be read says so at once, while its words are fetched (a memo's may still be heard).
-    const chimed = item.kind !== 'thinking' && item.kind !== 'deploy' ? playClip(chimeUrl('in')) : null;
+    // A post that ended is followed within a second by one of two sounds: the message chime, if a post comes next,
+    // or the all-heard notes -- before a thinking line or a redeploy too, which have no chime of their own, so
+    // one never sounds like the post going on (Justin, #ramp, 12 Dec 2026, 01:45Z: "I don't always know if you're done").
+    if (endOwed) {
+      endOwed = false;
+      if (item.kind === 'thinking' || item.kind === 'deploy') {
+        await playClip(chimeUrl('end'));
+        if (readNow !== now) return;
+      }
+    }
+    // A message about to be read says so at once, while its words are fetched (a memo's may still be heard). Not
+    // again when it goes on from a piece that held it: one chime, at the top.
+    const chimed = item.kind !== 'thinking' && item.kind !== 'deploy' && !item.fromPiece ? playClip(chimeUrl('in')) : null;
     const memo = (item.text || '').match(MEMO_AUDIO);  // heard as recorded: only who's speaking needs saying
     const intro = introFor(item);
     const early = prefetched.get(item.id);  // made ahead (makeAhead), or fetched while a memo was recorded
@@ -11338,7 +11465,7 @@
       if (item.kind === 'thinking' || item.kind === 'deploy') {
         const r = await fetch('/api/voice/narrate/', { method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
-          body: JSON.stringify(item.kind === 'deploy' ? { mood: current, deploy: item.row }
+          body: JSON.stringify(item.kind === 'deploy' ? (item.merge ? { mood: current, merge: item.merge } : { mood: current, deploy: item.row })
                                : { mood: item.mood, emergent: item.agent, where: readMode === 'everywhere', still: !!item.still,
                                    ...(item.waiting ? { waiting: item.waiting, to: item.waitingTo || '' } : {}) }) });
         const body = await r.json().catch(() => ({}));
@@ -11405,7 +11532,13 @@
       if (now.skipped || readMode === 'off' || readNow !== now) break;
       let src = source;
       if (typeof source === 'function') {  // a later piece: made ahead, or now, asked for again if it fails
-        try { src = await source(); }
+        // Not in hand yet: after 1.5 s of quiet, the waiting tick, every 3 s, as before a post's first words.
+        // Silence never means anything (Justin, #ramp, 12 Dec 2026, 01:45Z: "when there is a pause that's due to
+        // like waiting for audio ... we need some kind of a, a tick"). The same tick, so one sound keeps one meaning.
+        let midTicks = null;
+        const tickIfQuiet = () => { if (readNow === now && !readHeld && !readRecording && reader.paused) playTick(); };
+        const firstTick = setTimeout(() => { tickIfQuiet(); midTicks = setInterval(tickIfQuiet, 3000); }, 1500);
+        try { src = await Promise.resolve(source()).finally(() => { clearTimeout(firstTick); clearInterval(midTicks); }); }
         catch (err) {
           // Still not there after asking again: the reading holds its place at this piece, and says why. Never
           // on to the next post as if this one were heard (Justin, #ramp, 11 Dec 2026, 22:15Z). ▶ goes on from here.
@@ -11441,15 +11574,16 @@
     }
     if (readNow !== now) return;  // stopped meanwhile
     if (item.mood && thinkingToldAt[item.mood]) thinkingToldAt[item.mood] = Date.now();  // heard from there: a minute from now
-    if (item.kind === 'deploy') readLast = null;  // after the news, whoever speaks next is said again
-    else if (item.kind !== 'thinking') {
+    if (item.kind === 'deploy') { readLast = null; heardBetween = true; }  // after the news, whoever speaks next is said again
+    else if (item.kind === 'thinking') heardBetween = true;  // and the Mood: a thinking line is something heard
+    else {
       readLast = { who: item.who, mood: item.mood };  // its answer still says who speaks
+      heardBetween = false; readEndedAt = Date.now();
       if (!now.skipped) readLastDone = item;          // kept as the one before until the next is completely done
+      endOwed = true;                                 // the message chime or the all-heard notes, next (readNext)
     }
     readNow = null;
     saveReadPlace();
-    // All heard, and still listening: a falling chime says so, and that more will come as it's said.
-    if (!readQueue.length && readMode !== 'off' && !readHeld && !readRecording) playClip(chimeUrl('end'));
     readNext();
   }
 
@@ -12851,20 +12985,42 @@
   // listened. Now: a tick at the press, presses while it opens let go by, the "speak now" chime (the memo's own)
   // waited on 0.7 s at most, and each one leaves a row (chimeRow) saying whether it was heard to the end.
   let goOpening = false;
+  // What was said, sent to be heard: GO_ASK_S at most, and once more if it didn't come back -- said aloud, so the
+  // wait isn't silent (Justin, #ramp, 12 Dec 2026, 01:23Z: "Go by voice: Failed to fetch" a minute after the press,
+  // and nothing of it reached the server). Both ask with the same key: if the first did arrive, the second gets
+  // its answer, never a second hearing (views_auth.api_voice_go).
+  const GO_ASK_S = 30;
+  async function goAsk(blob, kind) {
+    const key = (crypto.randomUUID && crypto.randomUUID()) || String(Math.random()).slice(2);
+    const url = '/api/voice/go/?mood=' + encodeURIComponent(current || '') + '&key=' + key;
+    const once = () => {
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), GO_ASK_S * 1000);
+      return fetch(url, { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': kind, 'X-CSRFToken': csrf() }, body: blob })
+        .finally(() => clearTimeout(timer));
+    };
+    try {
+      const r = await once();
+      if (![502, 504].includes(r.status)) return r;  // an answer, even a refusal: not asked again
+    } catch (e) {}
+    sayAloud("That didn't reach magenta. Trying once more.");
+    try { return await once(); }
+    catch (e) { throw new Error(e && e.name === 'AbortError' ? `no answer in ${GO_ASK_S} seconds, twice` : `${e && e.message || e}, twice`); }
+  }
   goBtn.addEventListener('click', async () => {
     if (going) { going.stop(); return; }
     if (goBtn.classList.contains('busy') || goOpening) return;
     goOpening = true;
     const pressedAt = Date.now();
     if (Date.now() - padActed > 700) playTick();  // a voice-mode pad has ticked for this press already
+    // As the memo's (memoBtn's click): the microphone, sound from it, then the chime, then listening.
+    recordingHold(true);
     let stream;
     try { stream = await micOpen(); }
-    catch (e) { goOpening = false; showError('the microphone: ' + e.message); return; }
+    catch (e) { goOpening = false; recordingHold(false); showError('the microphone: ' + e.message); return; }
     const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
-    recordingHold(true);
     goBtn.classList.add('listening'); goBtn.title = 'Listening: say “go to” and a Mood, or “read back” and from where';
-    await readyChime('compass', 'ready', Math.round((Date.now() - pressedAt) / 100) / 10);  // before listening: not taken for words
+    await micReady(stream, pressedAt, 'compass');  // before listening: not taken for words
     goOpening = false;
     const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
     const chunks = [];
@@ -12888,16 +13044,26 @@
     }, 100);
     going = { stop };
     recorder.addEventListener('stop', async () => {
+      const listened = Date.now() - began;
       clearInterval(watch);
       ctx.close().catch(() => {});
       stream.getTracks().forEach(t => t.stop());
       going = null;
       goBtn.classList.remove('listening'); goBtn.classList.add('busy');
-      stoppedChime();  // done listening: the microphone's own sound, not the reader's falling all-heard chime
+      stoppedChime('gostopped');  // done listening: the microphone's own sound, not the reader's falling all-heard chime
       try {
+        // Nothing to hear: stopped under a second in, or stopped early with nothing as loud as speech -- go pressed
+        // again before a word (the chime unheard, so the press seemed not to take), or the microphone ending. A
+        // recording that short isn't audio ElevenLabs will take: "File is corrupted", on Justin's phone, #ramp,
+        // 12 Dec 2026, 03:23Z, a second after the compass. So it isn't sent, and isn't a failure: it's said, and
+        // they're still where they were. Five seconds with nothing loud is still sent: a quiet voice is a voice.
+        if (listened < 1000 || (!spoke && listened < 4900)) {
+          sayAloud("Didn't hear anything. Still here.");
+          showNote("🧭 Didn't hear anything: still here.", 6000);
+          return;
+        }
         const kind = chunks[0]?.type || type || 'audio/webm';
-        const r = await fetch('/api/voice/go/?mood=' + encodeURIComponent(current || ''), { method: 'POST',
-          headers: { 'Content-Type': kind, 'X-CSRFToken': csrf() }, body: new Blob(chunks, { type: kind }) });
+        const r = await goAsk(new Blob(chunks, { type: kind }), kind);
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.error || r.status);
         if (d.slug && d.slug !== current) {
@@ -12919,7 +13085,7 @@
           // them (Justin, 10 Dec 2026: clips by voice). Not caught, the narrator says so.
           showNote(d.clip ? `🎬 ${d.clip.name}` : `🧭 Didn't catch which clip${d.heard ? ` (heard “${d.heard}”)` : ''}.`, 6000);
           if (d.clip) poll(false);
-          if (d.clip && d.clip.sound) await playThrough(d.clip.sound);
+          if (d.clip && d.clip.sound) { await playThrough(d.clip.sound); heardBetween = true; }
         } else if ('read' in d) {
           // "Read back two messages ago in general": from there on, every Mood unless only that one was asked
           // for, in voice mode. It waits (recordingHold) until the narrator below has said so.
@@ -12933,7 +13099,7 @@
           } else showNote(d.slug ? `🧭 Nothing to read in #${d.slug} yet`
                           : `🧭 Didn't catch which Mood to read${d.heard ? ` (heard “${d.heard}”)` : ''}: still here.`, 6000);
         } else showNote(d.slug ? `🧭 Now in #${d.slug}` : `🧭 Didn't catch which Mood${d.heard ? ` (heard “${d.heard}”)` : ''}: still here.`, 6000);
-        if (d.url) await playThrough(d.url);
+        if (d.url) { await playThrough(d.url); heardBetween = true; }
       } catch (err) { showError('go by voice: ' + err.message); }
       finally {
         goBtn.classList.remove('busy'); goBtn.title = 'By voice: tap, then say “go to jams”, or “read back two messages ago in general”, or “read aloud from 300 blocks ago” (add “only” for one Mood alone), or “read me the last message from Skyler”, or “clip huh”';
@@ -13002,14 +13168,62 @@
   }
   // First, 🗣 status: who's at work in every Mood, and how long, said aloud (Justin, #ramp, 11 Dec 2026).
   const STATUS_PILL = '<button type="button" class="pill status" data-status="1" aria-label="Status: who is at work in every Mood, said aloud">🗣 status</button>';
+  // Then the last two people to post, anywhere, not counting the listener (Justin, #ramp, 11 Dec 2026, 23:04Z; yes
+  // 12 Dec, 01:36Z): pressed, their newest is read next, its Mood said first. One pill, one job: going there is the
+  // warp pad's (23:12Z). Asked of the server once a minute, and at once when a person's post comes in.
+  let peopleLately = { at: 0, list: [] }, peopleAsking = false;
+  function loadPeople(now) {
+    if (!viewer || peopleAsking || (!now && Date.now() - peopleLately.at < 60000)) return;
+    peopleAsking = true;
+    peopleLately.at = Date.now();
+    fetch('/api/voice/people/').then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+      peopleAsking = false;
+      if (d && d.people) { peopleLately = { at: Date.now(), list: d.people }; renderVoiceMode(); }
+    });
+  }
+  function peoplePills() {
+    loadPeople(false);
+    return peopleLately.list.map(p => `<button type="button" class="pill person" data-person="${esc(p.who)}"`
+      + ` aria-label="${esc(shown(p.who))}: their last message, in #${esc(p.mood)}, read again, its Mood said first">`
+      + `▶ ${esc(shown(p.who))}</button>`).join('');
+  }
+  let personAsking = false;
+  async function replayPerson(n) {
+    if (personAsking) return;
+    personAsking = true;
+    const recording = memoBtn.classList.contains('recording');
+    playTick();  // heard at once, then the waiting tick every 3 s until it speaks (as status)
+    const waiting = setInterval(playTick, 3000);
+    try {
+      const r = await fetch(`/api/voice/last/?who=${encodeURIComponent(n)}&mood=${encodeURIComponent(current || '')}`,
+                            { method: 'POST', headers: { 'X-CSRFToken': csrf() } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || r.status);
+      clearInterval(waiting);
+      if (d.one) {  // read next, wherever it is, as the compass's "read me the last message from ..."
+        if (readMode === 'off') setReadMode('everywhere');
+        readHeard.add(d.one.id);
+        readQueue.unshift(d.one);
+        showNote(`▶ The last from ${shown(n)}, in #${d.one.mood}${d.blocks != null ? `, ${d.blocks} blocks back` : ''}`, 6000);
+      } else showNote(`▶ Nothing from ${shown(n)} yet`, 6000);
+      if (!recording) recordingHold(true);
+      await playThrough(d.url);
+      heardBetween = true;  // the narrator, heard: the next message names its Mood
+    } catch (err) { clearInterval(waiting); showError(`${shown(n)}'s last message: ` + err.message); }
+    finally {
+      clearInterval(waiting);
+      personAsking = false;
+      if (!recording && !memoBtn.classList.contains('recording')) recordingHold(false);
+    }
+  }
   function pillsIn(slug) {
     const m = moods.find(x => x.slug === slug);
-    if (!m) return STATUS_PILL;
+    if (!m) return STATUS_PILL + peoplePills();
     if (pinsHere.slug !== slug) { loadPins(slug); }
     const pinned = pinsHere.slug === slug ? pinsHere.pinned : [];
     const around = aroundIn(slug);
     const agents = [...new Set([...(m.participants || []), ...around.names, ...pinned])].filter(n => human[n] === false).sort();
-    return STATUS_PILL + agents.map(n => `<button type="button" class="pill${pinned.includes(n) ? ' on' : ''}" data-pill="${esc(n)}" style="--who: ${agentColor(n)}"`
+    return STATUS_PILL + peoplePills() + agents.map(n => `<button type="button" class="pill${pinned.includes(n) ? ' on' : ''}" data-pill="${esc(n)}" style="--who: ${agentColor(n)}"`
       + ` aria-pressed="${pinned.includes(n)}" aria-label="${esc(shown(n))}${pinned.includes(n) ? ': pinned, every post of yours here wakes it; press to unpin' : ': press to pin, so every post of yours here wakes it'}">`
       + nameSpan(n, around) + kitMark(n, around) + '</button>').join('');
   }
@@ -13052,6 +13266,7 @@
       if (!r.ok) throw new Error(d.error || r.status);
       if (!recording) recordingHold(true);
       await playThrough(d.url);
+      heardBetween = true;  // the narrator, heard: the next message names its Mood
     } catch (err) { showError('go there: ' + err.message); }
     finally {
       warping = false;
@@ -13077,6 +13292,7 @@
       clearInterval(waiting);
       if (!recording) recordingHold(true);
       await playThrough(d.url);
+      heardBetween = true;  // the narrator, heard: the next message names its Mood
     } catch (err) { clearInterval(waiting); showError('status: ' + err.message); }
     finally {
       clearInterval(waiting);
@@ -13087,6 +13303,8 @@
   // Its own listener, apart from the pads': a pill is no pad (its data-pill or data-status, not data-v).
   voiceMode.addEventListener('click', e => {
     if (e.target.closest('[data-status]')) { sayStatus(); return; }
+    const person = e.target.closest('[data-person]');
+    if (person) { replayPerson(person.dataset.person); return; }
     const pill = e.target.closest('[data-pill]');
     if (pill) togglePin(pill.dataset.pill);
   });
@@ -13202,9 +13420,11 @@
     }
     const pillsEl = voiceMode.querySelector('.pills'), pillsHtml = pillsIn(current);
     if (pillsEl.innerHTML !== pillsHtml) {
-      const on = pillsEl.contains(document.activeElement) ? document.activeElement.dataset.pill : null;
+      const was = pillsEl.contains(document.activeElement) ? document.activeElement : null;
+      const on = was && (was.dataset.pill != null ? `[data-pill="${CSS.escape(was.dataset.pill)}"]`
+                         : was.dataset.person != null ? `[data-person="${CSS.escape(was.dataset.person)}"]` : was.dataset.status ? '[data-status]' : null);
       pillsEl.innerHTML = pillsHtml;
-      if (on) pillsEl.querySelector(`[data-pill="${CSS.escape(on)}"]`)?.focus();
+      if (on) pillsEl.querySelector(on)?.focus();
     }
     for (const [v, [glyph, word, label, hot, disabled]] of Object.entries(pads)) {
       const btn = voiceMode.querySelector(`.pads [data-v="${v}"]`);

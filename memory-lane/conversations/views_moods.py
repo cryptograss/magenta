@@ -1179,7 +1179,7 @@ def api_recent(request):
     instead, oldest first -- for reading a stretch through from its start,
     a page at a time (moods.html, reading aloud from a message on).
     ?progress=1: an agent's words mid-turn too, as they're said -- read aloud as they come, not all at
-    once when its turn ends (Justin, 22 Oct) -- never its thinking or its tool calls.
+    once when its turn ends (Justin, 22 Oct) -- never its thinking or its tool calls. Each says "working": true.
     """
     from datetime import timedelta
     from django.utils import timezone
@@ -1214,10 +1214,15 @@ def api_recent(request):
         text = prose(msg.content)
         if not text or is_wrapper(text) or is_summary(msg) or quiet_reason(text) is not None:
             continue
-        if msg.sender_id in agents and msg.stop_reason != 'end_turn' and not progress:
+        working = msg.sender_id in agents and msg.stop_reason != 'end_turn'
+        if working and not progress:
             continue
+        # working: a line an emergent wrote while its turn went on, not its answer. Reading aloud passes these over
+        # outside the listener's own Mood: thirteen working lines from #ops were read to Justin, each its own chime
+        # (#ramp, 12 Dec 2026, 01:45Z: "I don't know what mood that was in").
         events.append({'kind': 'answered' if msg.sender_id in agents else 'said', 'at': msg.created_at.isoformat(),
-                       'mood': msg.mood_slug, 'who': msg.sender_id, 'id': str(msg.id), 'text': text[:140]})
+                       'mood': msg.mood_slug, 'who': msg.sender_id, 'id': str(msg.id), 'text': text[:140],
+                       **({'working': True} if working else {})})
         if len(events) >= limit:
             break
 
@@ -1248,6 +1253,15 @@ def api_recent(request):
                        'id': f"deploy-{c.get('server')}-{c.get('state')}-{row['timestamp']}", 'row': str(row['id']),
                        'state': c.get('state', ''),
                        'text': f"{c.get('server')} {verb}" + (f" · {c['commit'][:8]}" if c.get('commit') else '')})
+
+    # A merge githouse carried out, once (announced_at: merge_orders.announce_merged), as a redeploy is: news to
+    # whoever is reading aloud (Justin, #ramp, 12 Dec 2026, 02:19Z). One per press: a combined branch that brings in
+    # a dozen others is one order, and the branches githouse closes with it are none.
+    from .models import MergeOrder
+    for row in MergeOrder.objects.filter(announced_at__gt=since).order_by(order.replace('created_at', 'announced_at'))[:limit]:
+        events.append({'kind': 'deploy', 'state': 'merged', 'merge': str(row.id), 'id': f'merge-{row.id}',
+                       'at': row.announced_at.isoformat(), 'mood': None, 'who': row.pressed or row.by,
+                       'text': f'{row.repo}:{row.branch} merged'})
 
     for mood in Mood.objects.filter(created_at__gt=since).order_by(order)[:limit]:
         events.append({'kind': 'opened', 'at': mood.created_at.isoformat(), 'mood': mood.slug, 'who': '',

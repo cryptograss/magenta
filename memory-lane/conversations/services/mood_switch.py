@@ -257,6 +257,25 @@ def who_named(said, names):
     return scored[0][1]
 
 
+def last_people(viewer, archived=(), n=2):
+    """The last `n` people (not emergents, not `viewer`) to say something reading aloud would read, in any Mood not
+    archived, newest first: [{"who", "mood", "at"}] -- voice mode's pills for people (Justin, #ramp, 11 Dec 2026,
+    23:04Z: "the last two people maybe that had a message"; yes at 12 Dec, 01:36Z)."""
+    from conversations.models import ThinkingEntity
+    people = set(ThinkingEntity.objects.filter(is_biological_human=True).exclude(name=viewer).values_list('name', flat=True))
+    rows = (_spoken_rows(None).filter(sender_id__in=people).exclude(mood__slug__in=list(archived))
+            .order_by('-created_at')[:200])
+    out, seen = [], set()
+    for msg in _readable(rows):
+        if msg.sender_id in seen:
+            continue
+        seen.add(msg.sender_id)
+        out.append({'who': msg.sender_id, 'mood': msg.mood_slug, 'at': msg.created_at.isoformat()})
+        if len(out) == n:
+            break
+    return out
+
+
 def last_from(sender, archived=()):
     """`sender`'s newest message that reading aloud would read, in any Mood not archived; None if there's none."""
     rows = _spoken_rows(None).filter(sender_id=sender).exclude(mood__slug__in=list(archived)).order_by('-created_at')[:60]

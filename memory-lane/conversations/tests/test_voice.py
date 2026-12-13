@@ -122,6 +122,10 @@ class SpeakAndTranscribeTest(TestCase):
         self.assertEqual(len(fake.asked), asked)
         row = Message.objects.get(source_file='voice')
         self.assertEqual((row.content['type'], row.content['by'], row.content['chars']), ('spoken', 'justin', 21))
+        # At 64 kbps, half the size it was (Justin, #ramp, 12 Dec 2026: a thin signal on the road), and how long it
+        # runs read at that rate: 8,000 bytes a second.
+        self.assertEqual(sent['params'], {'output_format': 'mp3_44100_64'})
+        self.assertEqual(row.content['seconds'], round(len(MP3) / 8000, 2))
 
     def test_each_block_of_several_is_its_own_part(self):
         fake = FakeEleven()
