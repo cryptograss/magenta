@@ -6,6 +6,7 @@ so the page also shows who changed what, when, and why.
 """
 
 import json
+from datetime import date as Date
 import re
 
 from django.http import JsonResponse
@@ -571,6 +572,27 @@ def api_usage(request):
     except ValueError:
         hours = 24
     return JsonResponse(usage.usage_state(hours))
+
+
+@require_GET
+def api_day(request, day):
+    """A day on magenta in numbers (services/day_report.py): who spoke and how much, voice memos, wakes and who
+    prompted them, tokens by model, each Mood's messages and most active. `day` is YYYY-MM-DD in America/New_York,
+    or "yesterday". With "wikitext": the numbers as the day page's tables, under it. A finished day is kept an hour."""
+    from django.core.cache import cache
+    from .services import day_report
+    try:
+        when = day_report.yesterday() if day == 'yesterday' else Date.fromisoformat(day)
+    except ValueError:
+        return JsonResponse({'error': 'a day as YYYY-MM-DD, or yesterday'}, status=400)
+    key = f'day-report:{when.isoformat()}'
+    found = cache.get(key)
+    if found is None:
+        found = day_report.numbers(when)
+        found['wikitext'] = day_report.wikitext(found)
+        if when <= day_report.yesterday():
+            cache.set(key, found, 3600)
+    return JsonResponse(found)
 
 
 @require_GET
