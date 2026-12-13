@@ -48,7 +48,9 @@ class DayReportTest(TestCase):
         self.assertNotIn('jams', [s for s, m in n['moods'].items() if m['by'].get('ann')])  # the next day's isn't here
         model = next(iter(n['models'].values()))
         self.assertEqual((model['calls'], model['output'], model['emergents']), (1, 40, {'botty': 1}))
-        self.assertIn('| [[User:ann|ann]] || 2 || 6 || 1 || 2:33', day_report.wikitext(n))
+        from unittest import mock
+        with mock.patch('conversations.services.wiki_auth.names', lambda: {'ann': 'AnnOnWiki'}):
+            self.assertIn('| [[User:AnnOnWiki|ann]] || 2 || 6 || 1 || 2:33', day_report.wikitext(n))
         self.assertTrue(answer)
 
     def test_the_endpoint(self):
