@@ -58,6 +58,8 @@ class DayReportTest(TestCase):
         got = self.client.get('/api/day/2026-12-11/').json()
         self.assertEqual((got['day'], got['totals']['messages']), ('2026-12-11', 1))
         self.assertIn('=== People ===', got['wikitext'])
+        self.assertIn('Messages, by Mood', got['charts'])
+        self.assertIn('title="#ramp: 1 message; most active ann"', got['charts'])
         self.assertEqual(self.client.get('/api/day/someday/').status_code, 400)
 
     def test_a_day_is_eastern_midnight_to_midnight(self):
