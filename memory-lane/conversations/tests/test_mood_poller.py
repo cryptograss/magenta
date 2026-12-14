@@ -2278,6 +2278,15 @@ class GlovesOffTest(TestCase):
                 self.assertFalse(waker.options['full'])
                 self.assertIn('This turn can look but not touch', waker.woken[0][1])
 
+    def test_a_pickipedia_sign_in_looks_even_when_its_name_is_trusted(self):
+        # A loan of waking (services/wake_loans.py) lets a PickiPedia sign-in's @emergent through; a name in
+        # full_tools_for (justin, here) must not turn that into full tools: the sign-in is the PickiPedia one.
+        for how in ({'is_human': True, 'tier': 'wiki'}, {'is_human': True, 'tier': 'wiki', 'lent': True}):
+            with self.subTest(how=how):
+                waker = self.wake_for('justin', **how)
+                self.assertFalse(waker.options['full'])
+                self.assertIn('This turn can look but not touch', waker.woken[0][1])
+
     def test_an_agent_woken_with_full_tools_wakes_another_with_them(self):
         # justin, 2026-10-15: "you can wake an agent with tools, but only if you yourself have tools."
         waker = self.wake_for('re', is_human=False, via='session', full_tools=True)

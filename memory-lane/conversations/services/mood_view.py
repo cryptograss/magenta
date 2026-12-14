@@ -696,8 +696,32 @@ def client_parts(msg):
 
 
 def from_wiki_tier(msg):
-    """Posted from a PickiPedia (wiki-tier) device: its @agent is just text."""
+    """Posted from a PickiPedia (wiki-tier) device. Its @agent is just text, unless waking was lent (wakes_nobody)."""
     return 'wiki' in client_parts(msg)
+
+
+def lent(msg):
+    """Posted from a PickiPedia sign-in while waking was lent to its sender (services/wake_loans.py)."""
+    return 'lent' in client_parts(msg)
+
+
+def wakes_nobody(msg):
+    """A PickiPedia sign-in's post with no loan of waking behind it: its @agent is just text. A lent one wakes:
+    its tier is still 'wiki' to the poller, and its turn says 'lent' (turn_payload)."""
+    return from_wiki_tier(msg) and not lent(msg)
+
+
+def loan_payload(msg):
+    """What a post's turn says of a loan of waking behind it: {'lent': 'look' or 'tools', 'lent_by', 'lent_until'},
+    or {'lent': ''}. Tools only if the post was marked so as it was made; the loan's row says who lent it."""
+    if not (from_wiki_tier(msg) and lent(msg)):
+        return {'lent': ''}
+    from . import wake_loans
+    out = {'lent': 'tools' if 'tools' in client_parts(msg) else 'look'}
+    row = wake_loans.at(msg.sender_id, msg.created_at)
+    if row is not None:
+        out.update(lent_by=row.lent_by, lent_until=row.until.isoformat())
+    return out
 
 
 def _trim_url(url):
@@ -1492,8 +1516,9 @@ def turn_payload(msg, text, mentionable=()):
     # A ```handoff block went to another Mood (services/handoff.py): a line says so, not the block.
     from .handoff import split as split_handoffs
     from .voice import split_voices
-    if from_wiki_tier(msg):
+    if wakes_nobody(msg):
         # Signed in with PickiPedia: an @emergent is plain text, not a mention (Justin, 3 Nov). People still are.
+        # Unless waking was lent to them (services/wake_loans.py).
         mentionable = set(mentionable) - agent_names()
     text, directions = split_voices(text)
     text, _ = split_handoffs(text)
@@ -1502,8 +1527,10 @@ def turn_payload(msg, text, mentionable=()):
     return {
         'voiced': bool(directions),
         'mobile': 'mobile' in client_parts(msg),  # posted from a phone or tablet
-        # Signed in with PickiPedia, not an SSH key: chat and mentions of people only.
+        # Signed in with PickiPedia, not an SSH key: chat and mentions of people only. Still 'wiki' when waking
+        # was lent; 'lent' says how ('look' or 'tools'), and the poller gives full tools only for 'tools'.
         'tier': 'wiki' if from_wiki_tier(msg) else None,
+        **loan_payload(msg),
         # Several blocks (auditions, a dialogue): one ▶ each, named for its voice.
         'voices': [d['voice'] or 'the house voice' for d in directions] if len(directions) > 1 else [],
         'attested': attestation_of(msg),
@@ -1814,7 +1841,7 @@ def _activity(mood, now=None, only=None):
 
     def named_in(msg):
         # A wiki-tier post's @agent is just text: no agent is waking for it.
-        return [] if from_wiki_tier(msg) else [n for n in addressed_in(prose(msg.content), agents, by=msg.sender_id)]
+        return [] if wakes_nobody(msg) else [n for n in addressed_in(prose(msg.content), agents, by=msg.sender_id)]
     if only:  # a post for someone else neither wakes this agent nor ends its turn
         recent = [m for m in recent if m.source_file not in POSTED or only in named_in(m)]
         # Nor a wake addressed to another: the poller's prompt opens that agent's new session before the

@@ -292,6 +292,16 @@ def api_say(request, slug):
     if recent >= PER_MINUTE:
         return JsonResponse({'error': 'slow down'}, status=429)
 
+    # /lend <name> [hours] | off: an SSH-key sign-in lends waking to a PickiPedia sign-in, a day at most
+    # (services/wake_loans.py; Justin, #ops, 14 Dec 2026). Posted as written, so the Mood shows it.
+    from .services import wake_loans
+    try:
+        lent_note = wake_loans.command(said, device)
+    except wake_loans.Refused as e:
+        return JsonResponse({'error': str(e)}, status=400)
+    if lent_note:
+        note = lent_note
+
     def post(text, client_version=web_client(request, device)):
         text, _ = redact(text)
         return Message.objects.create(
@@ -330,7 +340,7 @@ def api_wake_pins(request, slug):
         return JsonResponse({'error': 'sign in to pin an emergent'}, status=401)
     mood = Mood.by_slug_or_404(slug)
     if request.method == 'POST':
-        if device.tier == 'wiki':  # as when posting: a PickiPedia sign-in's @emergent wakes nobody
+        if not may_wake(device):  # as when posting: a PickiPedia sign-in's @emergent wakes nobody, unless lent
             return JsonResponse({'error': 'signed in with PickiPedia, a pin would wake nobody'}, status=403)
         try:
             body = json.loads(request.body or b'{}')
@@ -658,7 +668,9 @@ def _retract(request, slug, message_id, edit):
             return JsonResponse({'error': 'nothing left: delete it instead'}, status=400)
         if len(text) > MAX_CHARS:
             return JsonResponse({'error': f'longer than {MAX_CHARS} characters'}, status=400)
-        if device.tier == 'wiki':  # as when posting: a PickiPedia sign-in can't address agents
+        if device.tier == 'wiki' and 'lent' not in (message.client_version or '').split('/')[1:]:
+            # As when posting: a PickiPedia sign-in can't address agents, unless the post was made while waking
+            # was lent to them (an edit can't make an old post wake, or give it tools it wasn't posted with).
             from .services.mood_view import addressed_in, known_names
             agents = set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
             if [n for n in addressed_in(text, known_names(), by=device.entity_id) if n in agents]:
@@ -968,6 +980,17 @@ def api_clips(request):
 _MOBILE_AGENT = re.compile(r'Mobi|Android|iPhone|iPad|iPod', re.I)
 
 
+def may_wake(device):
+    """Whether what this device posts now may wake an emergent: an SSH-key sign-in, or a PickiPedia sign-in
+    whose person has waking lent to them (services/wake_loans.py)."""
+    if device is None:
+        return False
+    if device.tier != 'wiki':
+        return True
+    from .services import wake_loans
+    return wake_loans.lent(device.entity_id) is not None
+
+
 def web_client(request, device=None):
     """What a web post was written on, kept as its client_version: 'magenta-web',
     then '/mobile' from a phone or tablet, and '/wiki' from a PickiPedia sign-in
@@ -977,6 +1000,10 @@ def web_client(request, device=None):
         parts.append('mobile')
     if device is not None and device.tier == 'wiki':
         parts.append('wiki')
+        from .services import wake_loans
+        loan = wake_loans.lent(device.entity_id)
+        if loan:  # waking lent to them as this was posted: its @emergent wakes, look-only or with tools
+            parts += ['lent', 'tools'] if loan.tools else ['lent']
     return '/'.join(parts)
 
 
@@ -1570,7 +1597,7 @@ def _mentionable_for(device):
     from an SSH-key sign-in, as typing one would be (api_say)."""
     from .services.mood_view import known_names
     names = set(known_names())
-    if device.tier == 'wiki':
+    if not may_wake(device):
         names -= set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
     return names
 
