@@ -74,23 +74,25 @@ class EmbedsTest(TestCase):
 
     def test_a_release_plays_by_gateway_link_release_page_or_wikilink(self):
         player = (f'<span class="embed release"><video controls preload="none" playsinline '
-                  f'data-hls="https://ipfs.delivery-kid.cryptograss.live/ipfs/{V1}/master.m3u8" '
-                  f'data-src="https://ipfs.delivery-kid.cryptograss.live/ipfs/{V1}" '
+                  f'data-hls="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{V1}/master.m3u8" '
+                  f'data-src="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{V1}" '
                   f'poster="https://pickipedia.xyz/images/s/Squats.jpg"></video>'
                   f'<a class="caption" href="https://pickipedia.xyz/wiki/Release:B{V1[1:]}" target="_blank" rel="noopener">'
                   f'🎬 Blue Railroad Train (Squats) #3, #4</a></span>')
-        for text in (f'https://ipfs.delivery-kid.cryptograss.live/ipfs/{V1}', f'[[Release:B{V1[1:]}]]',
-                     f'https://pickipedia.xyz/wiki/Release:B{V1[1:]}'):
+        for text in (f'https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{V1}', f'[[Release:B{V1[1:]}]]',
+                     f'https://pickipedia.xyz/wiki/Release:B{V1[1:]}',
+                     # by the name older messages carry (cryptograss.live lapsed, 13 Dec 2026)
+                     f'https://ipfs.delivery-kid.cryptograss.live/ipfs/{V1}'):
             with self.subTest(text=text):
                 self.assertIn(player, render_html(f'watch {text}'))
         # No thumbnail on the wiki: the poster pinned with the stream.
-        self.assertIn(f'data-src="https://ipfs.delivery-kid.cryptograss.live/ipfs/{V0}" '
-                      f'poster="https://ipfs.delivery-kid.cryptograss.live/ipfs/{V0}/poster.jpg"></video>',
-                      render_html(f'https://ipfs.delivery-kid.cryptograss.live/ipfs/{V0}'))
+        self.assertIn(f'data-src="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{V0}" '
+                      f'poster="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{V0}/poster.jpg"></video>',
+                      render_html(f'https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{V0}'))
         # A stream, whatever type the release says (delivery-kid's are the upload's, 'video/mov').
-        self.assertIn('data-hls="https://ipfs.delivery-kid.cryptograss.live/ipfs/QmHLSstream00000000000000000000000000000000000/master.m3u8"',
+        self.assertIn('data-hls="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/QmHLSstream00000000000000000000000000000000000/master.m3u8"',
                       render_html('[[Release:QmHLSstream00000000000000000000000000000000000]]'))
-        self.assertIn('<audio controls preload="none" src="https://ipfs.delivery-kid.cryptograss.live/ipfs/qmflac',
+        self.assertIn('<audio controls preload="none" src="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/qmflac',
                       render_html('[[Release:QmFlac000000000000000000000000000000000000000a]]').lower())
 
     def test_a_warned_video_plays_behind_its_veil_and_shows_no_picture(self):
@@ -108,8 +110,8 @@ class EmbedsTest(TestCase):
         self.assertNotIn('cwveil', render_html(f'[[Release:{V0}]]'))  # one with nothing to warn of plays as before
 
     def test_what_isnt_a_playable_release_stays_a_link(self):
-        for text in ('https://ipfs.delivery-kid.cryptograss.live/ipfs/QmUnknown0000000000000000000000000000000000000',
-                     f'https://ipfs.delivery-kid.cryptograss.live/ipfs/{V1}/inside.mp4'):
+        for text in ('https://ipfs.delivery-kid.pickipedia.xyz/ipfs/QmUnknown0000000000000000000000000000000000000',
+                     f'https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{V1}/inside.mp4'):
             with self.subTest(text=text):
                 out = render_html(text)
                 self.assertNotIn('<video', out)
@@ -118,7 +120,7 @@ class EmbedsTest(TestCase):
     def test_pickipedia_unreachable_everything_stays_a_link(self):
         self.asked.side_effect = OSError('down')
         self.assertNotIn('<img', render_html('[[File:Earl Scruggs.jpg]]'))
-        self.assertNotIn('<video', render_html(f'https://ipfs.delivery-kid.cryptograss.live/ipfs/{V1}'))
+        self.assertNotIn('<video', render_html(f'https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{V1}'))
 
     def test_embeds_are_only_markup_the_renderer_makes(self):
         from conversations.tests.test_mood_view import RenderHtmlTest

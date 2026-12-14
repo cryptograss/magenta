@@ -21,7 +21,7 @@ MISS_KEPT = 20     # a site that didn't answer isn't asked again at once
 TIMEOUT = 6
 
 SITES = (
-    {'name': 'magenta', 'host': 'magenta.cryptograss.live',
+    {'name': 'magenta', 'host': 'magenta.pickipedia.xyz',
      'what': 'This site: the Moods, Tidings, the ramp, and every poll the open tabs make.'},
     {'name': 'PickiPedia', 'host': 'pickipedia.xyz',
      'what': 'The wiki, and Rabbithole beside it.'},

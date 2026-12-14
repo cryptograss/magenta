@@ -319,7 +319,9 @@ def _page_embed(title):
 
 
 _COMMONS_FILE = re.compile(r'^https://commons\.wikimedia\.org/wiki/((?:File|Image):[^\s?#<>"]+)$')
-_GATEWAY_CID = re.compile(r'^https://ipfs\.delivery-kid\.cryptograss\.live/ipfs/([A-Za-z0-9]{46,64})/?$')
+# delivery-kid's gateway, by its name now and by the one older messages carry (cryptograss.live lapsed,
+# 13 Dec 2026).
+_GATEWAY_CID = re.compile(r'^https://ipfs\.delivery-kid\.(?:pickipedia\.xyz|cryptograss\.live)/ipfs/([A-Za-z0-9]{46,64})/?$')
 
 
 def _wikilink(match):
@@ -898,7 +900,9 @@ def plain_links(text):
     return found
 
 
-OWN_HOSTS = {'magenta.cryptograss.live', 'memory-lane.maybelle.cryptograss.live'}
+# Ours, by today's names and by those older messages carry (cryptograss.live lapsed, 13 Dec 2026).
+OWN_HOSTS = {'magenta.pickipedia.xyz', 'memory-lane.maybelle.pickipedia.xyz',
+             'magenta.cryptograss.live', 'memory-lane.maybelle.cryptograss.live'}
 
 
 def wiki_alone(text):

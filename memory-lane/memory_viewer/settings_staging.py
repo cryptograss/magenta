@@ -11,7 +11,7 @@ The intended setup, on hunter:
     DJANGO_SETTINGS_MODULE=memory_viewer.settings_staging \
         python manage.py runserver 0.0.0.0:4001
 
-Container port 4001 is mapped to justin1.hunter.cryptograss.live by the
+Container port 4001 is mapped to justin1.hunter.pickipedia.xyz by the
 per-user Caddy config, so the result is viewable by anyone on the team.
 
 Everything is overridable by environment for other hosts and ports.

@@ -35,7 +35,7 @@ class MessageAddressTest(TestCase):
                 self.assertEqual(self.client.get(f'/api/messages/{ref}/').status_code, 404)
 
     def test_an_agent_can_look_it_up_by_its_address(self):
-        message, _, problem = resolve_message(f'https://magenta.cryptograss.live/messages/{self.said.id}')
+        message, _, problem = resolve_message(f'https://magenta.pickipedia.xyz/messages/{self.said.id}')
         self.assertEqual((message, problem), (self.said, None))
 
     def test_the_page_copies_the_messages_own_address(self):

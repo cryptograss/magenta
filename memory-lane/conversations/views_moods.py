@@ -1460,7 +1460,7 @@ def api_wiki_tiding(request):
     from django.conf import settings
     from .services import interface_words, tiding_links
     found = tiding_links.on_wiki(request.GET.get('title', '')[:300])
-    base = getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.cryptograss.live').rstrip('/')
+    base = getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.pickipedia.xyz').rstrip('/')
     said = {'tiding': f'{base}/tidings/{found}/', 'id': found,
             'words': interface_words.words()['wiki-tiding-banner']} if found else {'tiding': None}
     most = request.GET.get('recent', '')

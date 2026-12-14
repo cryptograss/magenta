@@ -48,7 +48,7 @@ class ReleaseTalkTest(_Release):
     def test_a_release_page_plays_as_a_release(self):
         embed = tiding_links.embed_of(PAGE)
         self.assertEqual(embed['kind'], 'release')
-        self.assertEqual(embed['hls'], f'https://ipfs.delivery-kid.cryptograss.live/ipfs/{CID}/master.m3u8')
+        self.assertEqual(embed['hls'], f'https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{CID}/master.m3u8')
         self.assertEqual(tiding_links.embed_of('https://pickipedia.xyz/wiki/Release:Bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi')['cid'],
                          'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi')
         self.assertIsNone(tiding_links.release_cid('https://pickipedia.xyz/wiki/Some_Page'))
@@ -78,7 +78,7 @@ class ReleaseTalkTest(_Release):
                            content_type='application/json')
         self.assertIn(said.status_code, (200, 201))
         page = client.get(f'/tidings/{tid}/?embed=1').content.decode()
-        self.assertIn(f'data-hls="https://ipfs.delivery-kid.cryptograss.live/ipfs/{CID}/master.m3u8"', page)
+        self.assertIn(f'data-hls="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{CID}/master.m3u8"', page)
         self.assertIn('class="moments"', page)
         self.assertIn('class="stamp"', page)
         self.assertIn('0:12 the subtitles question lands', page)
@@ -95,7 +95,7 @@ class ReleaseTalkTest(_Release):
         page = client.get(f'/tidings/{tid}/?embed=1').content.decode()
         self.assertIn('<div class="cw"><button type="button" class="cwveil" aria-label="Content warning: Flashing lights. '
                       'Show it">', page)
-        self.assertLess(page.index('class="cwveil"'), page.index(f'data-hls="https://ipfs.delivery-kid.cryptograss.live/ipfs/{CID}/master.m3u8"'))
+        self.assertLess(page.index('class="cwveil"'), page.index(f'data-hls="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{CID}/master.m3u8"'))
         self.assertIn('poster=""', page)
         self.assertNotIn('poster.jpg', page)
         self.assertEqual(tiding_links.listed()[0]['poster'], '')
@@ -244,7 +244,7 @@ class ReleaseStageTest(_Release):
             tid = self.post(client, {'cid': CID}).json()['id']
             listing = client.get('/tidings/?embed=1').content.decode()
         self.assertIn(f'<a class="rthumb" href="/tidings/{tid}/?embed=1"', listing)
-        self.assertIn(f'src="https://ipfs.delivery-kid.cryptograss.live/ipfs/{CID}/poster.jpg"', listing)
+        self.assertIn(f'src="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{CID}/poster.jpg"', listing)
 
 
 @override_settings(MOOD_ADMINS=('justin',), PICKIPEDIA_URL='https://pickipedia.xyz')
@@ -327,8 +327,8 @@ TORRENT_YAML = YAML + """bittorrent_infohash: 2F1BEA2EB182412CD2612E13CE06B83C11
 bittorrent_trackers:
 - udp://tracker.opentrackr.org:1337/announce
 bittorrent_webseeds:
-- https://ipfs.delivery-kid.cryptograss.live/ipfs/QmbYnW2BpVxwvJZDE3e4iaJcH3xn1QDugRZuofuv1JDkJg
-bittorrent_torrent_url: https://delivery-kid.cryptograss.live/torrent/2f1bea2eb182412cd2612e13ce06b83c11ddbcc6.torrent
+- https://ipfs.delivery-kid.pickipedia.xyz/ipfs/QmbYnW2BpVxwvJZDE3e4iaJcH3xn1QDugRZuofuv1JDkJg
+bittorrent_torrent_url: https://delivery-kid.pickipedia.xyz/torrent/2f1bea2eb182412cd2612e13ce06b83c11ddbcc6.torrent
 """
 
 
@@ -345,8 +345,8 @@ class ReleaseTorrentTest(_Release):
                          'magnet:?xt=urn:btih:2f1bea2eb182412cd2612e13ce06b83c11ddbcc6'
                          '&dn=Do%20you%20use%20AI%20subtitiles%3F'
                          '&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce'
-                         f'&ws=https%3A%2F%2Fipfs.delivery-kid.cryptograss.live%2Fipfs%2F{CID}')
-        self.assertEqual(t['file'], 'https://delivery-kid.cryptograss.live/torrent/2f1bea2eb182412cd2612e13ce06b83c11ddbcc6.torrent')
+                         f'&ws=https%3A%2F%2Fipfs.delivery-kid.pickipedia.xyz%2Fipfs%2F{CID}')
+        self.assertEqual(t['file'], 'https://delivery-kid.pickipedia.xyz/torrent/2f1bea2eb182412cd2612e13ce06b83c11ddbcc6.torrent')
 
     def test_no_infohash_no_torrent(self):
         from conversations.services import tidings
@@ -375,4 +375,4 @@ class ReleaseTorrentTest(_Release):
         page = self.page_with(YAML)
         self.assertNotIn('Download with BitTorrent', page)
         self.assertIn('The BitTorrent download is still being made.', page)
-        self.assertIn(f'href="https://ipfs.delivery-kid.cryptograss.live/ipfs/{CID}', page)
+        self.assertIn(f'href="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{CID}', page)

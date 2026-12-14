@@ -246,12 +246,12 @@ class SharedTodoTickerTest(TestCase):
         before = """<todo>
 - task: "Merge magenta:magent/foo"
   kind: merge
-  link: https://magenta.cryptograss.live/ramp/magenta/magent/foo/
+  link: https://magenta.pickipedia.xyz/ramp/magenta/magent/foo/
 - task: "Redeploy maybelle"
   kind: deploy
 - task: "Review candidate branch"
   kind: review
-  link: https://magenta.cryptograss.live/ramp/magenta/magent/bar/
+  link: https://magenta.pickipedia.xyz/ramp/magenta/magent/bar/
 - task: "Settle footer schema"
   kind: decision
   who: justin
@@ -262,14 +262,14 @@ class SharedTodoTickerTest(TestCase):
         after = """<todo>
 - task: "Merge magenta:magent/foo"
   kind: merge
-  link: https://magenta.cryptograss.live/ramp/magenta/magent/foo/
+  link: https://magenta.pickipedia.xyz/ramp/magenta/magent/foo/
   done: true
 - task: "Redeploy maybelle"
   kind: deploy
   done: true
 - task: "Review candidate branch"
   kind: review
-  link: https://magenta.cryptograss.live/ramp/magenta/magent/bar/
+  link: https://magenta.pickipedia.xyz/ramp/magenta/magent/bar/
 - task: "Settle footer schema"
   kind: decision
   who: justin

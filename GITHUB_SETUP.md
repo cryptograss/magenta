@@ -90,7 +90,7 @@ The playbook will automatically:
 
 Test authentication after deployment:
 ```bash
-ssh sshrouter@hunter.cryptograss.live
+ssh sshrouter@hunter.pickipedia.xyz
 gh auth status
 ```
 

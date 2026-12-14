@@ -67,7 +67,7 @@ class TrafficServiceTest(TestCase):
         cache.delete(traffic.KEY)
 
     def test_each_site_is_fetched_once_and_its_windows_carried_whole(self):
-        http = FakeHttp({'magenta.cryptograss.live': FakeAnswer(rollup('magenta')),
+        http = FakeHttp({'magenta.pickipedia.xyz': FakeAnswer(rollup('magenta')),
                          'pickipedia.xyz': FakeAnswer(rollup())})
         state = traffic.state(http=http)
         self.assertEqual(len(http.asked), 2)
@@ -82,7 +82,7 @@ class TrafficServiceTest(TestCase):
     def test_how_far_back_each_box_reaches_is_carried_too(self):
         """A window holding an hour reads exactly like a quiet week unless it says so (Justin, 22 Nov:
         "I'm not seeing a difference when I click the timeframes")."""
-        http = FakeHttp({'magenta.cryptograss.live': FakeAnswer(rollup('magenta')),
+        http = FakeHttp({'magenta.pickipedia.xyz': FakeAnswer(rollup('magenta')),
                          'pickipedia.xyz': FakeAnswer(rollup())})
         for site in traffic.state(http=http)['sites']:
             self.assertEqual(site['since'], '2026-11-22T01:00:00+00:00')
@@ -98,7 +98,7 @@ class TrafficServiceTest(TestCase):
         del old['since'], old['catching_up']
         for w in old['windows'].values():
             del w['since'], w['hours'], w['full']
-        http = FakeHttp({'magenta.cryptograss.live': FakeAnswer(old), 'pickipedia.xyz': FakeAnswer(old)})
+        http = FakeHttp({'magenta.pickipedia.xyz': FakeAnswer(old), 'pickipedia.xyz': FakeAnswer(old)})
         site = traffic.state(http=http)['sites'][0]
         self.assertEqual(site['since'], '')
         self.assertEqual(site['catching_up'], 0)
@@ -106,7 +106,7 @@ class TrafficServiceTest(TestCase):
         self.assertEqual(site['windows']['24h']['requests']['people'], 900)
 
     def test_a_site_that_cannot_be_read_says_so_rather_than_showing_no_traffic(self):
-        http = FakeHttp({'magenta.cryptograss.live': FakeAnswer(rollup('magenta')),
+        http = FakeHttp({'magenta.pickipedia.xyz': FakeAnswer(rollup('magenta')),
                          'pickipedia.xyz': TimeoutError('slow box')})
         with self.assertLogs('conversations.services.traffic', level='WARNING'):
             state = traffic.state(http=http)
@@ -116,12 +116,12 @@ class TrafficServiceTest(TestCase):
         self.assertNotIn('error', [s for s in state['sites'] if s['name'] == 'magenta'][0])
 
     def test_a_box_whose_rollup_has_not_run_yet_says_that(self):
-        http = FakeHttp({'magenta.cryptograss.live': FakeAnswer({}, 404), 'pickipedia.xyz': FakeAnswer({}, 404)})
+        http = FakeHttp({'magenta.pickipedia.xyz': FakeAnswer({}, 404), 'pickipedia.xyz': FakeAnswer({}, 404)})
         state = traffic.state(http=http)
         self.assertTrue(all('hasn’t written its first count' in s['error'] for s in state['sites']))
 
     def test_nobody_waits_on_two_other_boxes_twice(self):
-        http = FakeHttp({'magenta.cryptograss.live': FakeAnswer(rollup('magenta')),
+        http = FakeHttp({'magenta.pickipedia.xyz': FakeAnswer(rollup('magenta')),
                          'pickipedia.xyz': FakeAnswer(rollup())})
         traffic.state(http=http)
         traffic.state(http=http)
@@ -138,7 +138,7 @@ class TrafficSectionTest(TestCase):
 
     def setUp(self):
         cache.delete(traffic.KEY)
-        self.http = FakeHttp({'magenta.cryptograss.live': FakeAnswer(rollup('magenta')),
+        self.http = FakeHttp({'magenta.pickipedia.xyz': FakeAnswer(rollup('magenta')),
                               'pickipedia.xyz': FakeAnswer(rollup())})
         patch = mock.patch.object(traffic, 'requests', self.http)
         patch.start()
@@ -148,7 +148,7 @@ class TrafficSectionTest(TestCase):
         framed = self.client.get('/traffic/', {'embed': '1'})
         self.assertEqual(framed.status_code, 200)
         self.assertEqual(framed['X-Frame-Options'], 'SAMEORIGIN')
-        for host in ('magenta.cryptograss.live', 'pickipedia.xyz'):
+        for host in ('magenta.pickipedia.xyz', 'pickipedia.xyz'):
             self.assertContains(framed, f'href="https://{host}/stats/" target="_blank"')
             self.assertContains(framed, f'data-host="{host}"')
         for words in ('the last 3 hours', 'the last 24 hours', 'the last 7 days'):
@@ -203,7 +203,7 @@ class TrafficSectionTest(TestCase):
 
     def test_the_api_carries_what_each_box_counted(self):
         body = self.client.get('/api/traffic/').json()
-        self.assertEqual([s['host'] for s in body['sites']], ['magenta.cryptograss.live', 'pickipedia.xyz'])
+        self.assertEqual([s['host'] for s in body['sites']], ['magenta.pickipedia.xyz', 'pickipedia.xyz'])
         self.assertEqual(body['sites'][0]['windows']['7d']['requests']['people'], 6000)
 
     def test_it_is_a_section_of_the_one_page_under_the_chevron(self):

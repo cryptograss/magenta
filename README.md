@@ -51,7 +51,7 @@ No CLAUDE.md or AGENTS.md sits at this repository's root: Claude Code and Pi rea
 
 ## Infrastructure
 
-- **hunter.cryptograss.live** - Hetzner VPS: one container per emergent (`emergent-<name>`), and `workbench` for people
+- **hunter.pickipedia.xyz** - Hetzner VPS: one container per emergent (`emergent-<name>`), and `workbench` for people
 - **PostgreSQL** - Shared database for memory and projects
 - **MCP Server** - Memory access for Claude Code sessions
 

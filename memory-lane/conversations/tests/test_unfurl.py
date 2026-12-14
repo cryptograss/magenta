@@ -102,7 +102,8 @@ class WhichLinksTest(TestCase):
     def test_plain_links_only_each_once_none_in_code(self):
         text = ('See https://hillberry.example/fest, https://pickipedia.xyz/wiki/Tony_Rice and '
                 'https://www.yarn.co/yarn-clip/ffb40a1a-a936-49ee-962a-ef53e0cb7237 and '
-                'https://magenta.cryptograss.live/moods/general/ and https://hillberry.example/fest again.\n'
+                'https://magenta.pickipedia.xyz/moods/general/ and https://hillberry.example/fest again.\n'
+                'Older: https://magenta.cryptograss.live/moods/general/ and https://memory-lane.maybelle.cryptograss.live/x\n'
                 '`https://in.code.example/` ```\nhttps://in.block.example/\n```')
         self.assertEqual(plain_links(text), ['https://hillberry.example/fest'])
 

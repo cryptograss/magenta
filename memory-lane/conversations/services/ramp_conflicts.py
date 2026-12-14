@@ -72,7 +72,7 @@ def due(now=None, get=None):
             'head': item['head'], 'title': item.get('title', ''),
             'conflicts': ', '.join(conflicts) or 'none',
             'clashes': '; '.join(f"{c['ref']} in {', '.join(c['files'])}" for c in clashes) or 'none',
-            'page': f"https://magenta.cryptograss.live{_page(item)}",
+            'page': f"https://magenta.pickipedia.xyz{_page(item)}",
         }
         params = {k: v for k, v in offered.items() if k in task.blanks}
         line = tasks.start(task, 'ramp', params=params, mood=mood_of(item), now=now)

@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 from django.core.cache import cache
 
+from .embeds import GATEWAY
 from .redaction import redact
 
 LISTED = 30          # links on Tidings
@@ -108,7 +109,7 @@ def host_of(url):
 
 
 RELEASE_LINE = 'release'   # a new release's line in a feed Mood (services/wiki_feed.refresh_releases)
-RELEASE_GATEWAY = 'https://ipfs.delivery-kid.cryptograss.live/ipfs'
+RELEASE_GATEWAY = f'{GATEWAY}/ipfs'
 
 
 def said_of(message):
@@ -398,7 +399,7 @@ def recent(tiding, most=5):
     last = said[-most:] if most else []
     people = set(ThinkingEntity.objects.filter(name__in={n['sender'] for n in last}, is_biological_human=True)
                  .values_list('name', flat=True))
-    base = getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.cryptograss.live').rstrip('/')
+    base = getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.pickipedia.xyz').rstrip('/')
     clock = BlockClock()
     rows = []
     for node in last:

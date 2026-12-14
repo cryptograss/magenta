@@ -17,7 +17,7 @@ PLAYABLE = {
     'kawasaki': {'clip': 'a5a1e9a5-b0af-42ea-b7c3-8208f2a1e9f4'},
     'did-he-tell-you-about-goys-teeth': {'clip': '87f90845-f40b-47c5-84ff-a639375eb996'},
     'all-individuals': {'clip': 'dbb1968d-4b5c-4f11-8437-b834a0f7019b',
-                        'link': 'https://magenta.cryptograss.live/clips/dbb1968d-4b5c-4f11-8437-b834a0f7019b'},
+                        'link': 'https://magenta.pickipedia.xyz/clips/dbb1968d-4b5c-4f11-8437-b834a0f7019b'},
     'bird-meat': {'clip': '30ab41f1-4939-4b66-b76f-cbb5d2f2fb93'},
 }
 USES = {name: clips._said_plain(use, possessive=True) for name, use in {
@@ -77,7 +77,7 @@ class SpokenClipsTest(SimpleTestCase):
         self.assertEqual(self.spoken('So that broke again. Slash clip huh. Anyway, Sky, can you look?'),
                          f'So that broke again.\n\n{HUH_LINE}\n\nAnyway, Sky, can you look?')
         self.assertEqual(self.spoken('/clip all individuals'),
-                         '/clips all-individuals https://magenta.cryptograss.live/clips/dbb1968d-4b5c-4f11-8437-b834a0f7019b')
+                         '/clips all-individuals https://magenta.pickipedia.xyz/clips/dbb1968d-4b5c-4f11-8437-b834a0f7019b')
 
     def test_its_first_words_when_the_sentence_goes_on(self):
         self.assertEqual(self.spoken('slash clip the dude and then we talked about it'),

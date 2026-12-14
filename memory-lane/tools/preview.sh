@@ -4,11 +4,11 @@
 #   tools/preview.sh            # live record, append-only: sign in and post for real
 #   tools/preview.sh live       # live record, read-only
 #
-# On hunter, container port 4001 is https://<user>1.hunter.cryptograss.live/.
+# On hunter, container port 4001 is https://<user>1.hunter.pickipedia.xyz/.
 # Append mode connects as the memory_lane_preview role, which can add to the
 # record but never change or remove anything (memory_viewer/settings_preview.py).
 # Sign in exactly as on production, against the same people (hunter's inventory):
-#   ./magenta.sh login --base https://justin1.hunter.cryptograss.live
+#   ./magenta.sh login --base https://justin1.hunter.pickipedia.xyz
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

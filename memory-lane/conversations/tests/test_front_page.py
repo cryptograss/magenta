@@ -97,7 +97,7 @@ class FrontPageTest(TestCase):
     def test_the_cards_keep_the_words_verbatim_and_link_the_post(self):
         text = front_page.latest_wikitext([{'id': 'abc', 'by': 'justin', 'mood': 'jams', 'at': at(5),
                                             'text': "[[Not a link]] and {{not|a template}}\nsecond line"}])
-        self.assertIn("'''<nowiki>justin</nowiki>''' · [https://magenta.cryptograss.live/moods/jams/#m-abc #jams] · 11 Nov 22:05Z", text)
+        self.assertIn("'''<nowiki>justin</nowiki>''' · [https://magenta.pickipedia.xyz/moods/jams/#m-abc #jams] · 11 Nov 22:05Z", text)
         self.assertIn('<nowiki>[[Not a link]] and {{not|a template}} second line</nowiki>', text)
         self.assertIn('Nothing said yet', front_page.latest_wikitext([]))
 

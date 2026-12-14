@@ -7,7 +7,7 @@ it, Wikimedia Commons), and releases delivery-kid serves.
         -> the picture (a video or a sound if the file is one), linked to its page
 
     [[Release:<CID>]]  https://pickipedia.xyz/wiki/Release:<CID>
-    https://ipfs.delivery-kid.cryptograss.live/ipfs/<CID>
+    https://ipfs.delivery-kid.pickipedia.xyz/ipfs/<CID>
         -> a player for the release: a video (its thumbnail the poster) or a
            sound, titled, linked to its Release page
 
@@ -28,7 +28,7 @@ import re
 
 from django.core.cache import cache
 
-GATEWAY = 'https://ipfs.delivery-kid.cryptograss.live'
+GATEWAY = 'https://ipfs.delivery-kid.pickipedia.xyz'
 FILE_FOR = 86400
 MISS_FOR = 600
 RELEASES_FOR = 600

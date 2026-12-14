@@ -33,7 +33,10 @@ SECRET_KEY = os.getenv('DJANGO_SECRET_KEY') or 'django-insecure-zqun#rs1hda@a#za
 DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
 
 # Base allowed hosts
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.hunter.cryptograss.live', 'memory-lane', '5.78.83.4', '172.18.0.2']
+# Hunter's previews: pickipedia.xyz since cryptograss.live lapsed (13 Dec 2026), and the old
+# name still, for as long as it answers.
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.hunter.pickipedia.xyz', '.hunter.cryptograss.live', 'memory-lane',
+                 '5.78.83.4', '172.18.0.2']
 
 # Add any additional hosts from environment
 extra_hosts = os.getenv('DJANGO_ALLOWED_HOSTS', '')
@@ -242,7 +245,7 @@ ELEVENLABS_API_KEY = os.getenv('ELEVENLABS_API_KEY', '')
 # makes one). Unset: no push, and the bell notifies only while a page is open.
 WEBPUSH_VAPID_PRIVATE_KEY = os.getenv('WEBPUSH_VAPID_PRIVATE_KEY', '')
 # Who push services may contact about our pushes: a mailto: or https: URL.
-WEBPUSH_CONTACT = os.getenv('WEBPUSH_CONTACT', 'https://magenta.cryptograss.live')
+WEBPUSH_CONTACT = os.getenv('WEBPUSH_CONTACT', 'https://magenta.pickipedia.xyz')
 # Signing in with PickiPedia (conversations/services/wiki_auth.py): the
 # client registered at the wiki's Special:OAuthConsumerRegistration. Unset:
 # no wiki sign-in, only SSH keys.
@@ -260,6 +263,10 @@ PICKIPEDIA_UPLOAD_CLIENT_SECRET = os.getenv('PICKIPEDIA_UPLOAD_CLIENT_SECRET', '
 # ReleaseDraft page. Unset: the composer takes pictures only.
 DELIVERY_KID_UPLOAD_KEY = os.getenv('DELIVERY_KID_UPLOAD_KEY', '')
 DELIVERY_KID_URL = os.getenv('DELIVERY_KID_URL', '')
+# Where magenta is, for the links it writes elsewhere (the wiki, the front page, notices). One
+# setting, read from the environment; MAGENTA_URL is the same, by the name some services use.
+MAGENTA_PUBLIC_URL = os.getenv('MAGENTA_PUBLIC_URL', 'https://magenta.pickipedia.xyz').rstrip('/')
+MAGENTA_URL = MAGENTA_PUBLIC_URL
 # Whose faces are in a picture (conversations/services/faces.py): the faces service on hunter
 # (memory-lane faces/), and its key, faces_api_key in the vault. Unset: no "Who's in it?".
 FACES_URL = os.getenv('FACES_URL', '')
@@ -287,7 +294,7 @@ MOOD_RECOVERY_PUBLIC_KEY = os.getenv('MOOD_RECOVERY_PUBLIC_KEY', '')
 # and branches.json is served from it at /api/branches/. Missing: GitHub is asked instead.
 GITHOUSE_DIR = os.getenv('GITHOUSE_DIR', '/srv/git')
 # Jenkins, read anonymously for the ramp's red and green (branch-tests; services/ramp.test_runs).
-JENKINS_URL = os.getenv('JENKINS_URL', 'https://maybelle.cryptograss.live')
+JENKINS_URL = os.getenv('JENKINS_URL', 'https://maybelle.pickipedia.xyz')
 # The merge button (services/merge_orders.py; Plan, section 10): who may press it (githouse_mergers, as
 # deployed), and memory-lane's key to sign with. githouse checks both again; no key, no button.
 GITHOUSE_MERGERS = tuple(n.strip().lower() for n in os.getenv('GITHOUSE_MERGERS', '').split(',') if n.strip())
@@ -325,7 +332,7 @@ MOOD_ALLOWED_SIGNERS = os.getenv('MOOD_ALLOWED_SIGNERS', '')
 # Django knows the request was https and a POST's Origin matches its own
 # host. CSRF_TRUSTED_ORIGINS is only for *other* origins allowed to post
 # here: exact hosts, never a wildcard -- every preview on hunter is a
-# *.hunter.cryptograss.live origin, and none of them should post here.
+# *.hunter.pickipedia.xyz origin, and none of them should post here.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 CSRF_TRUSTED_ORIGINS = [f'https://{h}' for h in ALLOWED_HOSTS
                         if '.' in h and not h.startswith('.') and not h[0].isdigit()]

@@ -262,4 +262,4 @@ class PickipediaMcpForgeTest(TestCase):
         self.assertEqual(got['head_message'], 'Merge #30')
         self.assertEqual((got['ahead_of_tag'], got['behind_tag'], got['changed_files']), (3, 0, 3))
         self.assertEqual((got['upstream_tag'], got['upstream_tag_sha'], got['upstream_since_tag']), ('v0.19.0', release[:7], None))
-        self.assertIn('code.maybelle.cryptograss.live/pickipedia-mcp/commit/?id=', got['head_url'])
+        self.assertIn('code.maybelle.pickipedia.xyz/pickipedia-mcp/commit/?id=', got['head_url'])

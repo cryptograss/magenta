@@ -88,7 +88,7 @@ def servers_with_uptime():
         elif name == 'hunter' and uptime is None and faces_url:
             uptime = _remote_health_uptime(f'{faces_url}/health', 'status:uptime:hunter')
         elif name == 'delivery-kid' and uptime is None:
-            dk_url = getattr(settings, 'DELIVERY_KID_URL', 'https://delivery-kid.cryptograss.live').rstrip('/')
+            dk_url = getattr(settings, 'DELIVERY_KID_URL', 'https://delivery-kid.pickipedia.xyz').rstrip('/')
             uptime = _remote_health_uptime(f'{dk_url}/health', 'status:uptime:delivery-kid')
         entry['uptime_seconds'] = uptime
     return out
@@ -270,7 +270,7 @@ def _read_pickipedia_mcp():
         'fork_repo': FORK_REPO,
         'upstream_repo': UPSTREAM_REPO,
         'head_sha': sha[:7],
-        'head_url': f'https://code.maybelle.cryptograss.live/pickipedia-mcp/commit/?id={sha}',
+        'head_url': f'https://code.maybelle.pickipedia.xyz/pickipedia-mcp/commit/?id={sha}',
         'head_at': at or None,
         'head_message': message or None,
         'upstream_tag': UPSTREAM_TAG,

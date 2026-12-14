@@ -179,7 +179,7 @@ def wikitext(n):
                      f"{n_(m['output'])} || ${m['usd']:,.2f} || {used}")
     lines += ['|}', '=== Moods ===', '{| class="wikitable sortable"', '! Mood !! Messages !! Most active']
     for slug, m in n['moods'].items():
-        lines.append(f"|-\n| [https://magenta.cryptograss.live/moods/{slug}/ #{slug}] || {m['messages']} || "
+        lines.append(f"|-\n| [https://magenta.pickipedia.xyz/moods/{slug}/ #{slug}] || {m['messages']} || "
                      f"{', '.join(m['most_active'])}")
     lines.append('|}')
     return '\n'.join(lines)

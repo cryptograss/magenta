@@ -61,7 +61,7 @@ docker-compose -f docker-compose.services.yml up -d
 ## MCP Server
 
 The memory tools (`magenta-memory-v2`) are an MCP server run from this
-repository, deployed on maybelle at `https://mcp.maybelle.cryptograss.live`.
+repository, deployed on maybelle at `https://mcp.maybelle.pickipedia.xyz`.
 What each tool does, its limits, and how to go from a fragment to the
 conversation around it: [docs/MEMORY_TOOLS.md](docs/MEMORY_TOOLS.md).
 
