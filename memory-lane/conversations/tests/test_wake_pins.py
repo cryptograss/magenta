@@ -1,5 +1,6 @@
-"""Voice mode's pills (Justin, #ramp, 11 Dec 2026): an emergent pinned wakes on everything its presser posts in
-that Mood, no @ said; and a turn at work says whether it has its tools or only looks."""
+"""Voice mode's pills (Justin, #ramp, 11 Dec 2026): an emergent pinned wakes on every voice memo its presser posts
+in that Mood, no @ said, until voice mode is left (#emergence, 14 Dec 2026); and a turn at work says whether it has
+its tools or only looks."""
 
 import json
 import tempfile
@@ -13,6 +14,13 @@ from django.utils import timezone
 from conversations.models import Message, Mood, ThinkingEntity, WakePin
 from conversations.services import mood_auth, wake_pins
 from conversations.tests.test_mood_poller import T0, FakeAPI, FakeWaker, mention, turn
+
+MEMO = '🎙 [voice memo · 0:04](/moods/media/' + 'a' * 64 + '.webm)\n\n'
+
+
+def memo(words):
+    """A memo's post as voice mode sends it: the recording's link, then its words."""
+    return MEMO + words
 
 
 class PinsTest(TestCase):
@@ -41,11 +49,11 @@ class PinsTest(TestCase):
     def mentions(self, name='violet'):
         return self.client.get(f'/api/mentions/{name}/').json()['mentions']
 
-    def test_pressed_everything_said_there_wakes_it(self):
-        self.say('before it was pinned')
+    def test_pressed_every_memo_said_there_wakes_it(self):
+        self.say(memo('before it was pinned'))
         self.assertEqual(self.press('violet', True).json(), {'pinned': ['violet']})
-        said = self.say('Matt Violet, can you look at the ramp?')  # a memo's words, the @ misheard
-        self.say('elsewhere', mood='jams')
+        said = self.say(memo('Matt Violet, can you look at the ramp?'))  # the @ misheard
+        self.say(memo('elsewhere'), mood='jams')
         found = self.mentions()
         self.assertEqual([m['turn']['id'] for m in found], [said])
         self.assertTrue(found[0]['turn']['summoned'])
@@ -54,10 +62,31 @@ class PinsTest(TestCase):
 
     def test_unpinned_it_stops_and_what_came_while_pinned_stays(self):
         self.press('violet', True)
-        while_on = self.say('one')
+        while_on = self.say(memo('one'))
         self.assertEqual(self.press('violet', False).json(), {'pinned': []})
-        self.say('two')
+        self.say(memo('two'))
         self.assertEqual([m['turn']['id'] for m in self.mentions()], [while_on])
+
+    def test_what_is_typed_wakes_nobody_pinned(self):
+        # Justin, #emergence, 14 Dec 2026: a pin had woken magent on every typed post in #general, around the Mood's
+        # "reserved" dial. Typing keeps the @, so a typed post wakes only whom it names.
+        self.press('violet', True)
+        self.say("I'm stuffy. Must be the late-fall air.")
+        spoken = self.say(memo('violet, the ramp please'))
+        self.assertEqual([m['turn']['id'] for m in self.mentions()], [spoken])
+
+    def test_leaving_voice_mode_lets_go_of_every_pin(self):
+        self.press('violet', True)
+        self.press('indigo', True)
+        self.press('violet', True, mood='jams')
+        r = self.client.post('/api/moods/ramp/pins/', json.dumps({'all': False}), content_type='application/json')
+        self.assertEqual(r.json(), {'pinned': []})
+        self.assertEqual(wake_pins.pinned('justin', 'jams'), [])  # every Mood, not just the one it was left in
+        self.say(memo('after'))
+        self.say(memo('after'), mood='jams')
+        self.assertEqual(self.mentions(), [])
+        self.assertEqual(self.mentions('indigo'), [])
+        self.assertEqual(wake_pins.unpin_all('justin'), [])  # nothing left on: nothing written
 
     def test_an_at_mention_is_a_mention_as_ever(self):
         self.press('violet', True)
@@ -68,7 +97,7 @@ class PinsTest(TestCase):
 
     def test_only_its_presser_wakes_it(self):
         self.press('violet', True)
-        Message.objects.create(id=__import__('uuid').uuid4(), sender=self.skyler, mood=self.ramp, content='hi',
+        Message.objects.create(id=__import__('uuid').uuid4(), sender=self.skyler, mood=self.ramp, content=memo('hi'),
                                timestamp=0, source_file='mood-web')
         self.assertEqual(self.mentions(), [])
 
@@ -103,7 +132,7 @@ class WakeSaysPinnedTest(TestCase):
         poller = MoodPoller(api, waker, state_path=state, now=lambda: T0 + timedelta(minutes=101), consider=False)
         poller.settings = {'m26': {}}
         poller.poll_once()
-        self.assertIn('justin pinned you in voice mode here, so everything they post here wakes you, @ or not.',
+        self.assertIn('justin pinned you in voice mode here, so every voice memo they post here wakes you, @ or not.',
                       waker.woken[0][1])
 
 

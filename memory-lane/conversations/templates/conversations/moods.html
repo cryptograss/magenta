@@ -371,7 +371,7 @@
   #voiceMode .pads button small { display: block; font-size: 15px; color: var(--muted); margin-top: 2px; }
   /* A pill for each emergent here, above the pads (Justin, #ramp, 11 Dec 2026): its name moving as it does in the
      Moods list while it works, a little bigger, 🔨 or 👀 for a turn with its tools or one only looking. Pressed, it's
-     pinned: everything you post here wakes it, no @ said (services/wake_pins.py). */
+     pinned: every memo you post here wakes it, no @ said, until voice mode is left (services/wake_pins.py). */
   #voiceMode .pills { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
   #voiceMode .pills:empty { display: none; }
   #voiceMode .pill { font: inherit; font-size: 17px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line);
@@ -13142,6 +13142,7 @@
       voiceMode.querySelector('.pads button:not(:disabled)')?.focus();
     } else {
       announce('Voice mode off.');
+      unpinAll();
       const back = voiceCameFrom && voiceCameFrom.isConnected && voiceCameFrom.offsetParent !== null ? voiceCameFrom : sayBox;
       voiceCameFrom = null;
       back.focus();
@@ -13159,7 +13160,8 @@
     try { fn(); } finally { mainEl.inert = document.body.classList.contains('voice-mode'); }
   }
   // The emergents here, each a pill above the pads (Justin, #ramp, 11 Dec 2026): its name moving as it works,
-  // 🔨 or 👀 for how, and 📌 if pinned -- everything you post here wakes it, no @ said (services/wake_pins.py).
+  // 🔨 or 👀 for how, and 📌 if pinned -- every memo you post here wakes it, no @ said, till voice mode is left
+  // (services/wake_pins.py).
   let pinsHere = { slug: null, pinned: [] }, pinsAsking = null;
   function loadPins(slug) {
     if (!viewer || !slug || pinsAsking === slug) return;
@@ -13227,8 +13229,17 @@
     const around = aroundIn(slug);
     const agents = [...new Set([...(m.participants || []), ...around.names, ...pinned])].filter(n => human[n] === false).sort();
     return STATUS_PILL + peoplePills() + agents.map(n => `<button type="button" class="pill${pinned.includes(n) ? ' on' : ''}" data-pill="${esc(n)}" style="--who: ${agentColor(n)}"`
-      + ` aria-pressed="${pinned.includes(n)}" aria-label="${esc(shown(n))}${pinned.includes(n) ? ': pinned, every post of yours here wakes it; press to unpin' : ': press to pin, so every post of yours here wakes it'}">`
+      + ` aria-pressed="${pinned.includes(n)}" aria-label="${esc(shown(n))}${pinned.includes(n) ? ': pinned, every voice memo of yours here wakes it; press to unpin' : ': press to pin, so every voice memo of yours here wakes it'}">`
       + nameSpan(n, around) + kitMark(n, around) + '</button>').join('');
+  }
+  // Leaving voice mode lets go of every pin, in every Mood (Justin, #emergence, 14 Dec 2026: "I thought it only
+  // applied on the device"): a pin is for speaking, and ends when the speaking does.
+  function unpinAll() {
+    const slug = current || pinsHere.slug;
+    pinsHere = { slug: pinsHere.slug, pinned: [] };
+    if (!viewer || !slug) return;
+    fetch(`/api/moods/${encodeURIComponent(slug)}/pins/`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() }, body: JSON.stringify({ all: false }) }).catch(() => {});
   }
   async function togglePin(n) {
     const slug = current, on = !(pinsHere.slug === slug && pinsHere.pinned.includes(n));
@@ -13238,7 +13249,7 @@
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || r.status);
       pinsHere = { slug, pinned: d.pinned || [] };
-      announce(on ? `${shown(n)} pinned: everything you post here wakes it.` : `${shown(n)} unpinned.`);
+      announce(on ? `${shown(n)} pinned: every memo you post here wakes it, until you leave voice mode.` : `${shown(n)} unpinned.`);
     } catch (err) { showError('pin: ' + err.message); }
     renderVoiceMode();
   }

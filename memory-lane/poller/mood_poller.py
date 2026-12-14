@@ -2973,8 +2973,8 @@ class MoodPoller:
         # reads as if it weren't to it at all.
         pinned_by = sorted({t['sender'] for t in owed if t.get('summoned')})
         if pinned_by:
-            why += (f" {' and '.join(pinned_by)} pinned you in voice mode here, so everything they post here wakes "
-                    "you, @ or not.")
+            why += (f" {' and '.join(pinned_by)} pinned you in voice mode here, so every voice memo they post here "
+                    "wakes you, @ or not.")
         # Whose say-so a PickiPedia sign-in's wake rests on: the key holder who lent it (/lend), and how.
         for t in owed:
             if t.get('tier') == 'wiki' and t.get('lent'):
