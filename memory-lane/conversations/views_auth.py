@@ -333,7 +333,8 @@ def api_say(request, slug):
 @require_http_methods(['GET', 'POST'])
 def api_wake_pins(request, slug):
     """Voice mode's pills (services/wake_pins.py): GET {"pinned": [emergents]}, those whose pills this person has
-    pressed in this Mood; POST {"emergent", "on"} presses one, and answers the same."""
+    pressed in this Mood; POST {"emergent", "on"} presses one, and answers the same; POST {"all": false}, as voice
+    mode is left, lets go of every pin this person has, in every Mood."""
     from .services import wake_pins
     device = mood_auth.device_for(request)
     if device is None:
@@ -346,6 +347,9 @@ def api_wake_pins(request, slug):
             body = json.loads(request.body or b'{}')
         except ValueError:
             return JsonResponse({'error': 'expected {"emergent", "on"}'}, status=400)
+        if body.get('all') is False:
+            wake_pins.unpin_all(device.entity_id)
+            return JsonResponse({'pinned': wake_pins.pinned(device.entity_id, mood.slug)})
         agent = ThinkingEntity.objects.filter(name=str(body.get('emergent') or ''), is_biological_human=False).first()
         if agent is None:
             return JsonResponse({'error': 'no such emergent'}, status=404)

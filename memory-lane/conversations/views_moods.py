@@ -1613,7 +1613,7 @@ def api_mentions(request, name):
     if since:
         messages = messages.filter(created_at__gt=since)
 
-    # Pinned in voice mode (services/wake_pins.py): everything its presser posts in that Mood, as a mention.
+    # Pinned in voice mode (services/wake_pins.py): every voice memo its presser posts in that Mood, as a mention.
     from .services import wake_pins
     pins = wake_pins.Pins(name, since) if is_agent else None
     people = set(ThinkingEntity.objects.filter(is_biological_human=True).values_list('name', flat=True)) if pins else set()
@@ -1657,7 +1657,7 @@ def api_mentions(request, name):
             continue
         summoned = False
         if name not in addressed_in(text, names, by=msg.sender_id):
-            summoned = bool(pins) and msg.sender_id in people \
+            summoned = bool(pins) and msg.sender_id in people and wake_pins.spoken(text) \
                 and pins.at(msg.sender_id, msg.mood_slug, msg.created_at)
             if not summoned:
                 continue
