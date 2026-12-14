@@ -45,7 +45,7 @@ from datetime import timedelta
 
 from conversations.models import FaceLook, FaceName, Media, Message, Mood, ThinkingEntity
 from conversations.services.embeds import GATEWAY
-from conversations.services.mood_view import (addressed_in, from_wiki_tier, how_payload, pickipedia_url, prose,
+from conversations.services.mood_view import (addressed_in, wakes_nobody, how_payload, pickipedia_url, prose,
                                                snippet_of)
 
 PICTURES = 20
@@ -195,7 +195,7 @@ def prompt_scan(per_human=PROMPTS_PER_HUMAN):
                     answers[(answering, message.sender_id)].append(message)
                 continue
             answering = None  # a person's post ends every turn, as on the page
-            if from_wiki_tier(message):
+            if wakes_nobody(message):
                 # From a PickiPedia device, an @agent is just text: no agent
                 # is waking for it, so it is not a prompt (mood_view.activities).
                 last[message.sender_id] = message

@@ -29,7 +29,7 @@ from .services import emergent_commands, merge_orders, mood_auth
 from .services.mood_view import agent_names, bundle_marks, turn_tools, turn_wakes  # which tools and instructions a turn had
 from .services.tiding_links import said_html  # a comment on a work's page, as the Mood shows it
 from .services.mood_view import (
-    from_wiki_tier,
+    wakes_nobody,
     MACHINERY_SENDERS, how_payload, activity, activities, background_tasks, is_summary, is_wrapper, known_names, mentions_in, addressed_in, mood_payload,
     prose, render_html, step_detail, step_images, step_payload, timeline, turn_payload, turns, wiki_title,
 )
@@ -76,6 +76,8 @@ def moods_page(request, slug=None, section='', card=None):
         'voice_enabled': bool(getattr(settings, 'ELEVENLABS_API_KEY', '')),
         # 'key' or 'wiki' (services/wiki_auth.py): a wiki sign-in chats and mentions people only.
         'viewer_tier': device.tier if device else '',
+        # A wiki sign-in with waking lent to them (services/wake_loans.py): their @emergent wakes, look-only.
+        'viewer_lent': bool(device and device.tier == 'wiki' and _lent_now(device.entity_id)),
         'wiki_signin': wiki_auth.enabled(),
         # "→ PickiPedia" on a picture sent here, if uploading as its sharer is set up (services/wiki_upload.py).
         'wiki_upload': wiki_upload.enabled(),
@@ -1648,8 +1650,8 @@ def api_mentions(request, name):
             continue
         if msg.sender_id not in names:
             continue
-        if is_agent and from_wiki_tier(msg):
-            continue  # signed in with PickiPedia: an @agent is just text, it wakes nobody
+        if is_agent and wakes_nobody(msg):
+            continue  # signed in with PickiPedia, nothing lent: an @agent is just text, it wakes nobody
         text = prose(msg.content)
         if not text or is_wrapper(text) or is_summary(msg):
             continue
@@ -1671,6 +1673,11 @@ def api_mentions(request, name):
             break
 
     return JsonResponse({'name': name, 'mentions': found})
+
+
+def _lent_now(person):
+    from .services import wake_loans
+    return wake_loans.lent(person) is not None
 
 
 def wake_tools(message):
