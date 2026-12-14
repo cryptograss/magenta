@@ -1063,6 +1063,14 @@ def signed_in_with_key(turn):
     return turn.get('via') == 'web' and bool(turn.get('is_human')) and turn.get('tier') != 'wiki'
 
 
+def lent_tools(turn):
+    """Typed into magenta by a person signed in with PickiPedia while someone with an SSH key had lent them
+    waking with tools ('/lend <name> tools', memory-lane services/wake_loans.py; Justin, #ops, 14 Dec 2026).
+    Marked so as it was posted; a loan look-only, or none, says otherwise."""
+    return (turn.get('via') == 'web' and bool(turn.get('is_human')) and turn.get('tier') == 'wiki'
+            and turn.get('lent') == 'tools')
+
+
 FRESH_EVERY = timedelta(minutes=10)
 FRESH_DIR = '.fresh'
 
@@ -2187,7 +2195,7 @@ class MoodPoller:
         if you yourself have tools"), so a chain started by a trusted person
         keeps its tools. A PickiPedia sign-in, an agent woken look-only, or a
         terminal session's turn wakes it look-only."""
-        if turn['sender'] in self.full_tools_for or signed_in_with_key(turn):
+        if turn['sender'] in self.full_tools_for or signed_in_with_key(turn) or lent_tools(turn):
             return True
         return not turn.get('is_human', True) and turn.get('full_tools') is True
 
@@ -2961,6 +2969,15 @@ class MoodPoller:
         if pinned_by:
             why += (f" {' and '.join(pinned_by)} pinned you in voice mode here, so everything they post here wakes "
                     "you, @ or not.")
+        # Whose say-so a PickiPedia sign-in's wake rests on: the key holder who lent it (/lend), and how.
+        for t in owed:
+            if t.get('tier') == 'wiki' and t.get('lent'):
+                how = 'with your full tools' if t['lent'] == 'tools' else 'look-only'
+                by = t.get('lent_by') or 'someone with an SSH key'
+                why += (f" {t['sender']} signs in with PickiPedia; {by} lent them waking ({how}, until "
+                        f"{(t.get('lent_until') or '')[:16]}Z)."
+                        + (f" Your tools this turn rest on {by}'s trust in them." if t['lent'] == 'tools' else ''))
+                break
         lines = mention_opening(slug, why)
         budget = MAX_PROMPT_CHARS
         for turn in owed:

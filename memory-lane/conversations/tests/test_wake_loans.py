@@ -1,5 +1,5 @@
-"""/lend: someone signed in with an SSH key lends waking to a PickiPedia sign-in, for a day at most (Justin, #ops,
-14 Dec 2026). A lent post's @emergent wakes it, look-only; nothing else about the wiki tier changes."""
+"""/lend: someone signed in with an SSH key lends waking to a PickiPedia sign-in, for a day at most, look-only or with
+tools (Justin, #ops, 14 Dec 2026). A lent post's @emergent wakes it; nothing else about the wiki tier changes."""
 
 import json
 from datetime import timedelta
@@ -17,14 +17,17 @@ class ParseTest(TestCase):
 
     def test_the_forms(self):
         self.assertIsNone(wake_loans.parse('lend me a fiver'))
-        self.assertEqual(wake_loans.parse('/lend skyler'), ('skyler', 24.0))
-        self.assertEqual(wake_loans.parse('/lend @Skyler 3'), ('skyler', 3.0))
-        self.assertEqual(wake_loans.parse('/lend skyler 1.5h'), ('skyler', 1.5))
-        self.assertEqual(wake_loans.parse('/lend skyler off'), ('skyler', None))
+        self.assertEqual(wake_loans.parse('/lend skyler'), ('skyler', 24.0, False))
+        self.assertEqual(wake_loans.parse('/lend @Skyler 3'), ('skyler', 3.0, False))
+        self.assertEqual(wake_loans.parse('/lend skyler 1.5h'), ('skyler', 1.5, False))
+        self.assertEqual(wake_loans.parse('/lend skyler tools'), ('skyler', 24.0, True))
+        self.assertEqual(wake_loans.parse('/lend skyler tools 6'), ('skyler', 6.0, True))
+        self.assertEqual(wake_loans.parse('/lend skyler off'), ('skyler', None, False))
 
     def test_a_day_at_most_and_nothing_odd(self):
         for text in ('/lend', '/lend skyler 25', '/lend skyler 48h', '/lend skyler -1', '/lend skyler forever',
-                     '/lend skyler 3 extra', '/lend sky<script> 3'):
+                     '/lend skyler 3 extra', '/lend sky<script> 3', '/lend skyler tools 30', '/lend skyler 3 tools',
+                     '/lend skyler tools off'):
             with self.subTest(text=text), self.assertRaises(wake_loans.Refused):
                 wake_loans.parse(text)
 
@@ -68,10 +71,11 @@ class LendTest(TestCase):
         woken = self.woken()
         self.assertEqual([m['turn']['id'] for m in woken], [said.json()['id']])  # the earlier post still wakes nobody
         turn = woken[0]['turn']
-        self.assertEqual((turn['tier'], turn['lent']), ('wiki', True))
-        # Look-only: the poller gives full tools only to an SSH-key sign-in, or to someone it names.
+        self.assertEqual((turn['tier'], turn['lent'], turn['lent_by']), ('wiki', 'look', 'justin'))
+        # Look-only: the poller gives full tools only to an SSH-key sign-in, someone it names, or a loan of tools.
         from poller import mood_poller
         self.assertFalse(mood_poller.signed_in_with_key(turn))
+        self.assertFalse(mood_poller.lent_tools(turn))
         self.assertIn('data-who="magent"', turn['html'])  # drawn as a mention
 
     def test_judged_by_the_moment_it_was_posted(self):
@@ -118,3 +122,28 @@ class LendTest(TestCase):
         self.assertIn('viewerLent = true', sky.get('/moods/m26/').content.decode())
         answer = pin()
         self.assertEqual(answer.status_code, 200, answer.content)
+
+    def test_lent_tools_a_wiki_post_wakes_with_them(self):
+        sky = self.client_for('skyler', 'wiki')
+        lent = self.say(self.client_for('justin', 'key'), '/lend skyler tools 2')
+        self.assertIn('with their full tools', lent.json()['note'])
+        said = self.say(sky, '@magent fix the player?').json()['id']
+        self.assertEqual(Message.objects.get(id=said).client_version.split('/')[1:], ['wiki', 'lent', 'tools'])
+        turn = self.woken()[0]['turn']
+        self.assertEqual((turn['tier'], turn['lent'], turn['lent_by']), ('wiki', 'tools', 'justin'))
+        from poller import mood_poller
+        self.assertFalse(mood_poller.signed_in_with_key(turn))  # still not a key
+        self.assertTrue(mood_poller.lent_tools(turn))
+        poller = mood_poller.MoodPoller.__new__(mood_poller.MoodPoller)
+        poller.full_tools_for = ()
+        self.assertTrue(poller.trusted(turn))
+        self.assertFalse(poller.trusted({**turn, 'lent': 'look'}))
+        self.assertFalse(poller.trusted({**turn, 'lent': ''}))
+
+    def test_tools_are_lent_only_when_said_and_a_new_loan_replaces_the_old(self):
+        justin, sky = self.client_for('justin', 'key'), self.client_for('skyler', 'wiki')
+        self.say(justin, '/lend skyler tools 2')
+        self.say(justin, '/lend skyler 2')  # now look-only
+        said = self.say(sky, '@magent look only now').json()['id']
+        self.assertEqual(Message.objects.get(id=said).client_version.split('/')[1:], ['wiki', 'lent'])
+        self.assertEqual(self.woken()[0]['turn']['lent'], 'look')

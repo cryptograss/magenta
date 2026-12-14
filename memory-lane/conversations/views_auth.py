@@ -670,7 +670,7 @@ def _retract(request, slug, message_id, edit):
             return JsonResponse({'error': f'longer than {MAX_CHARS} characters'}, status=400)
         if device.tier == 'wiki' and 'lent' not in (message.client_version or '').split('/')[1:]:
             # As when posting: a PickiPedia sign-in can't address agents, unless the post was made while waking
-            # was lent to them (an edit can't make an old post wake).
+            # was lent to them (an edit can't make an old post wake, or give it tools it wasn't posted with).
             from .services.mood_view import addressed_in, known_names
             agents = set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
             if [n for n in addressed_in(text, known_names(), by=device.entity_id) if n in agents]:
@@ -982,7 +982,7 @@ _MOBILE_AGENT = re.compile(r'Mobi|Android|iPhone|iPad|iPod', re.I)
 
 def may_wake(device):
     """Whether what this device posts now may wake an emergent: an SSH-key sign-in, or a PickiPedia sign-in
-    whose person has waking lent to them (services/wake_loans.py) -- look-only, as the poller judges it."""
+    whose person has waking lent to them (services/wake_loans.py)."""
     if device is None:
         return False
     if device.tier != 'wiki':
@@ -1001,8 +1001,9 @@ def web_client(request, device=None):
     if device is not None and device.tier == 'wiki':
         parts.append('wiki')
         from .services import wake_loans
-        if wake_loans.lent(device.entity_id):
-            parts.append('lent')  # waking lent to them as this was posted: its @emergent wakes, look-only
+        loan = wake_loans.lent(device.entity_id)
+        if loan:  # waking lent to them as this was posted: its @emergent wakes, look-only or with tools
+            parts += ['lent', 'tools'] if loan.tools else ['lent']
     return '/'.join(parts)
 
 

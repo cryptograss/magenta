@@ -76,7 +76,7 @@ def moods_page(request, slug=None, section='', card=None):
         'voice_enabled': bool(getattr(settings, 'ELEVENLABS_API_KEY', '')),
         # 'key' or 'wiki' (services/wiki_auth.py): a wiki sign-in chats and mentions people only.
         'viewer_tier': device.tier if device else '',
-        # A wiki sign-in with waking lent to them (services/wake_loans.py): their @emergent wakes, look-only.
+        # A wiki sign-in with waking lent to them (services/wake_loans.py): their @emergent wakes.
         'viewer_lent': bool(device and device.tier == 'wiki' and _lent_now(device.entity_id)),
         'wiki_signin': wiki_auth.enabled(),
         # "→ PickiPedia" on a picture sent here, if uploading as its sharer is set up (services/wiki_upload.py).

@@ -2408,7 +2408,7 @@
   // 'key' (SSH key: everything) or 'wiki' (PickiPedia: chat and mention people only).
   const viewerTier = "{{ viewer_tier|escapejs }}" || null;
   const keyHolder = !!viewer && viewerTier === 'key';
-  // Waking lent to this wiki sign-in (/lend, services/wake_loans.py): their @emergent wakes, look-only.
+  // Waking lent to this wiki sign-in (/lend, services/wake_loans.py): their @emergent wakes.
   const viewerLent = {{ viewer_lent|yesno:"true,false" }};
   const wikiSignin = {{ wiki_signin|yesno:"true,false" }};
   const wikiUpload = {{ wiki_upload|yesno:"true,false" }};  // "→ PickiPedia" on pictures (services/wiki_upload.py)
@@ -4748,7 +4748,7 @@
     const named = page ? `<a href="${esc(page)}" target="_blank" rel="noopener" title="${esc(shown(t.sender))} on PickiPedia">${nameHtml(t.sender)}</a>` : nameHtml(t.sender);
     // Who's signed in how: PickiPedia ("wiki"), or an SSH key -- from the web, or a terminal on hunter itself
     // (Justin, 24 Oct: "ssh@hunter", small, in magenta).
-    const tier = t.tier === 'wiki' && t.lent ? '<span class="tier wiki" title="Signed in with PickiPedia, with waking lent to them for now (/lend): emergents mentioned from here wake, look-only">wiki·lent</span>'
+    const tier = t.tier === 'wiki' && t.lent ? `<span class="tier wiki" title="Signed in with PickiPedia; ${esc(t.lent_by || 'someone with a key')} lent them waking (/lend): emergents mentioned from here wake ${t.lent === 'tools' ? 'with their full tools' : 'look-only'}">wiki·lent${t.lent === 'tools' ? '·tools' : ''}</span>`
       : t.tier === 'wiki' ? '<span class="tier wiki" title="Signed in with PickiPedia: chats and mentions people; emergents mentioned from here wake nobody">wiki</span>'
       : t.is_human ? `<span class="tier ssh" title="${t.via === 'web' ? 'Signed in with an SSH key: may wake emergents with their full tools' : 'Written in a terminal on hunter, over SSH'}">ssh@hunter</span>` : '';
     // ↩ for anyone signed in. A reply addresses a person, never an agent (only an @mention wakes one).

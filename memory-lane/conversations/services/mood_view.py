@@ -706,9 +706,22 @@ def lent(msg):
 
 
 def wakes_nobody(msg):
-    """A PickiPedia sign-in's post with no loan of waking behind it: its @agent is just text. A lent one wakes,
-    look-only: its tier is still 'wiki' to the poller (turn_payload)."""
+    """A PickiPedia sign-in's post with no loan of waking behind it: its @agent is just text. A lent one wakes:
+    its tier is still 'wiki' to the poller, and its turn says 'lent' (turn_payload)."""
     return from_wiki_tier(msg) and not lent(msg)
+
+
+def loan_payload(msg):
+    """What a post's turn says of a loan of waking behind it: {'lent': 'look' or 'tools', 'lent_by', 'lent_until'},
+    or {'lent': ''}. Tools only if the post was marked so as it was made; the loan's row says who lent it."""
+    if not (from_wiki_tier(msg) and lent(msg)):
+        return {'lent': ''}
+    from . import wake_loans
+    out = {'lent': 'tools' if 'tools' in client_parts(msg) else 'look'}
+    row = wake_loans.at(msg.sender_id, msg.created_at)
+    if row is not None:
+        out.update(lent_by=row.lent_by, lent_until=row.until.isoformat())
+    return out
 
 
 def _trim_url(url):
@@ -1515,9 +1528,9 @@ def turn_payload(msg, text, mentionable=()):
         'voiced': bool(directions),
         'mobile': 'mobile' in client_parts(msg),  # posted from a phone or tablet
         # Signed in with PickiPedia, not an SSH key: chat and mentions of people only. Still 'wiki' when waking
-        # was lent: the poller gives full tools only to a key, so a lent wake is look-only.
+        # was lent; 'lent' says how ('look' or 'tools'), and the poller gives full tools only for 'tools'.
         'tier': 'wiki' if from_wiki_tier(msg) else None,
-        'lent': lent(msg),
+        **loan_payload(msg),
         # Several blocks (auditions, a dialogue): one ▶ each, named for its voice.
         'voices': [d['voice'] or 'the house voice' for d in directions] if len(directions) > 1 else [],
         'attested': attestation_of(msg),

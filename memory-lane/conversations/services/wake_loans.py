@@ -1,15 +1,21 @@
 """Waking, lent to a PickiPedia sign-in for a day at most (Justin, #ops, 14 Dec 2026: "I'd like for core users to
-be able to temporarily bestow emergent-waking authority onto wiki users. Max of 24 hours.").
+be able to temporarily bestow emergent-waking authority onto wiki users. Max of 24 hours." Then: "I'd like to be
+able to lend tool-use as well.").
 
-Someone signed in with an SSH key lends it in any Mood with '/lend <name> [hours]' (24 if no hours are said, and
-never more), and takes it back with '/lend <name> off'. The command is posted as written, so the Mood shows who
-lent what to whom.
+Someone signed in with an SSH key lends it in any Mood:
+
+    /lend <name> [hours]          their @emergent wakes it, look-only
+    /lend <name> tools [hours]    their @emergent wakes it with its full tools, as the lender's own would
+    /lend <name> off              taken back
+
+24 hours if no hours are said, and never more. The command is posted as written, so the Mood shows who lent what
+to whom. A key holder lends what they have: their own mention already wakes an emergent with its tools.
 
 While it's lent, each post <name> makes from a PickiPedia sign-in is marked as it's made (its client_version gets
-'/lent', views_auth.web_client), and an @emergent in a marked post wakes that emergent as anyone's would. Look-only,
-always: the post is still tier 'wiki' to the poller, which gives full tools only to an SSH-key sign-in
-(mood_poller.signed_in_with_key). A post is judged by the moment it was made: one made under a loan still counts
-after the loan ends, and one made before it never does.
+'/lent', and '/tools' for a loan of tools; views_auth.web_client). A post is judged by the moment it was made: one
+made under a loan still counts after the loan ends, and one made before it never does. The post stays tier 'wiki';
+its turn says 'lent': 'look' or 'tools', and who lent it, and the poller gives full tools only for 'tools'
+(mood_poller.lent_tools) and tells the woken emergent whose loan it is.
 
 Rows are only added, as wake pins are: the newest for a person is in force, and the rest say when each loan ran.
 """
@@ -18,8 +24,9 @@ import re
 from datetime import timedelta
 
 LENT_FOR = timedelta(hours=24)  # the most a loan runs, and how long one runs if no hours are said
-FORM = '/lend <name> [hours, 24 at most], or /lend <name> off'
+FORM = '/lend <name> [tools] [hours, 24 at most], or /lend <name> off'
 _COMMAND = re.compile(r'^/lend(?:\s|$)', re.I)
+_OFF = ('off', 'back', 'end', 'stop', '0')
 
 
 class Refused(Exception):
@@ -27,28 +34,33 @@ class Refused(Exception):
 
 
 def parse(text):
-    """(name, hours or None for 'off') if `text` is a /lend command; None if it isn't one; Refused if it's one
-    that can't be."""
+    """(name, hours or None for 'off', tools) if `text` is a /lend command; None if it isn't one; Refused if it's
+    one that can't be."""
     if not _COMMAND.match(text or ''):
         return None
     words = text.split()[1:]
-    if not 1 <= len(words) <= 2:
+    if not 1 <= len(words) <= 3:
         raise Refused(FORM)
     name = words[0].lstrip('@').lower()
     if not re.fullmatch(r'[a-z0-9_.-]{1,64}', name):
         raise Refused(f'"{words[0]}" is no one\'s name here. {FORM}')
-    if len(words) == 1:
-        return name, LENT_FOR.total_seconds() / 3600
-    said = words[1].lower()
-    if said in ('off', 'back', 'end', 'stop', '0'):
-        return name, None
-    m = re.fullmatch(r'(\d+(?:\.\d+)?)\s*h?', said)
+    rest = [w.lower() for w in words[1:]]
+    if len(rest) == 1 and rest[0] in _OFF:
+        return name, None, False
+    tools = bool(rest) and rest[0] == 'tools'
+    if tools:
+        rest = rest[1:]
+    if len(rest) > 1:
+        raise Refused(FORM)
+    if not rest:
+        return name, LENT_FOR.total_seconds() / 3600, tools
+    m = re.fullmatch(r'(\d+(?:\.\d+)?)h?', rest[0])
     if not m or float(m.group(1)) <= 0:
-        raise Refused(f'"{words[1]}": hours, or off. {FORM}')
+        raise Refused(f'"{rest[0]}": hours, or off. {FORM}')
     hours = float(m.group(1))
     if hours > LENT_FOR.total_seconds() / 3600:
-        raise Refused(f'{words[1]} is more than a day: 24 hours at most.')
-    return name, hours
+        raise Refused(f'{rest[0]} is more than a day: 24 hours at most.')
+    return name, hours, tools
 
 
 def may_lend(device):
@@ -56,24 +68,30 @@ def may_lend(device):
     return device is not None and device.tier == 'key' and device.entity.is_biological_human
 
 
-def lend(person, by, hours, now=None):
-    """Lend waking to `person` (a name) for `hours`, or take it back (hours None). The new row."""
+def lend(person, by, hours, tools=False, now=None):
+    """Lend waking to `person` (a name) for `hours`, with tools or not; or take it back (hours None). The new row."""
     from django.utils import timezone
     from conversations.models import WakeLoan
     now = now or timezone.now()
     if hours is None:
         return WakeLoan.objects.create(person=person, lent_by=by, on=False, until=None)
     hours = min(float(hours), LENT_FOR.total_seconds() / 3600)
-    return WakeLoan.objects.create(person=person, lent_by=by, on=True, until=now + timedelta(hours=hours))
+    return WakeLoan.objects.create(person=person, lent_by=by, on=True, tools=bool(tools),
+                                   until=now + timedelta(hours=hours))
+
+
+def at(person, when):
+    """The loan `person` held at `when` (its row), or None."""
+    from conversations.models import WakeLoan
+    row = (WakeLoan.objects.filter(person=person, created_at__lte=when, created_at__gt=when - LENT_FOR)
+           .order_by('-created_at', '-id').first())
+    return row if row and row.on and row.until and row.until > when else None
 
 
 def lent(person, now=None):
     """The loan `person` holds now (its row), or None."""
     from django.utils import timezone
-    from conversations.models import WakeLoan
-    now = now or timezone.now()
-    row = WakeLoan.objects.filter(person=person, created_at__gt=now - LENT_FOR).order_by('-created_at', '-id').first()
-    return row if row and row.on and row.until and row.until > now else None
+    return at(person, now or timezone.now())
 
 
 def command(text, device, now=None):
@@ -85,13 +103,14 @@ def command(text, device, now=None):
         return None
     if not may_lend(device):
         raise Refused('only someone signed in with an SSH key lends waking')
-    name, hours = asked
+    name, hours, tools = asked
     who = ThinkingEntity.objects.filter(name=name).first()
     if who is None or not who.is_biological_human:
         raise Refused(f'no person here is called {name}: they sign in with PickiPedia once first')
     if name == device.entity_id:
         raise Refused('you wake emergents already')
-    row = lend(name, device.entity_id, hours, now=now)
+    row = lend(name, device.entity_id, hours, tools=tools, now=now)
     if not row.on:
         return f'{name} no longer wakes emergents from a PickiPedia sign-in'
-    return f'{name} may wake emergents, look-only, until {row.until:%d %b %H:%M}Z'
+    how = 'with their full tools' if row.tools else 'look-only'
+    return f'{name} may wake emergents, {how}, until {row.until:%d %b %H:%M}Z'

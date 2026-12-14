@@ -17,6 +17,7 @@ class Migration(migrations.Migration):
                 ('person', models.CharField(max_length=64)),
                 ('lent_by', models.CharField(max_length=64)),
                 ('on', models.BooleanField()),
+                ('tools', models.BooleanField(default=False)),
                 ('until', models.DateTimeField(blank=True, null=True)),
                 ('created_at', models.DateTimeField(auto_now_add=True, db_index=True)),
             ],

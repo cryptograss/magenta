@@ -2070,14 +2070,15 @@ class WakePin(models.Model):
 class WakeLoan(models.Model):
     """
     Waking lent to a person who signs in with PickiPedia: from `created_at` until `until`, what they post from a
-    PickiPedia sign-in wakes an @emergent, look-only, as an SSH-key sign-in's mention would (services/wake_loans.py;
-    Justin, #ops, 14 Dec 2026: a day at most). `lent_by` signed in with an SSH key. Rows are only added: the newest
-    for a person is in force; `on` False takes a loan back.
+    PickiPedia sign-in wakes an @emergent as an SSH-key sign-in's mention would -- look-only, or with its full tools
+    if `tools` (services/wake_loans.py; Justin, #ops, 14 Dec 2026: a day at most, and tools too). `lent_by` signed
+    in with an SSH key. Rows are only added: the newest for a person is in force; `on` False takes a loan back.
     """
 
     person = models.CharField(max_length=64)
     lent_by = models.CharField(max_length=64)
     on = models.BooleanField()
+    tools = models.BooleanField(default=False)
     until = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
