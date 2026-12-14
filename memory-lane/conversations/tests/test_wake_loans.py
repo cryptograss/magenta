@@ -135,8 +135,11 @@ class LendTest(TestCase):
         self.assertFalse(mood_poller.signed_in_with_key(turn))  # still not a key
         self.assertTrue(mood_poller.lent_tools(turn))
         poller = mood_poller.MoodPoller.__new__(mood_poller.MoodPoller)
-        poller.full_tools_for = ()
+        poller.full_tools_for = ('justin',)
         self.assertTrue(poller.trusted(turn))
+        # A PickiPedia sign-in's tools come from a loan of them, never from its name (re's review):
+        self.assertFalse(poller.trusted({**turn, 'sender': 'justin', 'lent': 'look'}))
+        self.assertTrue(poller.trusted({**turn, 'sender': 'justin', 'lent': 'tools'}))
         self.assertFalse(poller.trusted({**turn, 'lent': 'look'}))
         self.assertFalse(poller.trusted({**turn, 'lent': ''}))
 

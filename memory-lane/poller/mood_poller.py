@@ -2194,8 +2194,14 @@ class MoodPoller:
         tools (justin, 2026-10-15: "you can wake an agent with tools, but only
         if you yourself have tools"), so a chain started by a trusted person
         keeps its tools. A PickiPedia sign-in, an agent woken look-only, or a
-        terminal session's turn wakes it look-only."""
-        if turn['sender'] in self.full_tools_for or signed_in_with_key(turn) or lent_tools(turn):
+        terminal session's turn wakes it look-only. A PickiPedia sign-in does so
+        even when its name is in full_tools_for (re): its tools come only from a
+        loan of them, said so as it was posted ('/lend <name> tools'; memory-lane
+        services/wake_loans.py), never from the name, which is only as safe as
+        the sign-in behind it."""
+        if turn.get('tier') == 'wiki':
+            return lent_tools(turn)
+        if turn['sender'] in self.full_tools_for or signed_in_with_key(turn):
             return True
         return not turn.get('is_human', True) and turn.get('full_tools') is True
 
