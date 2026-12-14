@@ -358,8 +358,21 @@ def pickipedia_page(url):
     return (title, section) if title else None
 
 
+# Our servers' names under cryptograss.live, which lapsed on 13 Dec 2026: magenta, hunter, maybelle, delivery-kid and
+# the names under them. Each is the same name under pickipedia.xyz now, and an old link in the record is drawn to the
+# new one, so a click reaches us whoever holds the old domain (Justin, #ops, 14 Dec 2026). The words stay as written;
+# only where the link goes moves. The apex (cryptograss.live's own site) and pickipedia.cryptograss.live are left.
+_MOVED = re.compile(r'^https?://((?:[\w-]+\.)*(?:magenta|hunter|maybelle|delivery-kid))\.cryptograss\.live(?=[:/?#]|$)',
+                    re.I)
+
+
+def moved(url):
+    """`url`, with an old cryptograss.live name of one of our servers moved to its pickipedia.xyz name."""
+    return _MOVED.sub(lambda m: f'https://{m.group(1)}.pickipedia.xyz', url, count=1)
+
+
 def _image(match):
-    alt, url = match.group(1), match.group(2)
+    alt, url = match.group(1), moved(match.group(2))
     if _ours(url):
         # A picture stored here is shown small and opened larger, neither of them the whole file:
         # SHOWN_KB in the thread, LARGE_KB in the lightbox, the stored bytes behind "full size"
@@ -783,7 +796,7 @@ def own_clip_card(clip, url):
         return None
     still = f' data-still="{found.still.url}"' if found.still else ''
     caption = html.escape(found.caption, quote=True)
-    return (f'<a class="yarn own" href="{url}" data-yarn="{clip}" data-kept="{found.media.url}"{still} '
+    return (f'<a class="yarn own" href="{moved(url)}" data-yarn="{clip}" data-kept="{found.media.url}"{still} '
             f'data-own="1" title="{caption}">▶ {caption or "clip"}</a>')
 
 
@@ -905,7 +918,7 @@ def _link_url(match):
         title, section = page
         label = html.escape(title + (f' § {section}' if section else ''), quote=False)
         return f'<a class="wikilink" href="{url}"{_OUT}>{label}</a>{tail}'
-    return f'<a href="{url}"{_OUT}>{url}</a>{tail}'
+    return f'<a href="{moved(url)}"{_OUT}>{url}</a>{tail}'
 
 
 def plain_links(text):
@@ -919,7 +932,7 @@ def plain_links(text):
         url, _ = _trim_url(match.group(1))
         if url in found or urlparse(url).hostname in OWN_HOSTS:
             continue
-        if _link_url(match).startswith(f'<a href="{url}"'):
+        if _link_url(match).startswith(f'<a href="{moved(url)}"'):
             found.append(url)
     return found
 
@@ -976,8 +989,8 @@ def _inline(text, mentionable=()):
     text = _IMAGE.sub(lambda m: stash(_image(m)), text)
     text = _WIKILINK.sub(lambda m: stash(_wikilink(m)), text)
     text = _AUDIO.sub(lambda m: stash(f'<span class="memo">{m.group(1)}</span>'
-                                      f'<audio controls preload="none" src="{m.group(2)}" title="{m.group(1)}"></audio>'), text)
-    text = _MD_LINK.sub(lambda m: stash(f'<a href="{m.group(2)}"{_OUT}>{m.group(1)}</a>'), text)
+                                      f'<audio controls preload="none" src="{moved(m.group(2))}" title="{m.group(1)}"></audio>'), text)
+    text = _MD_LINK.sub(lambda m: stash(f'<a href="{moved(m.group(2))}"{_OUT}>{m.group(1)}</a>'), text)
     text = _URL.sub(lambda m: stash(_link_url(m)), text)
     text = _CANDIDATE.sub(lambda m: stash(link) if (link := _candidate_link(m)) else m.group(0), text)
     text = _HASH.sub(lambda m: stash(_hash_link(m)), text)
