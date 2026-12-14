@@ -44,6 +44,7 @@ from collections import defaultdict
 from datetime import timedelta
 
 from conversations.models import FaceLook, FaceName, Media, Message, Mood, ThinkingEntity
+from conversations.services.embeds import GATEWAY
 from conversations.services.mood_view import (addressed_in, from_wiki_tier, how_payload, pickipedia_url, prose,
                                                snippet_of)
 
@@ -342,7 +343,7 @@ def picture_scan(limit=PICTURES):
 RELEASES = 12
 RELEASES_KEPT = 3600  # seconds: a net; releases_changed rebuilds at once
 RELEASES_MISS = 60
-RELEASE_GATEWAY = 'https://ipfs.delivery-kid.cryptograss.live/ipfs'
+RELEASE_GATEWAY = f'{GATEWAY}/ipfs'
 NOT_NEWS = {'track'}
 
 

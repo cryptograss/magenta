@@ -34,7 +34,7 @@ _BY = ("font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.74em; lett
 
 def magenta_url():
     from django.conf import settings
-    return getattr(settings, 'MAGENTA_URL', 'https://magenta.cryptograss.live').rstrip('/')
+    return getattr(settings, 'MAGENTA_URL', 'https://magenta.pickipedia.xyz').rstrip('/')
 
 
 def plain(text):

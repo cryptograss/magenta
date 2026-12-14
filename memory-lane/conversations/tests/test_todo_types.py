@@ -21,7 +21,7 @@ class TypeTest(TestCase):
             self.assertEqual(tt.type_of({'kind': kind}), want, kind)
 
     def test_no_kind_but_a_branch_page_is_a_merge(self):
-        self.assertEqual(tt.type_of({'link': 'https://magenta.cryptograss.live/ramp/magenta/magent/foo/'}), 'merge')
+        self.assertEqual(tt.type_of({'link': 'https://magenta.pickipedia.xyz/ramp/magenta/magent/foo/'}), 'merge')
         self.assertEqual(tt.type_of({'link': 'https://example.com/'}), 'work')
 
     def test_summary_counts_open_per_type(self):
@@ -44,8 +44,8 @@ class SaidTest(TestCase):
 
     def test_a_message_link_is_where_it_came_from(self):
         self.assertEqual(self.said(f'#m-{self.UUID}'), f'/messages/{self.UUID}')
-        self.assertEqual(self.said(f'https://magenta.cryptograss.live/moods/interfaces/#m-{self.UUID}'),
-                         f'https://magenta.cryptograss.live/moods/interfaces/#m-{self.UUID}')
+        self.assertEqual(self.said(f'https://magenta.pickipedia.xyz/moods/interfaces/#m-{self.UUID}'),
+                         f'https://magenta.pickipedia.xyz/moods/interfaces/#m-{self.UUID}')
         self.assertEqual(self.said(f'/moods/interfaces/#m-{self.UUID}'), f'/moods/interfaces/#m-{self.UUID}')
 
     def test_an_id_on_its_own_or_cut_short_is_read_too(self):

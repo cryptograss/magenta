@@ -17,13 +17,13 @@ import uuid
 from django.core.cache import cache
 
 SERVERS = [
-    {'name': 'hunter', 'check': ('tcp', 'hunter.cryptograss.live', 443), 'moods': '*',
+    {'name': 'hunter', 'check': ('tcp', 'hunter.pickipedia.xyz', 443), 'moods': '*',
      'about': 'the containers: people, Moods, the runners', 'page': 'Cryptograss:Hunter'},
     {'name': 'maybelle', 'check': ('self',), 'moods': '*',
      'about': 'the record (memory-lane), the memory server, the wiki builds', 'page': 'Cryptograss:Maybelle'},
     # Every server's redeploys are told in every Mood (Justin, 2026-10-05): a
     # list of slugs here would tell only those Moods, by any name they've had.
-    {'name': 'delivery-kid', 'check': ('http', 'https://delivery-kid.cryptograss.live/health'),
+    {'name': 'delivery-kid', 'check': ('http', 'https://delivery-kid.pickipedia.xyz/health'),
      'moods': '*', 'about': 'pinning and delivery', 'page': 'Cryptograss:Delivery-kid'},
     {'name': 'pickipedia', 'check': ('http', 'https://pickipedia.xyz/api.php?action=query&meta=siteinfo&format=json'),
      'moods': '*', 'about': 'the wiki', 'page': ''},  # it is the wiki: its front page

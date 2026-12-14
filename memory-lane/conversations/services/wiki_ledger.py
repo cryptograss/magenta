@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 import yaml
 from django.core.cache import cache
 
-MAGENTA = 'https://magenta.cryptograss.live'
+MAGENTA = 'https://magenta.pickipedia.xyz'
 LOOK_EVERY = 30       # seconds between looks at what's new
 OVERLAP = timedelta(minutes=2)  # each look starts this much before the last one ended
 SWEEP_EVERY = 86400   # seconds between looks at every month

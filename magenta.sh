@@ -29,7 +29,7 @@ Connect to a container and drop into a tmux + Claude Code session.
 
 TARGETS:
   local                 Local Docker container (default). SSH to localhost:2222.
-  hunter                Hunter VPS. SSH via sshrouter@hunter.cryptograss.live;
+  hunter                Hunter VPS. SSH via sshrouter@hunter.pickipedia.xyz;
                         the route-ssh script routes to your container by SSH key.
 
 MODES (mutually exclusive; last one on the line wins):
@@ -262,14 +262,14 @@ case "${1:-}" in
             esac
         done
         [ -n "$RECOVERY_ROUTE" ] && RECOVERY_WORDS+=("$RECOVERY_ROUTE")
-        exec ssh -t "recovery@${MAGENTA_RECOVERY_HOST:-hunter.cryptograss.live}" "${RECOVERY_WORDS[@]}"
+        exec ssh -t "recovery@${MAGENTA_RECOVERY_HOST:-hunter.pickipedia.xyz}" "${RECOVERY_WORDS[@]}"
         ;;
     rescue-disk)
         shift
         # The recovery login's one other word: no tmux, no agent, so it works
         # when hunter's disk is full (17 Nov 2026). hunter-rescue-disk there.
         [ $# -eq 0 ] || { echo "Usage: magenta.sh rescue-disk"; exit 1; }
-        exec ssh "recovery@${MAGENTA_RECOVERY_HOST:-hunter.cryptograss.live}" rescue-disk
+        exec ssh "recovery@${MAGENTA_RECOVERY_HOST:-hunter.pickipedia.xyz}" rescue-disk
         ;;
     AZ5|az5)
         shift
@@ -362,10 +362,10 @@ case "$TARGET" in
         HOST_KEY_ID="[localhost]:2222"
         ;;
     hunter)
-        SSH_HOST="hunter.cryptograss.live"
+        SSH_HOST="hunter.pickipedia.xyz"
         SSH_PORT="22"
         SSH_USER="sshrouter"
-        HOST_KEY_ID="hunter.cryptograss.live"
+        HOST_KEY_ID="hunter.pickipedia.xyz"
         ;;
     *)
         echo "Error: unknown target '$TARGET'"

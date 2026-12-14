@@ -95,7 +95,7 @@ class WikiUploadTest(TestCase):
         self.assertIn('[[User:JMyles]]', sent['data']['comment'])  # the file's history says for whom
         text = sent['data']['text']
         self.assertIn('Saturday night, the porch', text)
-        self.assertIn(f'https://magenta.cryptograss.live/moods/general/#m-{self.message.id}', text)
+        self.assertIn(f'https://magenta.pickipedia.xyz/moods/general/#m-{self.message.id}', text)
         self.assertIn('Author: [[User:JMyles|JMyles]], who shared it in magenta.', text)
         self.assertIn('Put on PickiPedia from magenta by [[User:JMyles|JMyles]].', text)
         self.assertIn('CC0', text)

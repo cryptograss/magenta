@@ -182,7 +182,7 @@ def send(media, wanted, description, license, device, mood, message_id, http=Non
         raise UploadError(f'PickiPedia already has a File:{name}: choose another name', status=409)
     if author == name_here:
         media_service.relicense(media, license, name_here)
-    link = 'https://magenta.cryptograss.live' + place_of(mood.slug, str(message_id or ''))
+    link = 'https://magenta.pickipedia.xyz' + place_of(mood.slug, str(message_id or ''))
     said = wiki.upload(name, bytes(media.data), media.mime,
                        page_text(description, media.license, link, author=author, depicts=faces.people_in(media),
                                  sent_by=wiki_name),

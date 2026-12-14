@@ -3533,7 +3533,7 @@
   function moodFolder(m) {
     let root = m;
     for (let n = 0; root && root.thread_of && n < 50; n++) root = moods.find(x => x.slug === root.thread_of) || { slug: root.thread_of };
-    return `https://folders.hunter.cryptograss.live/${encodeURIComponent((root || m).slug)}/`;
+    return `https://folders.hunter.pickipedia.xyz/${encodeURIComponent((root || m).slug)}/`;
   }
 
   function threadLine(m) {

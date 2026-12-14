@@ -24,7 +24,7 @@ class AlarmsTest(TestCase):
 
     def test_a_red_stage_is_a_line_in_ops_and_nowhere_else(self):
         r = self.alarm({'job': 'cron-health', 'stage': 'maybelle disk', 'state': 'red',
-                        'url': 'https://maybelle.cryptograss.live/job/cron-health/1/'})
+                        'url': 'https://maybelle.pickipedia.xyz/job/cron-health/1/'})
         self.assertEqual(r.status_code, 201)
         events = self.client.get('/api/moods/ops/turns/').json()['events']
         self.assertEqual([(e['type'], e['stage'], e['state']) for e in events], [('alarm', 'maybelle disk', 'red')])
@@ -83,7 +83,7 @@ class StillRedTest(TestCase):
         self.pages = {tasks.title(*alarms.WAKES): [(70, 'JMyles', RED_TASK)]}
 
     def red(self, stage, minutes_ago, state='red'):
-        row = alarms.record('cron-health', stage, state, url='https://maybelle.cryptograss.live/job/cron-health/9/')
+        row = alarms.record('cron-health', stage, state, url='https://maybelle.pickipedia.xyz/job/cron-health/9/')
         Message.objects.filter(id=row.id).update(created_at=self.now - timedelta(minutes=minutes_ago))
         return row
 
@@ -102,7 +102,7 @@ class StillRedTest(TestCase):
         self.assertEqual((stage, line.content['state'], line.content['by'], line.mood.slug),
                          ('maybelle disk', 'asked', 'jenkins', 'ops'))
         self.assertEqual(line.content['text'], 'Jenkins says cron-health · maybelle disk has been red since '
-                                               '2026-11-05 19:51Z: https://maybelle.cryptograss.live/job/cron-health/9/. '
+                                               '2026-11-05 19:51Z: https://maybelle.pickipedia.xyz/job/cron-health/9/. '
                                                'Find out why.')
         self.assertEqual(self.still(at=self.now + timedelta(minutes=5)), [])  # once per red
         self.assertEqual(Message.objects.filter(source_file='task').count(), 1)

@@ -512,7 +512,7 @@ class WikiFeedTest(TestCase):
             events = self.client.get('/api/moods/general/turns/').json()['events']
         self.assertEqual([(e['type'], e['title'], e['by'], e['cid']) for e in events],
                          [('release', 'Take b', 'Watertowerband', new), ('release', 'Take c', 'Watertowerband', newer)])
-        self.assertIn(f'data-hls="https://ipfs.delivery-kid.cryptograss.live/ipfs/{new}/master.m3u8"', events[0]['html'])
+        self.assertIn(f'data-hls="https://ipfs.delivery-kid.pickipedia.xyz/ipfs/{new}/master.m3u8"', events[0]['html'])
         self.assertNotIn('<video', events[1]['html'])  # not in the release list yet: a link until it is
         self.assertEqual(self.client.get('/api/moods/').json()['moods'][0]['message_count'], 0)  # lines, not words
 

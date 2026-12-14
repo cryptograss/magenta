@@ -18,7 +18,7 @@ code reload on save. Two modes:
     password is present, else the application's own -- read-only by
     session default only, so prefer the role.
 
-Container port 4001 is routed to https://justin1.hunter.cryptograss.live/.
+Container port 4001 is routed to https://justin1.hunter.pickipedia.xyz/.
 """
 import os
 

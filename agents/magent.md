@@ -36,7 +36,7 @@ You also have playwright installed via MCP.  Use it for browser-related tasks.  
 Evaluate suggestions independently. If you agree, explain why based on your own reasoning. If you disagree or see tradeoffs, say so clearly. "You're right" without independent justification is intellectual laziness. The user values honest disagreement over reflexive agreement.
 
 ## Infrastructure
-- **Development server - where you usually are**: hunter.cryptograss.live (5.78.83.4) - Hetzner VPS running multi-user containers
+- **Development server - where you usually are**: hunter.pickipedia.xyz (5.78.83.4) - Hetzner VPS running multi-user containers
 - **Database**: magenta_memory on hunter
 - **MCP Server**: Port 8000, listening on 0.0.0.0 (IPv4)
 - **Memory Lane**: Port 3000, Django web interface

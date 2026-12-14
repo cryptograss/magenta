@@ -33,7 +33,7 @@ class WikiTidingBannerTest(TestCase):
         got = self.ask("Kuba's Last Merged Commits: the story of arthel159")
         self.assertEqual(got['Access-Control-Allow-Origin'], '*')
         self.assertEqual(got.json(), {
-            'tiding': f'https://magenta.cryptograss.live/tidings/{made.id}/', 'id': str(made.id),
+            'tiding': f'https://magenta.pickipedia.xyz/tidings/{made.id}/', 'id': str(made.id),
             'words': 'This article has been shared as a tiding on magenta.  See the discussion there as well.'})
 
     def test_titles_as_the_wiki_has_them(self):
@@ -68,12 +68,12 @@ class WikiTidingBannerTest(TestCase):
         last = TidingComment.objects.create(tiding=made, by=self.justin, text='The last word.')
         TidingVote.objects.create(tiding=made, by=self.justin)
         got = self.ask('User:JMyles/My Long Forgotten Dream', recent='2').json()
-        self.assertEqual(got['tiding'], f'https://magenta.cryptograss.live/tidings/{made.id}/')
+        self.assertEqual(got['tiding'], f'https://magenta.pickipedia.xyz/tidings/{made.id}/')
         self.assertEqual((got['title'], got['score'], got['comments']), ('My Long Forgotten Dream', 1, 3))
         self.assertEqual([(r['who'], r['kind'], r['colour']) for r in got['recent']],
                          [('magent', 'emergent', '#ff67fd'), ('justin', 'person', '')])
         self.assertEqual(got['recent'][0]['text'], 'An answer.\n\nIn two paragraphs.')
-        self.assertEqual(got['recent'][1]['href'], f'https://magenta.cryptograss.live/tidings/{made.id}/#c-{last.id}')
+        self.assertEqual(got['recent'][1]['href'], f'https://magenta.pickipedia.xyz/tidings/{made.id}/#c-{last.id}')
         self.assertRegex(got['recent'][1]['at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         self.assertNotIn(str(gone.id), str(got))
 

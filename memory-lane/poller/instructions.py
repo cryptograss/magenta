@@ -114,7 +114,7 @@ DEGRADED = Path(__file__).with_name('instructions_degraded.md')
 COMMENTS = re.compile(r'<!--.*?-->', re.S)
 STATE = '~/.local/state/magenta'
 CACHE_FILE = 'instructions-cache.json'
-MAGENTA = 'https://memory-lane.maybelle.cryptograss.live'  # where bundles are recorded
+MAGENTA = 'https://memory-lane.maybelle.pickipedia.xyz'  # where bundles are recorded
 # How a revision becomes its part of a bundle, named in each record: a rebuild applies the one its record names.
 TRANSFORM = ('layer_body: the wikitext less <!-- comments -->, {{verified|X}} as [✓ verified: X] and '
              '{{source|X}} as [✓ source: X], stripped')

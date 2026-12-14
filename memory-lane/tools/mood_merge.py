@@ -38,7 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_BASE = 'https://magenta.cryptograss.live'
+DEFAULT_BASE = 'https://magenta.pickipedia.xyz'
 SOURCE = 'https://github.com/cryptograss/{}.git'   # where the commits are read from, until the flip
 # Fixed here, never taken from a server: githouse checks merge orders in this namespace only.
 NAMESPACE = 'magenta-merge'

@@ -74,7 +74,7 @@ class TidingLinksTest(TestCase):
 
     def test_only_a_message_with_a_link_and_only_signed_in(self):
         plain = self.say(self.justin, 'no link here, just `https://in.code/` and a picture ![image](/moods/media/'
-                         + 'a' * 64 + '.png) and https://magenta.cryptograss.live/messages/x')
+                         + 'a' * 64 + '.png) and https://magenta.pickipedia.xyz/messages/x')
         self.assertEqual(self.promote(self.client_for(self.justin), plain).status_code, 400)
         linked = self.say(self.justin, 'https://example.org/')
         self.assertEqual(self.promote(Client(), linked).status_code, 401)

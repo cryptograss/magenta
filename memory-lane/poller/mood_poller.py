@@ -76,7 +76,7 @@ except ImportError:  # run as a script from poller/
 
 logger = logging.getLogger('mood_poller')
 
-DEFAULT_BASE = 'https://memory-lane.maybelle.cryptograss.live'
+DEFAULT_BASE = 'https://memory-lane.maybelle.pickipedia.xyz'
 SILENT = '<silent/>'
 # A silent reply, with or without a reason: <silent/> or <silent>why</silent>; and a reaction instead of a
 # reply, <react emoji="🎻" to="re"/> (memory-lane services/reactions.py), which says nothing either; nor does a

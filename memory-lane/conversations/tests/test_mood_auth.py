@@ -119,7 +119,7 @@ class MoodAuthTest(TestCase):
 
     def test_a_signature_made_for_another_server_is_refused(self):
         # What a server relaying a production challenge would hold.
-        self.assertEqual(self.enroll(origin='https://justin1.hunter.cryptograss.live').status_code, 403)
+        self.assertEqual(self.enroll(origin='https://justin1.hunter.pickipedia.xyz').status_code, 403)
 
     def test_a_bare_challenge_signature_is_refused(self):
         challenge = self.client.get('/api/auth/challenge/').json()['challenge']

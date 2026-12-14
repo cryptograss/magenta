@@ -327,7 +327,7 @@ class BranchTestsTest(TestCase):
     @staticmethod
     def build(number, repo, commit, result=None, building=False):
         return {'number': number, 'result': result, 'building': building,
-                'url': f'https://maybelle.cryptograss.live/job/branch-tests/{number}/',
+                'url': f'https://maybelle.pickipedia.xyz/job/branch-tests/{number}/',
                 'actions': [{}, {'parameters': [{'name': 'REPO', 'value': repo}, {'name': 'BRANCH', 'value': 're/x'},
                                                 {'name': 'COMMIT', 'value': commit}]}]}
 
@@ -338,7 +338,7 @@ class BranchTestsTest(TestCase):
                               self.build(0, 'arthel', 'c' * 40, 'NOT_BUILT')])
         self.assertEqual(found[('magenta', 'a' * 40)]['state'], 'testing')
         self.assertEqual(found[('maybelle-config', 'b' * 40)],
-                         {'state': 'passed', 'number': 1, 'url': 'https://maybelle.cryptograss.live/job/branch-tests/1/'})
+                         {'state': 'passed', 'number': 1, 'url': 'https://maybelle.pickipedia.xyz/job/branch-tests/1/'})
         self.assertEqual(found[('arthel', 'c' * 40)]['state'], 'no ci/test')
 
     def test_kept_a_while_and_jenkins_down_is_no_runs(self):

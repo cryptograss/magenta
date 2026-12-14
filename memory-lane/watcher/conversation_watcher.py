@@ -76,7 +76,7 @@ class ConversationWatcher(FileSystemEventHandler):
         Args:
             watch_dir: Directory to watch (e.g., /project-logs/justin/)
             era: Era instance to import into (can be None if using remote mode)
-            remote_endpoint: Optional URL to POST lines to (e.g., https://memory-lane.maybelle.cryptograss.live/api/ingest/)
+            remote_endpoint: Optional URL to POST lines to (e.g., https://memory-lane.maybelle.pickipedia.xyz/api/ingest/)
             batch_size: Number of lines to batch before sending (for remote mode)
             batch_interval: Max seconds to wait before flushing batch
         """
@@ -439,7 +439,7 @@ def main():
     """Run the watcher service."""
     # Configuration
     WATCH_DIR = os.getenv('CLAUDE_LOGS_DIR', '/home/magent/.claude/project-logs')
-    REMOTE_ENDPOINT = os.getenv('WATCHER_REMOTE_ENDPOINT', '')  # e.g., https://memory-lane.maybelle.cryptograss.live/api/ingest/
+    REMOTE_ENDPOINT = os.getenv('WATCHER_REMOTE_ENDPOINT', '')  # e.g., https://memory-lane.maybelle.pickipedia.xyz/api/ingest/
 
     # Support for multi-user directories
     # If WATCH_DIR contains multiple colon-separated paths, watch all of them

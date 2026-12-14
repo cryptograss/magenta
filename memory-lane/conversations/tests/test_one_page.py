@@ -66,6 +66,6 @@ class MoodFolderLinkTest(TestCase):
         from pathlib import Path
         page = (Path(__file__).resolve().parents[1] / 'templates' / 'conversations' / 'moods.html').read_text()
         self.assertIn('function moodFolder(m)', page)
-        self.assertIn('https://folders.hunter.cryptograss.live/', page)
+        self.assertIn('https://folders.hunter.pickipedia.xyz/', page)
         self.assertIn('href="${moodFolder(m)}"', page)
         self.assertIn('root.thread_of', page)
