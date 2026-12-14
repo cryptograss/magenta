@@ -221,7 +221,7 @@ def charts(n):
         (f"${t['usd']:,.0f}", 'at list prices'),
     ])]
     out.append(bars('Messages, by Mood', [
-        (f"[https://magenta.cryptograss.live/moods/{slug}/ #{slug}]", m['messages'], f"{m['messages']:,}",
+        (f"[{_magenta()}/moods/{slug}/ #{slug}]", m['messages'], f"{m['messages']:,}",
          f"#{slug}: {many(m['messages'], 'message')}; most active {', '.join(m['most_active'])}")
         for slug, m in n['moods'].items()]))
     out.append(bars('Words, by person', [
@@ -267,3 +267,9 @@ def wikitext(n):
                      f"{', '.join(m['most_active'])}")
     lines.append('|}')
     return '\n'.join(lines)
+
+
+def _magenta():
+    """magenta's public address, as people reach it (settings.MAGENTA_PUBLIC_URL)."""
+    from django.conf import settings
+    return getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.pickipedia.xyz').rstrip('/')
