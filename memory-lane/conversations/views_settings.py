@@ -578,7 +578,7 @@ def api_usage(request):
 def api_day(request, day):
     """A day on magenta in numbers (services/day_report.py): who spoke and how much, voice memos, wakes and who
     prompted them, tokens by model, each Mood's messages and most active. `day` is YYYY-MM-DD in America/New_York,
-    or "yesterday". With "wikitext": the numbers as the day page's tables, under it. A finished day is kept an hour."""
+    or "yesterday". With "charts" and "wikitext": the numbers as the day page's charts and tables. A finished day is kept an hour."""
     from django.core.cache import cache
     from .services import day_report
     try:
@@ -590,6 +590,7 @@ def api_day(request, day):
     if found is None:
         found = day_report.numbers(when)
         found['wikitext'] = day_report.wikitext(found)
+        found['charts'] = day_report.charts(found)
         if when <= day_report.yesterday():
             cache.set(key, found, 3600)
     return JsonResponse(found)
