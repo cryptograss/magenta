@@ -237,14 +237,28 @@ def _clean_tags(tags):
     return out[:8]
 
 
+def wiki_named(url, http=None):
+    """What a PickiPedia page calls itself, as the wiki's card of it says: a post's headline, any other page's
+    name without its namespace ('User:JMyles/How to Fight…' -> 'How to Fight…', 'Song:August' -> 'August').
+    None if the wiki doesn't answer."""
+    from . import unfurl
+    try:
+        card = unfurl.card(url, http)
+    except Exception:  # noqa: BLE001 -- no answer: the page's name will do
+        card = None
+    return ' '.join(str((card or {}).get('title') or '').split())[:MAX_TITLE] or None
+
+
 def title_for(url, http=None):
     """The page's own title, as its preview card reads it; its address, shortened, if it gives none.
-    A PickiPedia page is titled as the wiki titles it."""
+    A PickiPedia page is titled as it titles itself, with no namespace before it (Justin, #interfaces, 15 Dec
+    2026: "I still see 'User:' in the listings ... only the headline"); by its name if the wiki doesn't answer."""
     from . import unfurl
     from .mood_view import pickipedia_page
     page = pickipedia_page(url)
     if page:
-        return (f'{page[0]} § {page[1]}' if page[1] else page[0])[:MAX_TITLE]
+        named = wiki_named(url, http) or page[0]
+        return (f'{named} § {page[1]}' if page[1] else named)[:MAX_TITLE]
     try:
         card = unfurl.card(url, http) if unfurl.public(urlsplit(url).hostname or '') else None
     except Exception:  # noqa: BLE001 -- a page that won't say: its address will do
@@ -339,6 +353,30 @@ def follow_move(old, new):
     if followed:
         _changed()
     return followed
+
+
+def headline_wiki_tidings(http=None):
+    """Tidings of PickiPedia pages, titled by the page's name before title_for asked the wiki what the page calls
+    itself ("User:JMyles/How to Fight Vagueposting…"): each takes the name the page gives itself now, its section
+    kept. A title someone gave it is left as it is. The front page's look calls it; each page's card is kept a
+    day (unfurl.card). How many were retitled."""
+    from conversations.models import Tiding
+    retitled = 0
+    for tiding in Tiding.objects.filter(url__contains='/wiki/', work__isnull=True):
+        page = page_of(tiding)
+        own = wiki_page(tiding.title or '') or ''
+        if not page or not (own == page or own.startswith(page + ' § ')):
+            continue
+        named = wiki_named(wiki_url(page), http)
+        if not named or named == page:
+            continue
+        title = (named + own[len(page):])[:MAX_TITLE]
+        if title != tiding.title:
+            Tiding.objects.filter(pk=tiding.pk).update(title=title)
+            retitled += 1
+    if retitled:
+        _changed()
+    return retitled
 
 
 def on_wiki(title):
