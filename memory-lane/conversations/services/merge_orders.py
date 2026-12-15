@@ -166,6 +166,30 @@ def _no_base(held, repo, branch, number, into):
     return f'{work} is to merge into {into}, and githouse has no {repo}:{into}'
 
 
+def _no_branch(held, repo, branch):
+    """Why there's no such branch to merge, by where githouse keeps its name: merged, closed, or never pushed.
+    Justin, #rabbithole, 15 Dec: "githouse has no rabbithole:magent/deliveries-tidy: its author pushes it", pressed
+    just after he merged the branch built on it. githouse had it, merged, and there was nothing left to push."""
+    from .githouse import _git, _sha
+    merged = _sha(held, f'refs/merged/{branch}')
+    if merged:
+        said = f'{repo}:{branch} ({merged[:8]}) has merged already'
+        into = DEPLOYS_FROM.get(repo) or next((b for b in ('production', 'main', 'master')
+                                               if _sha(held, f'refs/heads/{b}')), '')
+        # The commit on the target's own line that brought it in: its own merge, or the merge of what was built on it.
+        # (git gives nothing for --first-parent with --ancestry-path together: the line, then which of it descend.)
+        span = f'{merged}..refs/heads/{into}'
+        after = set(_git(held, 'rev-list', '--ancestry-path', span).split()) if into else set()
+        line = [c for c in _git(held, 'rev-list', '--first-parent', span).split() if c in after]
+        subject = _git(held, 'log', '-1', '--format=%s', line[-1]).strip() if line else ''
+        return f'{said}: it came into {into} with "{subject}"' if subject else said
+    if _sha(held, f'refs/closed/{branch}'):
+        return (f'{repo}:{branch} was closed without merging. A name is used once: its author pushes it again '
+                'under a new one, then that can merge.')
+    return (f'githouse has no {repo}:{branch}: its author pushes it to githouse (the hunter remote), '
+            'then it can merge here')
+
+
 def preview(repo, branch='', number=None):
     """What merging this work would bring, from githouse's copy: {'repo', 'branch', 'commit', 'into', 'tip',
     'log', 'stat'}. The commit is the branch's head here, or its pull request's head (a branch pushed only to
@@ -197,8 +221,7 @@ def preview(repo, branch='', number=None):
             number, base = int(card['number']), card.get('base', '')
     commit = _sha(held, f'refs/heads/{branch}') or (_sha(held, f'refs/pull/{int(number)}/head') if number else None)
     if not commit:
-        raise Invalid(f'githouse has no {repo}:{branch}: its author pushes it to githouse (the hunter remote), '
-                      'then it can merge here')
+        raise Invalid(_no_branch(held, repo, branch))
     into = base or DEPLOYS_FROM.get(repo) or next((b for b in ('production', 'main', 'master')
                                                    if _sha(held, f'refs/heads/{b}')), '')
     tip = _sha(held, f'refs/heads/{into}') if into else None

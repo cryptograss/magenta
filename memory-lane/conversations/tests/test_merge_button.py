@@ -201,6 +201,32 @@ class MergeButtonTest(TestCase):
         self.assertEqual(said, 'magenta#8 is built on re/under, which has merged since, so there is nothing to merge it '
                                'into. Its author rebases it onto main and points its pull request at main; then it can merge.')
 
+    def test_a_name_that_merged_or_closed_says_so(self):
+        # Justin, #rabbithole, 15 Dec: he merged rabbithole:magent/short-addresses, which carried
+        # magent/deliveries-tidy; the pill for that one then said "githouse has no ...: its author pushes it".
+        bare, work = str(self.githouse / 'magenta.git'), self.dir / 'carried'
+        git('clone', '--quiet', bare, str(work))
+        self.addCleanup(git, 'update-ref', 'refs/heads/main', git('rev-parse', 'refs/heads/main', cwd=bare), cwd=bare)
+        under = git('rev-parse', 'origin/re/foo', cwd=work)
+        git('checkout', '--quiet', '-b', 're/over', under, cwd=work)
+        (work / 'more.py').write_text('print("more")\n')
+        git('add', '.', cwd=work)
+        git('commit', '--quiet', '-m', 'more', cwd=work)
+        git('checkout', '--quiet', 'main', cwd=work)
+        git('merge', '--quiet', '--no-ff', '-m', 'Merge magenta:re/over (12345678)', 're/over', cwd=work)
+        git('push', '--quiet', 'origin', 'main', cwd=work)
+        for ref, sha in (('refs/merged/re/under', under), ('refs/closed/re/dropped', under)):
+            git('update-ref', ref, sha, cwd=bare)
+            self.addCleanup(git, 'update-ref', '-d', ref, cwd=bare)
+        self.as_('justin')
+        self.assertEqual(self.preview(branch='re/under').json()['error'],
+                         f'magenta:re/under ({under[:8]}) has merged already: it came into main with '
+                         '"Merge magenta:re/over (12345678)"')
+        self.assertEqual(self.preview(branch='re/dropped').json()['error'],
+                         'magenta:re/dropped was closed without merging. A name is used once: its author pushes it '
+                         'again under a new one, then that can merge.')
+        self.assertIn('githouse has no magenta:re/nonesuch', self.preview(branch='re/nonesuch').json()['error'])
+
     def test_the_pages_offer_it_only_to_a_merger(self):
         from unittest import mock
         card = {'repo': 'magenta', 'number': 7, 'branch': 're/foo', 'base': 'main', 'state': 'open', 'title': 'x',
