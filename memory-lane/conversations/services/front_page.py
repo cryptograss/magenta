@@ -130,6 +130,7 @@ def look(bot=None):
     bot = bot or todo_ticks.Bot(purpose='front page')
     if not bot.login():
         return {}
+    tiding_links.headline_wiki_tidings()
     texts = {
         TIDINGS_PAGE: page(tidings_wikitext(tiding_links.listed(order='top')),
                            f"The top links on [{magenta_url()}/tidings/ magenta's Tidings]: the pinned ones, then by rank."),
