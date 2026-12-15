@@ -188,10 +188,19 @@
   try { state = { ...state, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (e) {}
   const asked = (location.hash.match(/^#type=([a-z]+)$/) || [])[1];
   // A link to one type shows everyone's. Not when it's the type already chosen here: that's this page drawn again.
-  if (asked && asked !== state.type) { state.type = asked; state.who = '*'; state.status = 'open'; state.mood = ''; }
+  const fromLink = !!asked && asked !== state.type;  // a link to a type: the top of that, not where they were
+  if (fromLink) { state.type = asked; state.who = '*'; state.status = 'open'; state.mood = ''; }
   // Whose: the reader's own to begin with, if anything waits on them; '*' is everyone's, '' nobody's (anyone's to take).
   if (state.who === null) state.who = viewer && ITEMS.some(it => !it.isDone && it.whoKeys.includes(viewer)) ? viewer : '*';
   const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
+  // Where the reader was, for this tab: which lines were open, what was typed to filter, how far down. Left for a
+  // Mood and come back, the page is drawn afresh (moods.html, refreshSection, after a minute away), and every line
+  // closed at the top lost their place among dozens (Skyler, #interfaces, 15 Dec 2026). sessionStorage, so another
+  // tab, or tomorrow, starts as it always did.
+  const PLACE = 'magenta.todoPage.place';
+  let place = { open: [], q: '', y: 0 };
+  try { place = { ...place, ...JSON.parse(sessionStorage.getItem(PLACE) || '{}') }; } catch (e) {}
+  const keepPlace = () => { try { sessionStorage.setItem(PLACE, JSON.stringify(place)); } catch (e) {} };
 
   function linkOf(link) {
     if (/^https?:\/\//i.test(link) || link.startsWith('/')) return link;
@@ -209,6 +218,7 @@
     return h.replace(/\x01(\d+)\x01/g, (_, i) => codes[+i]);
   }
   const itemId = it => 'todo-' + it.task.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);  // as the Mood's pane names it
+  const rowKey = it => it.mood + '/' + itemId(it);
   const whoName = w => w === viewer ? '<span class="you">you</span>' : esc(w);
   const stateOf = it => it.merged ? 'merged' : it.closed ? 'closed' : it.deployed ? 'deployed' : it.verified ? 'verified' : it.isDone ? 'done' : '';
 
@@ -221,8 +231,9 @@
                   it.priority ? `priority ${it.priority} of 5` : '',
                   it.whoKeys.length ? 'waits on ' + it.whoKeys.map(whoName).join(', ') : 'anyone’s to take',
                   `<a href="/moods/${esc(it.mood)}/#${esc(itemId(it))}">#${esc(it.mood_title)}</a>`].filter(Boolean);
-    return `<li class="row${it.isDone ? ' done' : ''}" data-n="${it.n}">`
-      + `<div class="line" role="button" tabindex="0" aria-expanded="false" title="${esc(it.task)}">`
+    const open = place.open.includes(rowKey(it));
+    return `<li class="row${it.isDone ? ' done' : ''}${open ? ' open' : ''}" data-n="${it.n}" data-key="${esc(rowKey(it))}">`
+      + `<div class="line" role="button" tabindex="0" aria-expanded="${open}" title="${esc(it.task)}">`
       + `<span class="ty" title="${esc(t.label)}: ${esc(t.about)}">${t.emoji}</span><span class="hl">${esc(it.headline || it.task)}</span>`
       + (it.said_url ? `<a class="sd" href="${esc(it.said_url)}" title="The conversation that asked for this">💬</a>` : '')
       + (it.priority && !it.isDone ? `<span class="pr" title="Priority ${it.priority} of 5 (1 the most needed)">${it.priority}</span>` : '')
@@ -302,7 +313,7 @@
     document.querySelectorAll('.f-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === state.status));
   }
 
-  $('todoSearch').addEventListener('input', draw);
+  $('todoSearch').addEventListener('input', () => { place.q = $('todoSearch').value; keepPlace(); draw(); });
   $('todoMoodFilter').addEventListener('change', e => set({ mood: e.target.value }));
   $('todoGroup').addEventListener('change', e => set({ group: e.target.value }));
   $('todoSort').addEventListener('change', e => set({ sort: e.target.value }));
@@ -319,6 +330,7 @@
   });
   function clear() {
     $('todoSearch').value = '';
+    place.q = ''; keepPlace();
     history.replaceState(null, '', location.pathname + location.search);
     set({ type: '', who: '*', mood: '' });
   }
@@ -326,8 +338,13 @@
   $('todoStats').addEventListener('keydown', e => { if (e.target.id === 'todoClear' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); clear(); } });
   // A line opens to its task as written, its note and its link; again, it closes.
   function toggle(line) {
-    const open = line.parentElement.classList.toggle('open');
+    const row = line.parentElement, open = row.classList.toggle('open');
     line.setAttribute('aria-expanded', String(open));
+    // Only what's still on the list is kept: a line merged and gone isn't carried on for ever.
+    const here = new Set(ITEMS.map(rowKey));
+    place.open = place.open.filter(k => k !== row.dataset.key && here.has(k));
+    if (open) place.open.push(row.dataset.key);
+    keepPlace();
   }
   // A link on the line (the 💬 of what asked for it) is followed, not a press on the line.
   $('todoGroups').addEventListener('click', e => {
@@ -338,7 +355,24 @@
     const line = e.target.closest('.row .line');
     if (line && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(line); }
   });
+  // How far down: kept as they scroll, and given back once the page has a size. A fresh copy is drawn out of sight
+  // (hidden, no size, so nothing to scroll), and is scrolled when it's shown: its first resize.
+  let scrollKept = 0;
+  addEventListener('scroll', () => {
+    if (scrollKept) return;
+    scrollKept = requestAnimationFrame(() => { scrollKept = 0; if (innerHeight) { place.y = Math.round(scrollY); keepPlace(); } });
+  }, { passive: true });
+  function backToPlace() {
+    if (!innerHeight) { addEventListener('resize', backToPlace, { once: true }); return; }
+    // As the copy they were reading left it, which may be newer than what this one was drawn from.
+    const was = JSON.stringify([place.open, place.q]);
+    try { place = { ...place, ...JSON.parse(sessionStorage.getItem(PLACE) || '{}') }; } catch (e) {}
+    if (JSON.stringify([place.open, place.q]) !== was) { $('todoSearch').value = place.q; draw(); }
+    if (place.y) scrollTo(0, place.y);
+  }
+  if (place.q) $('todoSearch').value = place.q;
   sync(); draw();
+  if (!fromLink) backToPlace();
 })();
 </script>
 </body>

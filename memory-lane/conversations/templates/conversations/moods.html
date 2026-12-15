@@ -3046,6 +3046,33 @@
   const todoEl = document.getElementById('todo');
   let todoShown = null;  // the list as last drawn, for its Mood
   let todoFor = null;    // which Mood that was
+  // Where the reader was in each Mood's list, for this tab: the lines open, whether Done is unfolded, and whether the
+  // list itself was open. Followed a link and came back (the page loaded again, another Mood and back, or a filter
+  // pressed), every line was closed and their place among dozens lost (Skyler, 15 Dec 2026). sessionStorage, so it
+  // lasts the tab, not for ever.
+  // Held here, and written through for the next page this tab loads (so it holds even where sessionStorage can't).
+  const todoPlace = {
+    all: (() => { try { return JSON.parse(sessionStorage.getItem('moods.todoPlace') || '{}') || {}; } catch (e) { return {}; } })(),
+    of(slug) { return { open: [], done: false, y: 0, ...(this.all[slug] || {}) }; },
+    set(slug, change) {
+      this.all[slug] = { ...this.of(slug), ...change };
+      try { sessionStorage.setItem('moods.todoPlace', JSON.stringify(this.all)); } catch (e) {}
+    },
+  };
+  // The lines this Mood's reader left open, open again (by id: an item's own words), after the list is drawn.
+  let todoScrollBack = null;  // the Mood whose list is to be scrolled back to where it was, once drawn
+  document.getElementById('todoBody').addEventListener('scroll', () => {
+    const body = document.getElementById('todoBody');
+    if (todoFor && todoShown && body.clientHeight) todoPlace.set(todoFor, { y: Math.round(body.scrollTop) });
+  }, { passive: true });
+  function reopenTodoLines(ul) {
+    const open = new Set(todoPlace.of(todoFor).open);
+    for (const li of ul.querySelectorAll('li.row')) {
+      if (!open.has(li.id)) continue;
+      li.classList.add('open');
+      li.querySelector('.line').setAttribute('aria-expanded', 'true');
+    }
+  }
   function linkOf(link) {
     if (/^https?:\/\//i.test(link)) return link;
     if (/^#m-[0-9a-f-]{8,36}$/i.test(link)) return link;
@@ -3115,6 +3142,7 @@
         + (kinds.length > 1 ? kinds.map(k => chip(`data-type="${esc(k)}"`, todoTypes[k][0], counts[k], todoOnly.type === k, `${todoTypes[k][1]}: ${todoTypes[k][2]}`)).join('') : '');
     const shownOpen = open.filter(it => (!todoOnly.type || it.type === todoOnly.type) && (!todoOnly.mine || todoMine(it)));
     document.getElementById('todoList').innerHTML = shownOpen.map(todoItem).join('');
+    reopenTodoLines(document.getElementById('todoList'));
   }
   // While a Mood's list is on its way: not the last Mood's list, and not "no list here" --
   // either reads as this Mood's, and the second as if there were nothing to do.
@@ -3131,7 +3159,6 @@
     fold.querySelector('ul').innerHTML = '';
   }
   function renderTodo(t) {
-    const wasOpen = [...todoEl.querySelectorAll('#todoBody li.row.open')].map(li => li.id);
     todoShown = t;
     if (t.types) todoTypes = t.types;
     const open = t.items.filter(i => !i.done), done = t.items.filter(i => i.done);
@@ -3152,7 +3179,10 @@
     if (done.length) fold.dataset.n = done.length; else delete fold.dataset.n;
     fold.querySelector('summary').textContent = `Done (${done.length})`;
     fold.querySelector('ul').innerHTML = done.map(todoItem).join('');
-    for (const id of wasOpen) { const li = document.getElementById(id); if (li) li.classList.add('open'); }
+    reopenTodoLines(fold);
+    fold.open = !!done.length && todoPlace.of(todoFor).done;
+    // How far down, the first time this Mood's list is drawn on this page; after that, the reader's own scrolling.
+    if (todoScrollBack === todoFor) { todoScrollBack = null; document.getElementById('todoBody').scrollTop = todoPlace.of(todoFor).y; }
     showTodoItem();
   }
   // A link to one item (/moods/<slug>/#todo-…): the list opens, at it, and it flashes.
@@ -3171,6 +3201,7 @@
     const fold = li.closest('details');
     if (fold) fold.open = true;
     li.classList.add('open');
+    keepTodoLines();
     li.scrollIntoView({ block: 'center' });
     li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash');
   }
@@ -3190,7 +3221,20 @@
   function todoToggle(line) {
     const open = line.parentElement.classList.toggle('open');
     line.setAttribute('aria-expanded', String(open));
+    keepTodoLines();
   }
+  // What's open now, kept: the lines the filters hide stay as they were, and one no longer on the list is let go.
+  function keepTodoLines() {
+    if (!todoFor || !todoShown) return;
+    const ids = new Set(todoShown.items.map(todoId));
+    const drawn = new Set([...todoEl.querySelectorAll('#todoBody li.row')].map(li => li.id));
+    const open = todoPlace.of(todoFor).open.filter(id => ids.has(id) && !drawn.has(id))
+      .concat([...todoEl.querySelectorAll('#todoBody li.row.open')].map(li => li.id));
+    todoPlace.set(todoFor, { open });
+  }
+  document.getElementById('todoDone').addEventListener('toggle', e => {
+    if (todoFor && todoShown && e.target.querySelector('li')) todoPlace.set(todoFor, { done: e.target.open });
+  });
   document.getElementById('todoBody').addEventListener('click', e => {
     const line = e.target.closest('li.row .line');
     // A link on the line (the 💬 of what asked for it) is followed, not a press on the line.
@@ -3211,7 +3255,7 @@
     if (!slug) return;
     const another = todoFor !== slug;  // a Mood just opened: what's shown is the last one's
     todoFor = slug;
-    if (another) { todoOnly = { type: '', mine: false }; renderTodoWaiting('Loading the list…'); }
+    if (another) { todoOnly = { type: '', mine: false }; todoScrollBack = slug; renderTodoWaiting('Loading the list…'); }
     try {
       const r = await fetch(`/api/moods/${encodeURIComponent(slug)}/todo/${fresh ? '?fresh=1' : ''}`);
       if (!r.ok) throw new Error(r.status);
@@ -3226,9 +3270,13 @@
   function openTodo(open) {
     todoEl.classList.toggle('open', open);
     store.set('todoOpen', open);
+    try { sessionStorage.setItem('moods.todoOpenHere', JSON.stringify(open)); } catch (e) {}
     if (open) loadHumans();
   }
-  if (store.get('todoOpen', false) && !matchMedia(PHONE).matches) todoEl.classList.add('open');
+  // On a phone the list covers the Mood, so a page loaded there starts with it closed; unless it was open when this
+  // tab left the page (a link followed from it, and Back), where it's the place they were.
+  const todoOpenHere = (() => { try { return JSON.parse(sessionStorage.getItem('moods.todoOpenHere') || 'null'); } catch (e) { return null; } })();
+  if (todoOpenHere === true || (todoOpenHere === null && store.get('todoOpen', false) && !matchMedia(PHONE).matches)) todoEl.classList.add('open');
   document.getElementById('todoTab').addEventListener('click', () => openTodo(true));
   document.getElementById('todoClose').addEventListener('click', () => openTodo(false));
   document.getElementById('todoEdit').addEventListener('click', () => { todoShown = null; });
