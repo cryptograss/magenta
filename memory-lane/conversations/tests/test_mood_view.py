@@ -194,6 +194,18 @@ class RenderHtmlTest(TestCase):
         self.assertIn('<a href="https://example.com/a" target="_blank" rel="noopener">https://example.com/a</a>).', out)
         self.assertIn('<a href="https://example.com/b" target="_blank" rel="noopener">https://example.com/b</a>, ok', out)
 
+    def test_a_url_in_bold_or_struck_or_soft_links_without_the_marks(self):
+        # Skyler, #uploads-and-embeds, 15 Dec 2026: "both of those links are not working". They went to /**.
+        out = render_html("it's live at **https://delivery-kid.pickipedia.xyz/**\n"
+                          'was ~~https://old.test/a~~, see *https://x.test/b*. And **https://x.test/c**.')
+        self.assertIn('<strong><a href="https://delivery-kid.pickipedia.xyz/" target="_blank" rel="noopener">'
+                      'https://delivery-kid.pickipedia.xyz/</a></strong>', out)
+        self.assertIn('<del><a href="https://old.test/a" target="_blank" rel="noopener">https://old.test/a</a></del>', out)
+        self.assertIn('<em><a href="https://x.test/b" target="_blank" rel="noopener">https://x.test/b</a></em>.', out)
+        self.assertIn('<strong><a href="https://x.test/c" target="_blank" rel="noopener">https://x.test/c</a></strong>.', out)
+        self.assertNotIn('*"', out)
+        self.assertNotIn('~"', out)
+
     def test_inline_code_is_literal(self):
         out = render_html('write `**bold**` and `x = [[x]]` and `https://a.b` literally')
         self.assertIn('<code>**bold**</code>', out)
