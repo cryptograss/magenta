@@ -483,6 +483,19 @@ def torrent_of(data, name=''):
     return {'infohash': infohash, 'magnet': magnet, 'file': file if file.startswith('https://') else ''}
 
 
+def rabbithole_of(cid, video=False):
+    """A release in Rabbithole, on the wiki's own origin, where delivery-kid's front end has lived since 15 Dec
+    2026: its own page there (?v=), with its bacon graph and what's said of it here beside it. A video is the
+    track too, playing as it opens (track=, play=1), so a press on a tiding ends in the state a press on that
+    video inside Rabbithole does (Justin, #rabbithole, 15 Dec 2026: "what if you play a video from a tiding?
+    Do we want to arrive at the same ultimate state?")."""
+    from urllib.parse import urlencode
+    asks = {'v': cid}
+    if video:
+        asks.update(track=cid, play=1)
+    return f'{pickipedia_url()}/rabbithole/?{urlencode(asks)}'
+
+
 def _release_info(cid, http=None):
     import requests
     import yaml
@@ -526,6 +539,8 @@ def _release_info(cid, http=None):
         'captions_page': f"{pickipedia_url()}/wiki/{page}/captions",
         'portrait': bool(width and height and int(height) > int(width)),
         'page': f'{pickipedia_url()}/wiki/{page}',
+        # Only what delivery-kid transcoded is a video, and only a video plays as a track of its own there.
+        'rabbithole': rabbithole_of(cid, video=bool(transcode)),
         # BitTorrent first (Justin, 8 Nov: "make the BitTorrent louder and prouder"): it's what more people
         # know and can open at once. None until the Release has its torrent.
         'torrent': torrent_of(data, str(data.get('title') or '').strip() or cid),

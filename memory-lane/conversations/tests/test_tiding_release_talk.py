@@ -363,6 +363,25 @@ class ReleaseTorrentTest(_Release):
             tid = self.post(client, {'cid': CID}).json()['id']
             return client.get(f'/tidings/{tid}/?embed=1').content.decode()
 
+    def test_a_video_goes_into_rabbithole_playing_on_its_own_page_there(self):
+        # Justin, #rabbithole, 15 Dec 2026: "what if you play a video from a tiding? Do we want to arrive at the
+        # same ultimate state?" The address is the one Rabbithole has once that video is playing on its page.
+        from conversations.services import tidings
+        self.assertEqual(tidings.rabbithole_of(CID, video=True),
+                         f'https://pickipedia.xyz/rabbithole/?v={CID}&track={CID}&play=1')
+        # What was never transcoded is not a video: its page there, and nothing told to play.
+        self.assertEqual(tidings.rabbithole_of(CID), f'https://pickipedia.xyz/rabbithole/?v={CID}')
+        self.assertEqual(tidings._release_info(CID, http=FakeWiki({f'Release:{CID}': YAML}))['rabbithole'],
+                         f'https://pickipedia.xyz/rabbithole/?v={CID}&track={CID}&play=1')
+        page = self.page_with(YAML)
+        self.assertIn(f'<div class="inrabbit"><a href="https://pickipedia.xyz/rabbithole/?v={CID}&amp;track={CID}&amp;play=1" '
+                      'target="_blank" rel="noopener"', page)
+        self.assertIn('Watch in Rabbithole', page)
+        # Above the downloads: watching is the first thing to do with a video.
+        self.assertLess(page.index('Watch in Rabbithole'), page.index('BitTorrent download'))
+        # And this page's own player stops as it goes, so there is one sound.
+        self.assertIn("inRabbit.addEventListener('click', () => v.pause())", page)
+
     def test_bittorrent_comes_first_and_loud(self):
         page = self.page_with(TORRENT_YAML)
         self.assertIn('class="bt" href="magnet:?xt=urn:btih:2f1bea2eb182412cd2612e13ce06b83c11ddbcc6', page)
