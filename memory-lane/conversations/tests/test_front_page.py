@@ -69,15 +69,16 @@ class FrontPageTest(TestCase):
         Message.objects.filter(id=m.id).update(created_at=at(minutes))
         return m
 
-    def test_a_pickipedia_link_is_a_wiki_link_and_the_rest_are_external_with_the_title_verbatim(self):
+    def test_each_headline_goes_to_its_tiding_on_magenta_with_the_title_verbatim(self):
         text = front_page.tidings_wikitext(LINKS)
-        self.assertIn("[[Kuba's Last Merged Commits: the story of arthel159|<nowiki>Kuba's Last Merged Commits: "
-                      "the story of arthel159</nowiki>]]", text)
+        self.assertIn("/tidings/kuba/ <nowiki>Kuba's Last Merged Commits: the story of arthel159</nowiki>]", text)
         self.assertIn('<nowiki>📌 pickipedia.xyz · justin · 11 Nov</nowiki>', text)
-        self.assertIn('[https://www.bbc.com/news/live/x <nowiki>Sir ]] Patrick }} Stewart |dies</nowiki>]', text)
+        self.assertIn('/tidings/stewart/ <nowiki>Sir ]] Patrick }} Stewart |dies</nowiki>]', text)
+        self.assertNotIn('bbc.com/news', text)  # not straight out to the link
+        self.assertNotIn('[[', text)
         self.assertIn('<nowiki>bbc.com · justin · 29 Oct · release</nowiki>', text)
-        self.assertIn('/tidings/stewart/ 1 in the talk]', text)
-        self.assertNotIn('/tidings/kuba/', text)  # nothing said of it yet
+        self.assertIn('>1 in the talk</div>', text)
+        self.assertEqual(text.count('in the talk'), 1)  # nothing said of kuba yet
         self.assertIn('/tidings/ All the tidings on magenta →]', text)
 
     def test_latest_is_people_only_newest_first_with_words_cut_to_240(self):

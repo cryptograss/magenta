@@ -10,7 +10,6 @@ page transcludes. Rewritten at most every LOOK_EVERY seconds, and only when they
 
 import threading
 from datetime import datetime
-from urllib.parse import unquote, urlparse
 
 from django.core.cache import cache
 from django.utils.dateparse import parse_datetime
@@ -49,17 +48,12 @@ def _when(value):
     return parse_datetime(str(value or '')) if value else None
 
 
-def wiki_title(url):
-    """The page a PickiPedia address names, or None if it isn't one ('/wiki/Song:August' -> 'Song:August')."""
-    from conversations.services.mood_view import pickipedia_url
-    parts = urlparse(url or '')
-    if parts.netloc != urlparse(pickipedia_url()).netloc or not parts.path.startswith('/wiki/'):
-        return None
-    return unquote(parts.path[len('/wiki/'):]).replace('_', ' ') or None
-
-
 def tidings_wikitext(links):
-    """The rows of Template:Magenta tidings: the links as Tidings ranks them (tiding_links.listed)."""
+    """The rows of Template:Magenta tidings: the links as Tidings ranks them (tiding_links.listed).
+
+    Each headline goes to its tiding's page on magenta, where its link, its talk and its comments
+    are, not straight out to the link (Justin, #interfaces, 15 Dec 2026: "tidings in that list link
+    to the tidings page, not directly out to the url")."""
     rows = []
     for link in links[:TIDINGS]:
         at = _when(link.get('at'))
@@ -69,12 +63,10 @@ def tidings_wikitext(links):
         if link.get('release'):
             kicker.append('release')
         kicker = ('📌 ' if link.get('pinned') else '') + ' · '.join(k for k in kicker if k)
-        title = wiki_title(link.get('url'))
         label = plain(link.get('title') or link.get('url') or '')
-        head = f'[[{title}|{label}]]' if title else f"[{link.get('url')} {label}]"
+        head = f"[{magenta_url()}/tidings/{link['id']}/ {label}]"
         talk = int(link.get('talk') or 0)  # what people said of it: comments, and the thread it was shared in
-        more = (f'<div style="font-size:.8em; color:#7a6450;">[{magenta_url()}/tidings/{link["id"]}/ '
-                f'{talk} in the talk]</div>') if talk else ''
+        more = f'<div style="font-size:.8em; color:#7a6450;">{talk} in the talk</div>' if talk else ''
         rows.append(f'<div style="{_ROW}"><div style="{_KICKER}">{plain(kicker)}</div>'
                     f'<div style="font-weight:600; line-height:1.3;">{head}</div>{more}</div>')
     rows.append(f'<div style="font-size:.8em; color:#7a6450; padding:.6em 0 0;">[{magenta_url()}/tidings/ '

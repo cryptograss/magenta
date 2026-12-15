@@ -63,11 +63,11 @@ class TidingWikiHeadlineTest(TestCase):
                          [HEADLINE, 'August § Lyrics', 'the one about the month', 'Rabbithole', 'Tony Rice'])
         self.assertEqual(tiding_links.headline_wiki_tidings(), 0)  # once is enough
 
-    def test_the_front_page_links_the_page_by_its_headline(self):
+    def test_the_front_page_names_the_page_by_its_headline(self):
+        # and links its tiding, as every row of the front page's tidings does (#interfaces, 15 Dec 2026)
         post = self.tiding(POST, 'User:JMyles/How to Fight Vagueposting With Wild Speculation')
         tiding_links.headline_wiki_tidings()
         post.refresh_from_db()
-        text = front_page.tidings_wikitext([{'url': post.url, 'title': post.title}])
-        self.assertIn(f'[[User:JMyles/How to Fight Vagueposting With Wild Speculation|<nowiki>{HEADLINE}</nowiki>]]',
-                      text)
+        text = front_page.tidings_wikitext([{'id': str(post.id), 'url': post.url, 'title': post.title}])
+        self.assertIn(f'/tidings/{post.id}/ <nowiki>{HEADLINE}</nowiki>]', text)
         self.assertNotIn('<nowiki>User:', text)
