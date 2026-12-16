@@ -12,7 +12,7 @@ import io
 import re
 from dataclasses import dataclass, field
 
-from django.db import transaction
+from django.db import router, transaction
 
 from .models import Contact, Scene, Venue
 
@@ -92,7 +92,8 @@ def import_contacts(text, dry_run=False):
     mapping = column_map(reader.fieldnames or [])
     report = Report(unknown_columns=[h for h, f in mapping.items() if f is None and h])
 
-    with transaction.atomic():
+    db = router.db_for_write(Contact)          # Whirly's own database, where there is one
+    with transaction.atomic(using=db):
         for raw in reader:
             report.rows += 1
             row = {}
@@ -147,5 +148,5 @@ def import_contacts(text, dry_run=False):
                 contact.scenes.add(scene)
 
         if dry_run:
-            transaction.set_rollback(True)
+            transaction.set_rollback(True, using=db)
     return report

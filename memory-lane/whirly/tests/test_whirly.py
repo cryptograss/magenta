@@ -8,6 +8,7 @@ from django.test import TestCase
 
 from whirly.importing import column_map, import_contacts
 from whirly.models import EPK, Contact, Note, Pitch, Scene, Show, Venue
+from whirly.tests import DATABASES
 
 # Sample rows, made up: no real person's details.
 SHEET = """﻿Name,Venue,City,State,Email,Phone,Scene,Capacity,Notes
@@ -19,6 +20,8 @@ Pat Sample,Second Sample Bar,St. Petersburg,FL,pat@example.com,,Tampa Bay,,also 
 
 
 class ShowStatusTests(TestCase):
+    databases = DATABASES
+
     def setUp(self):
         self.scene = Scene.objects.create(name='Tampa Bay', wiki_title='St. Pete')
         self.venue = Venue.objects.create(name='The Sample Room', city='Tampa', scene=self.scene)
@@ -62,6 +65,8 @@ class ShowStatusTests(TestCase):
 
 
 class ImportTests(TestCase):
+    databases = DATABASES
+
     def test_columns_are_matched_loosely(self):
         self.assertEqual(column_map(['Talent Buyer', 'E-mail', 'Cell', 'Club', 'State', 'Vibes']), {
             'Talent Buyer': 'name', 'E-mail': 'email', 'Cell': 'phone', 'Club': 'venue',

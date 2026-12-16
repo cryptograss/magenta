@@ -6,10 +6,13 @@ from django.test import Client, TestCase
 from conversations.models import ThinkingEntity
 from conversations.services import mood_auth
 from whirly.models import EPK, Contact, Note, Pitch, Scene, Show, Venue
+from whirly.tests import DATABASES
 
 
 class PublicPageTest(TestCase):
     """What the world sees: scenes wanted, venues sought, confirmed dates, public EPKs. Nothing else."""
+
+    databases = DATABASES
 
     def setUp(self):
         cache.clear()
@@ -66,6 +69,8 @@ class PublicPageTest(TestCase):
 
 
 class ScenesAndEPKsTest(TestCase):
+    databases = DATABASES
+
     def setUp(self):
         cache.clear()
         skyler = ThinkingEntity.objects.create(name='skyler', is_biological_human=True)

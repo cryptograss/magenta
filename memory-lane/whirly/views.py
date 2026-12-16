@@ -10,6 +10,7 @@ we want, the venues in them we're after, confirmed dates, and the EPKs marked pu
 from datetime import date, timedelta
 from functools import wraps
 
+from django.db import OperationalError
 from django.db.models import Count, F, Q
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -20,6 +21,7 @@ from conversations.services import mood_auth
 from . import calendar as cal
 from .importing import import_contacts
 from .models import EPK, Access, Appointment, Cell, Column, Contact, Note, Pitch, Scene, Show, Venue
+from .routers import has_own
 
 OPEN = [Show.WANTED, Show.PITCHED, Show.HELD, Show.CONFIRMED]
 CLOSED = [Show.PLAYED, Show.DECLINED, Show.CANCELLED]
@@ -35,7 +37,26 @@ def reader_of(request):
     return name if Access.may_open(name) else None
 
 
+def unreachable(request):
+    return render(request, 'whirly/unreachable.html', {}, status=503)
+
+
+def own_database(view):
+    """Whirly's database isn't reachable from everywhere magenta runs: a branch preview is never let
+    in to it. Say so, rather than a 500."""
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        try:
+            return view(request, *args, **kwargs)
+        except OperationalError:
+            if not has_own():
+                raise
+            return unreachable(request)
+    return wrapped
+
+
 def private(view):
+    @own_database
     @wraps(view)
     def wrapped(request, *args, **kwargs):
         who = reader_of(request)
@@ -289,6 +310,7 @@ def epks(request):
 
 
 @require_GET
+@own_database
 def public(request):
     """Where we want to play and where we're playing, for anyone.
 
