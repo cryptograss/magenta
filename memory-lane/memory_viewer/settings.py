@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'conversations',
+    'whirly',
 ]
 
 MIDDLEWARE = [
@@ -318,6 +319,7 @@ PICKIPEDIA_TODO_BOT_PASSWORD = os.getenv('PICKIPEDIA_TODO_BOT_PASSWORD', '')
 # Who may kick, ban, scram (AZ5) and lift, with their SSH key
 # (conversations/views_admin.py): "justin,skyler". Unset, nobody can.
 MOOD_ADMINS = tuple(n.strip().lower() for n in os.getenv('MOOD_ADMINS', '').split(',') if n.strip())
+
 
 # Hosts a Mood may embed images from by URL, besides its own stored media.
 MOOD_IMAGE_HOSTS = {'pickipedia.xyz', 'www.pickipedia.xyz', 'upload.wikimedia.org', 'raw.githubusercontent.com',

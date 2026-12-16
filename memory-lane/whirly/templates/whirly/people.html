@@ -1,0 +1,41 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Who's in{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  ul.people { list-style: none; padding: 0; margin: 0; }
+  ul.people li { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  ul.people form { margin: 0; }
+  .log { font-size: 12.5px; }
+  .log div { padding: 3px 0; border-bottom: 1px solid var(--line); }
+{% endblock %}
+{% block main %}
+<h1>Who's in</h1>
+<p class="lede">These people can open Whirly, signed in to magenta from any device. It's a list of its own, not the SSH-key holders. Anyone on it can let someone in or take them off, and every change is kept below. The emergents read Whirly too, through the database, not this page.</p>
+{% if error %}<p class="box" style="border-color: var(--err)">{{ error }}</p>{% endif %}
+<div class="grid">
+  <section class="box">
+    <ul class="people">
+      {% for name in people %}
+      <li><span>{{ name }}{% if name == reader %} <span class="muted">(you)</span>{% endif %}</span>
+        <form method="post">{% csrf_token %}<input type="hidden" name="name" value="{{ name }}"><input type="hidden" name="allowed" value="no">
+          <button type="submit" class="quiet" onclick="return confirm('Take {{ name }} off Whirly?')">Take off</button></form></li>
+      {% endfor %}
+    </ul>
+    <form method="post" style="margin-top:12px">
+      {% csrf_token %}<input type="hidden" name="allowed" value="yes">
+      <label for="name">Let someone in: their name in magenta</label>
+      <input type="text" id="name" name="name" placeholder="as in a Mood, e.g. skyler" required>
+      <label for="note">Why (optional)</label>
+      <input type="text" id="note" name="note">
+      <p><button type="submit">Let them in</button></p>
+    </form>
+  </section>
+  <section>
+    <h2 style="margin-top:0">Every change</h2>
+    <div class="log">
+      {% for row in history %}<div>{{ row.created_at|date:"j M Y, H:i" }} · <b>{{ row.name }}</b> {% if row.allowed %}let in{% else %}taken off{% endif %} by {{ row.by|default:"nobody named" }}{% if row.note %}: {{ row.note }}{% endif %}</div>{% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

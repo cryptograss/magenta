@@ -19,5 +19,6 @@ from django.urls import path, include
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('whirly/', include('whirly.urls')),
     path('', include('conversations.urls')),
 ]

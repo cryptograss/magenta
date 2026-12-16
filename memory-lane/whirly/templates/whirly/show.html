@@ -1,0 +1,89 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{% if show.venue %}{{ show.venue.name }}{% else %}{{ show.scene.name }}{% endif %}{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .moves { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .note { border-bottom: 1px solid var(--line); padding: 6px 0; }
+  .note .meta { font-size: 12px; color: var(--muted); }
+  .note .body { white-space: pre-wrap; }
+  .note.status .body { color: var(--muted); font-style: italic; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:board' %}">← Shows</a></p>
+<h1>{% if show.venue %}{{ show.venue.name }}{% else %}{{ show.scene.name }}{% endif %}
+  <span class="pill {{ show.status }}">{{ show.get_status_display }}</span></h1>
+<p class="lede">
+  {% if show.scene %}{{ show.scene.name }}{% if show.scene.wiki_title %} (<a href="https://pickipedia.xyz/wiki/{{ show.scene.wiki_title|urlencode }}">PickiPedia</a>){% endif %}{% endif %}
+  {% if show.venue.city %} · {{ show.venue.city }}{% endif %}
+  {% if show.venue.wiki_title %} · <a href="https://pickipedia.xyz/wiki/{{ show.venue.wiki_title|urlencode }}">the venue on PickiPedia</a>{% endif %}
+  · {% if show.date %}{{ show.date|date:"l j F Y" }}{% elif show.date_note %}{{ show.date_note }}{% else %}no date yet{% endif %}
+  {% if show.wiki_show_title %} · <a href="https://pickipedia.xyz/wiki/{{ show.wiki_show_title|urlencode }}">its Show page</a>{% endif %}
+</p>
+
+<form class="box moves" method="post">
+  {% csrf_token %}<input type="hidden" name="form" value="move">
+  <span class="muted">Move it:</span>
+  {% for st in onward %}<button type="submit" name="status" value="{{ st }}">{{ st }}</button>{% endfor %}
+  <select name="status" aria-label="Any status" onchange="this.form.requestSubmit()" style="width:auto">
+    <option value="">or any status…</option>
+    {% for value, label in statuses %}{% if value != show.status %}<option value="{{ value }}">{{ label }}</option>{% endif %}{% endfor %}
+  </select>
+  <input type="text" name="note" placeholder="why (optional)" style="flex:1; min-width:140px; width:auto">
+</form>
+
+<div class="grid" style="margin-top:16px">
+  <section>
+    <h2>What was said</h2>
+    <form class="box" method="post">
+      {% csrf_token %}<input type="hidden" name="form" value="note">
+      <div class="row">
+        <div><label for="kind">Kind</label><select id="kind" name="kind">{% for value, label in kinds %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+      </div>
+      <label for="body">Paste an email or a text, or note a call</label>
+      <textarea id="body" name="body" required></textarea>
+      <p><button type="submit">Keep it</button></p>
+    </form>
+    {% for n in notes %}
+    <div class="note {{ n.kind }}">
+      <div class="meta">{{ n.get_kind_display }} · {{ n.written_by|default:"someone" }} · {{ n.created_at|date:"j M Y, H:i" }}</div>
+      <div class="body">{{ n.body }}</div>
+    </div>
+    {% empty %}<p class="muted">Nothing yet.</p>{% endfor %}
+  </section>
+
+  <section>
+    <h2>Details</h2>
+    <form class="box" method="post">
+      {% csrf_token %}<input type="hidden" name="form" value="details">
+      <div class="row">
+        <div><label for="d-date">Date</label><input type="date" id="d-date" name="date" value="{{ show.date|date:'Y-m-d' }}"></div>
+        <div><label for="d-window">or a window</label><input type="text" id="d-window" name="date_note" value="{{ show.date_note }}"></div>
+      </div>
+      <label for="d-contact">With</label>
+      <select id="d-contact" name="contact"><option value="">nobody yet</option>
+        {% for c in contacts %}<option value="{{ c.pk }}"{% if c.pk == show.contact_id %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+      <label for="d-deal">Deal (guarantee, split, door): private</label><textarea id="d-deal" name="deal">{{ show.deal }}</textarea>
+      <label for="d-lodging">Where we sleep: private</label><textarea id="d-lodging" name="lodging">{{ show.lodging }}</textarea>
+      <label for="d-wiki">Its Show page on PickiPedia, once confirmed</label><input type="text" id="d-wiki" name="wiki_show_title" value="{{ show.wiki_show_title }}" placeholder="Show:JustinHolmes-…">
+      <label for="d-notes">Notes</label><textarea id="d-notes" name="notes">{{ show.notes }}</textarea>
+      <p><button type="submit">Save</button></p>
+    </form>
+
+    <h2>Pitches</h2>
+    {% for p in pitches %}<div class="note"><div class="meta">{{ p.sent_on|date:"j M Y" }}</div><div>{{ p }}{% if p.notes %}: {{ p.notes }}{% endif %}</div></div>
+    {% empty %}<p class="muted">None sent.</p>{% endfor %}
+    <form class="box" method="post" style="margin-top:8px">
+      {% csrf_token %}<input type="hidden" name="form" value="pitch">
+      <div class="row">
+        <div><label for="p-epk">EPK</label><select id="p-epk" name="epk"><option value="">none named</option>{% for e in epks %}<option value="{{ e.pk }}">{{ e.name }}</option>{% endfor %}</select></div>
+        <div><label for="p-to">To</label><select id="p-to" name="contact"><option value="">nobody named</option>{% for c in contacts %}<option value="{{ c.pk }}"{% if c.pk == show.contact_id %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
+        <div><label for="p-on">Sent</label><input type="date" id="p-on" name="sent_on"></div>
+      </div>
+      <label for="p-notes">Notes</label><input type="text" id="p-notes" name="notes">
+      <p><button type="submit" class="quiet">Record a pitch</button></p>
+    </form>
+  </section>
+</div>
+{% endblock %}

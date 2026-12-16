@@ -1,0 +1,87 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Shows{% endblock %}
+{% block style %}
+  .cols { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 12px; align-items: start; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 560px) { .cols { grid-template-columns: 1fr; } }
+  .col h2 { margin: 0 0 8px; display: flex; justify-content: space-between; }
+  .col h2 .n { color: var(--muted); font-weight: 400; }
+  .card { display: block; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 10px;
+          margin-bottom: 8px; color: var(--ink); }
+  .card:hover { border-color: var(--accent); text-decoration: none; }
+  .card .where { font-weight: 600; }
+  .card .meta { font-size: 12px; color: var(--muted); }
+  .empty { font-size: 12.5px; color: var(--muted); font-style: italic; }
+  .split { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-top: 18px; }
+  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .scenes { list-style: none; margin: 0; padding: 0; }
+  .scenes li { padding: 3px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+  details.closed { margin-top: 14px; }
+{% endblock %}
+{% block main %}
+<h1>Shows</h1>
+<p class="private">Private: the dates here are the band's until a show is confirmed, and deal terms and lodging stay here always.</p>
+
+<div class="cols">
+{% for status, label, shows in columns %}
+  <section class="col">
+    <h2><span class="pill {{ status }}">{{ label }}</span><span class="n">{{ shows|length }}</span></h2>
+    {% for s in shows %}
+    <a class="card" href="{% url 'whirly:show' s.pk %}">
+      <div class="where">{% if s.venue %}{{ s.venue.name }}{% else %}{{ s.scene.name }}{% endif %}</div>
+      <div class="meta">
+        {% if s.venue and s.scene %}{{ s.scene.name }} · {% elif s.venue.city %}{{ s.venue.city }} · {% endif %}
+        {% if s.date %}{{ s.date|date:"D j M Y" }}{% elif s.date_note %}{{ s.date_note }}{% else %}no date yet{% endif %}
+        {% if s.contact %}<br>with {{ s.contact.name }}{% endif %}
+      </div>
+    </a>
+    {% empty %}
+    <p class="empty">none</p>
+    {% endfor %}
+  </section>
+{% endfor %}
+</div>
+
+{% if closed %}
+<details class="closed box">
+  <summary>Played, declined and cancelled ({{ closed|length }})</summary>
+  {% for s in closed %}
+  <div><a href="{% url 'whirly:show' s.pk %}">{% if s.venue %}{{ s.venue.name }}{% else %}{{ s.scene.name }}{% endif %}</a>
+    <span class="pill {{ s.status }}">{{ s.get_status_display }}</span>
+    <span class="muted">{% if s.date %}{{ s.date|date:"j M Y" }}{% endif %}</span></div>
+  {% endfor %}
+</details>
+{% endif %}
+
+<div class="split">
+  <form class="box" method="post" action="{% url 'whirly:show_add' %}">
+    {% csrf_token %}
+    <h2 style="margin-top:0">A show we want</h2>
+    <div class="row">
+      <div><label for="scene">Scene</label><input type="text" id="scene" name="scene" list="scene-names" placeholder="St. Pete"></div>
+      <div><label for="venue">Venue (if we know it)</label><input type="text" id="venue" name="venue" placeholder="Dee's Country Cocktail Lounge"></div>
+      <div><label for="city">City</label><input type="text" id="city" name="city"></div>
+      <div><label for="contact">With</label>
+        <select id="contact" name="contact"><option value="">nobody yet</option>
+          {% for c in contacts %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}</select></div>
+      <div><label for="date">Date</label><input type="date" id="date" name="date"></div>
+      <div><label for="date_note">or a window</label><input type="text" id="date_note" name="date_note" placeholder="a weekend in March"></div>
+    </div>
+    <label for="notes">Notes</label><textarea id="notes" name="notes"></textarea>
+    <p><button type="submit">Add it, as wanted</button></p>
+    <datalist id="scene-names">{% for sc in scenes %}<option value="{{ sc.name }}">{% endfor %}</datalist>
+  </form>
+
+  <section class="box">
+    <h2 style="margin-top:0">Scenes</h2>
+    {% if scenes %}
+    <ul class="scenes">
+      {% for sc in scenes %}<li><span>{{ sc.name }}{% if not sc.wanted %} <span class="muted">(not now)</span>{% endif %}</span>
+        <span class="muted">{{ sc.n_shows }} show{{ sc.n_shows|pluralize }}</span></li>{% endfor %}
+    </ul>
+    {% else %}<p class="empty">None yet: add a show, or import the contact list.</p>{% endif %}
+    <p class="muted" style="font-size:12px">{{ counts.contacts }} contacts, {{ counts.venues }} venues. <a href="{% url 'whirly:import' %}">Import a sheet</a>.</p>
+  </section>
+</div>
+{% endblock %}
