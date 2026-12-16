@@ -249,7 +249,10 @@ _AUDIO = re.compile(r'\[([^\]\n]*)\]\((/(?:moods|motions)/media/[0-9a-f]{64}\.(?
 _URL = re.compile(r'(https?://(?:(?!&quot;|&#x27;|&lt;|&gt;)[^\s<>"\x01\x02])+)')
 # Placeholders the renderer uses for markup it has already made; never input.
 _PLACEHOLDER_CHARS = re.compile(r'[\x00\x01\x02]')
-_TRAILING_PUNCT = '.,;:!?)]\'"'
+# After a URL, these close the sentence, or the **bold**, *soft* or ~~struck~~ the URL sits in. A link
+# that swallowed the stars was to a page nobody has: https://delivery-kid.pickipedia.xyz/** (Skyler,
+# #uploads-and-embeds, 15 Dec 2026: "both of those links are not working").
+_TRAILING_PUNCT = '.,;:!?)]\'"*~'
 _HEADING = re.compile(r'^#{1,6}\s+(.+)$')
 _BULLET = re.compile(r'^\s*[-*–]\s+(.*)$')
 _NUMBERED = re.compile(r'^\s*(\d+)[.)]\s+(.*)$')
@@ -738,8 +741,9 @@ def loan_payload(msg):
 
 
 def _trim_url(url):
-    """(url, tail): sentence punctuation after a URL isn't part of it. A
-    closing parenthesis is, when it closes one the URL opened, as in
+    """(url, tail): sentence punctuation after a URL isn't part of it, nor
+    the stars or tildes that close the emphasis it sits in. A closing
+    parenthesis is, when it closes one the URL opened, as in
     /wiki/Tony_Rice_(guitarist)."""
     tail = ''
     while url and url[-1] in _TRAILING_PUNCT:
@@ -991,7 +995,14 @@ def _inline(text, mentionable=()):
     text = _AUDIO.sub(lambda m: stash(f'<span class="memo">{m.group(1)}</span>'
                                       f'<audio controls preload="none" src="{moved(m.group(2))}" title="{m.group(1)}"></audio>'), text)
     text = _MD_LINK.sub(lambda m: stash(f'<a href="{moved(m.group(2))}"{_OUT}>{m.group(1)}</a>'), text)
-    text = _URL.sub(lambda m: stash(_link_url(m)), text)
+    def bare(match):
+        # What follows the URL stays in the text, so the bold or strike it closes still closes.
+        linked, (_, tail) = _link_url(match), _trim_url(match.group(1))
+        if tail and linked.endswith(tail):
+            return stash(linked[:-len(tail)]) + tail
+        return stash(linked)
+
+    text = _URL.sub(bare, text)
     text = _CANDIDATE.sub(lambda m: stash(link) if (link := _candidate_link(m)) else m.group(0), text)
     text = _HASH.sub(lambda m: stash(_hash_link(m)), text)
     if mentionable:
