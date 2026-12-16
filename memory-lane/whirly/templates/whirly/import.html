@@ -1,0 +1,27 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Import{% endblock %}
+{% block main %}
+<h1>Import a contact list</h1>
+<p class="lede">A spreadsheet, saved as CSV (in Google Sheets: File → Download → Comma-separated values). Columns are matched by their names: name, email, phone, venue, city, state, scene, role, notes, and the like. A column Whirly doesn't know goes into the contact's notes, so nothing in the sheet is lost. Someone already here, by email or by name and phone, is added to rather than made twice: importing the same sheet again changes nothing.</p>
+<p class="private">The file goes straight into Whirly's private tables. It isn't kept anywhere else.</p>
+
+<form class="box" method="post" enctype="multipart/form-data">
+  {% csrf_token %}
+  <label for="sheet">The sheet</label>
+  <input type="file" id="sheet" name="sheet" accept=".csv,text/csv" required>
+  <p style="display:flex; gap:8px">
+    <button type="submit" name="go" value="try" class="quiet">Try it first (writes nothing)</button>
+    <button type="submit" name="go" value="import">Import</button>
+  </p>
+</form>
+
+{% if error %}<p class="box" style="border-color: var(--err); margin-top:12px">{{ error }}</p>{% endif %}
+{% if report %}
+<div class="box" style="margin-top:12px">
+  <h2 style="margin-top:0">{% if report.dry_run %}Tried {{ report.filename }}: nothing written{% else %}Imported {{ report.filename }}{% endif %}</h2>
+  <p>{{ report.rows }} rows. {% if report.dry_run %}It would make{% else %}Made{% endif %} {{ report.contacts_made }} contacts, and add to {{ report.contacts_added_to }} already here; {{ report.venues_made }} venues and {{ report.scenes_made }} scenes. {% if report.skipped %}{{ report.skipped }} rows skipped: no name, email or phone.{% endif %}</p>
+  {% if report.unknown_columns %}<p class="muted">Kept in notes, as "column: value": {{ report.unknown_columns|join:", " }}.</p>{% endif %}
+  {% if report.dry_run %}<p>If that looks right, choose the file again and press Import.</p>{% else %}<p><a href="{% url 'whirly:contacts' %}">See the contacts</a></p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

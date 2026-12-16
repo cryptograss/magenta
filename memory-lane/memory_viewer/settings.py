@@ -320,6 +320,10 @@ PICKIPEDIA_TODO_BOT_PASSWORD = os.getenv('PICKIPEDIA_TODO_BOT_PASSWORD', '')
 # (conversations/views_admin.py): "justin,skyler". Unset, nobody can.
 MOOD_ADMINS = tuple(n.strip().lower() for n in os.getenv('MOOD_ADMINS', '').split(',') if n.strip())
 
+# Whirly (the whirly app): who may open booking's private half, by their name in magenta,
+# signed in with any device. Justin, Skyler and Aunt Rhonda (Cryptograss/Whirly (contemplation)).
+WHIRLY_PEOPLE = tuple(n.strip().lower() for n in os.getenv('WHIRLY_PEOPLE', 'justin,skyler,auntrhonda').split(',') if n.strip())
+
 # Hosts a Mood may embed images from by URL, besides its own stored media.
 MOOD_IMAGE_HOSTS = {'pickipedia.xyz', 'www.pickipedia.xyz', 'upload.wikimedia.org', 'raw.githubusercontent.com',
                       'user-images.githubusercontent.com', 'private-user-images.githubusercontent.com'}

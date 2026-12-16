@@ -1,0 +1,89 @@
+from datetime import date
+
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, TestCase, override_settings
+
+from conversations.models import ThinkingEntity
+from conversations.services import mood_auth
+from whirly.models import EPK, Contact, Note, Scene, Show, Venue
+
+SHEET = b'Name,Venue,City,Email,Scene\nPat Sample,The Sample Room,Tampa,pat@example.com,Tampa Bay\n'
+
+
+@override_settings(WHIRLY_PEOPLE=('justin', 'skyler'))
+class PagesTest(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.skyler = ThinkingEntity.objects.create(name='skyler', is_biological_human=True)
+        self.stranger = ThinkingEntity.objects.create(name='visitor', is_biological_human=True)
+        self.client = self.client_for(self.skyler, tier='wiki')     # any tier, if the name is on the list
+
+    def client_for(self, who, tier='key'):
+        _, token = mood_auth.enrol_device(who, 'laptop', tier=tier)
+        client = Client()
+        client.cookies[mood_auth.COOKIE] = token
+        return client
+
+    def test_private_to_the_people_named(self):
+        Contact.objects.create(name='Pat Sample', email='pat@example.com')
+        for client, why in [(Client(), 'signed out'), (self.client_for(self.stranger), 'not named')]:
+            for url in ['/whirly/', '/whirly/contacts/', '/whirly/import/']:
+                response = client.get(url)
+                self.assertEqual(response.status_code, 403, (why, url))
+                self.assertNotIn(b'pat@example.com', response.content)
+            response = client.post('/whirly/shows/new/', {'scene': 'Tampa Bay'})
+            self.assertEqual(response.status_code, 403)
+        self.assertEqual(Show.objects.count(), 0)
+        self.assertContains(self.client.get('/whirly/contacts/'), 'pat@example.com')
+
+    def test_a_show_from_wanted_to_confirmed(self):
+        response = self.client.post('/whirly/shows/new/', {
+            'scene': 'Tampa Bay', 'venue': 'The Sample Room', 'city': 'Tampa', 'date_note': 'a weekend in March'})
+        show = Show.objects.get()
+        self.assertRedirects(response, f'/whirly/shows/{show.pk}/')
+        self.assertEqual((show.status, show.scene.name, show.venue.scene.name), ('wanted', 'Tampa Bay', 'Tampa Bay'))
+
+        board = self.client.get('/whirly/')
+        self.assertContains(board, 'The Sample Room')
+        self.assertContains(board, 'a weekend in March')
+
+        self.client.post(f'/whirly/shows/{show.pk}/', {'form': 'move', 'status': 'pitched', 'note': 'sent the EPK'})
+        self.client.post(f'/whirly/shows/{show.pk}/', {
+            'form': 'details', 'date': '2027-03-13', 'deal': '$300 guarantee', 'lodging': 'a couch'})
+        self.client.post(f'/whirly/shows/{show.pk}/', {'form': 'move', 'status': 'confirmed'})
+        self.client.post(f'/whirly/shows/{show.pk}/', {'form': 'note', 'kind': 'email', 'body': 'See you then!'})
+        show.refresh_from_db()
+        self.assertEqual((show.status, show.date, show.public_date), ('confirmed', date(2027, 3, 13), date(2027, 3, 13)))
+        self.assertEqual(show.deal, '$300 guarantee')
+        self.assertEqual(list(show.whirly_notes.order_by('pk').values_list('body', 'written_by')), [
+            ('wanted: added', 'skyler'), ('wanted → pitched: sent the EPK', 'skyler'),
+            ('pitched → confirmed', 'skyler'), ('See you then!', 'skyler')])
+        page = self.client.get(f'/whirly/shows/{show.pk}/')
+        self.assertContains(page, 'See you then!')
+        self.assertContains(page, 'a couch')
+
+    def test_a_show_needs_a_place(self):
+        self.assertEqual(self.client.post('/whirly/shows/new/', {'date_note': 'sometime'}).status_code, 400)
+        self.assertEqual(self.client.post('/whirly/shows/1/', {'form': 'move', 'status': 'booked'}).status_code, 404)
+
+    def test_a_pitch(self):
+        show = Show.objects.create(scene=Scene.objects.create(name='Nashville'))
+        pat = Contact.objects.create(name='Pat Sample')
+        epk = EPK.objects.create(name='Bluegrass')
+        self.client.post(f'/whirly/shows/{show.pk}/', {'form': 'pitch', 'contact': pat.pk, 'epk': epk.pk, 'sent_on': '2026-12-16'})
+        self.assertEqual(str(show.pitches.get()), 'Bluegrass to Pat Sample')
+        self.assertEqual(show.pitches.get().sent_on, date(2026, 12, 16))
+
+    def test_import_tries_then_imports(self):
+        tried = self.client.post('/whirly/import/', {'go': 'try', 'sheet': SimpleUploadedFile('list.csv', SHEET)})
+        self.assertContains(tried, 'nothing written')
+        self.assertContains(tried, 'It would make 1 contacts')
+        self.assertEqual(Contact.objects.count(), 0)
+        done = self.client.post('/whirly/import/', {'go': 'import', 'sheet': SimpleUploadedFile('list.csv', SHEET)})
+        self.assertContains(done, 'Imported list.csv')
+        self.assertEqual(Contact.objects.get().venues.get().name, 'The Sample Room')
+        self.assertEqual(Venue.objects.get().scene.name, 'Tampa Bay')
+
+    def test_import_without_a_file(self):
+        self.assertContains(self.client.post('/whirly/import/', {'go': 'try'}), 'Choose the sheet first')

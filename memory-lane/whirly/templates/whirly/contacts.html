@@ -1,0 +1,41 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Contacts{% endblock %}
+{% block style %}
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.notes { white-space: pre-wrap; color: var(--muted); font-size: 12px; max-width: 28em; }
+  .table { overflow-x: auto; }
+{% endblock %}
+{% block main %}
+<h1>Contacts <span class="muted" style="font-weight:400">{{ contacts|length }}</span></h1>
+<p class="private">Private: given to us privately. Never on PickiPedia, never in a Mood.</p>
+<p><input type="search" id="find" placeholder="Find a name, a venue, a scene, a town…" autofocus></p>
+<div class="table box"><table>
+  <thead><tr><th>Name</th><th>Role</th><th>Email</th><th>Phone</th><th>Venues</th><th>Scenes</th><th>Notes</th></tr></thead>
+  <tbody>
+  {% for c in contacts %}
+    <tr>
+      <td>{{ c.name }}{% if c.organization %}<br><span class="muted">{{ c.organization }}</span>{% endif %}</td>
+      <td>{{ c.role }}</td>
+      <td>{% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% endif %}</td>
+      <td>{% if c.phone %}<a href="tel:{{ c.phone }}">{{ c.phone }}</a>{% endif %}</td>
+      <td>{% for v in c.venues.all %}{{ v }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td>
+      <td>{% for s in c.scenes.all %}{{ s.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
+      <td class="notes">{{ c.notes }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="7" class="muted">None yet. <a href="{% url 'whirly:import' %}">Import the sheet</a>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<script>
+  const find = document.getElementById('find');
+  find.addEventListener('input', () => {
+    const q = find.value.trim().toLowerCase();
+    for (const row of document.querySelectorAll('tbody tr')) {
+      row.hidden = q && !row.textContent.toLowerCase().includes(q);
+    }
+  });
+</script>
+{% endblock %}

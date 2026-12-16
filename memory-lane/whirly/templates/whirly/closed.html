@@ -1,0 +1,10 @@
+{% extends "whirly/_base.html" %}
+{% block main %}
+<h1>Whirly is private</h1>
+<p class="lede">It holds booking's contacts, what was said with talent buyers, deal terms and lodging, so it opens only for the band's booking people, signed in to magenta.</p>
+{% if signed_in %}
+<p>You're signed in, but not as one of them. If you ought to be, ask Justin.</p>
+{% else %}
+<p><a href="/moods/">Sign in to magenta</a>, then come back.</p>
+{% endif %}
+{% endblock %}

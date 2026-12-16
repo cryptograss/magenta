@@ -1,0 +1,188 @@
+"""Whirly's pages: the board of shows by status, a show, the contacts, and the import.
+
+All of it is booking's private half, so every page here is for WHIRLY_PEOPLE only,
+signed in to magenta with any device (services/mood_auth.py). Anyone else gets a
+403 that says so; nothing private is in it.
+"""
+
+from datetime import date
+from functools import wraps
+
+from django.conf import settings
+from django.db.models import Count
+from django.http import HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_GET, require_POST
+
+from conversations.services import mood_auth
+
+from .importing import import_contacts
+from .models import EPK, Contact, Note, Pitch, Scene, Show, Venue
+
+OPEN = [Show.WANTED, Show.PITCHED, Show.HELD, Show.CONFIRMED]
+CLOSED = [Show.PLAYED, Show.DECLINED, Show.CANCELLED]
+MAX_SHEET_BYTES = 5 * 1024 * 1024
+
+
+def reader_of(request):
+    """The name of the person behind this request if Whirly is theirs to read, else None."""
+    device = mood_auth.device_for(request)
+    if device is None:
+        return None
+    name = (device.entity.name or '').lower()
+    return name if name in settings.WHIRLY_PEOPLE else None
+
+
+def private(view):
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        who = reader_of(request)
+        if who is None:
+            signed_in = mood_auth.device_for(request) is not None
+            return render(request, 'whirly/closed.html', {'signed_in': signed_in}, status=403)
+        request.whirly_reader = who
+        return view(request, *args, **kwargs)
+    return wrapped
+
+
+def _date(value):
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
+def _scene(name):
+    name = (name or '').strip()
+    return Scene.objects.get_or_create(name=name)[0] if name else None
+
+
+def _venue(name, city, scene):
+    name, city = (name or '').strip(), (city or '').strip()
+    if not name:
+        return None
+    venue, made = Venue.objects.get_or_create(name=name, city=city, defaults={'scene': scene})
+    if not made and scene and not venue.scene:
+        venue.scene = scene
+        venue.save(update_fields=['scene', 'updated_at'])
+    return venue
+
+
+@require_GET
+@private
+def board(request):
+    shows = Show.objects.select_related('venue', 'scene', 'contact').order_by('date', 'created_at')
+    columns = [(status, label, [s for s in shows if s.status == status])
+               for status, label in Show.STATUSES if status in OPEN]
+    closed = [s for s in shows if s.status in CLOSED]
+    return render(request, 'whirly/board.html', {
+        'here': 'board',
+        'columns': columns,
+        'closed': closed,
+        'scenes': Scene.objects.annotate(n_shows=Count('shows')).order_by('-wanted', 'name'),
+        'contacts': Contact.objects.order_by('name'),
+        'reader': request.whirly_reader,
+        'counts': {'contacts': Contact.objects.count(), 'venues': Venue.objects.count()},
+    })
+
+
+@require_POST
+@private
+def show_add(request):
+    scene = _scene(request.POST.get('scene'))
+    venue = _venue(request.POST.get('venue'), request.POST.get('city'), scene)
+    if not (scene or venue):
+        return HttpResponseBadRequest('A show needs a scene or a venue.')
+    contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
+    show = Show.objects.create(
+        scene=scene or (venue.scene if venue else None), venue=venue, contact=contact,
+        date=_date(request.POST.get('date')), date_note=(request.POST.get('date_note') or '').strip()[:200],
+        notes=(request.POST.get('notes') or '').strip())
+    Note.objects.create(show=show, kind=Note.STATUS, written_by=request.whirly_reader, body='wanted: added')
+    return redirect('whirly:show', pk=show.pk)
+
+
+@private
+def show(request, pk):
+    show = get_object_or_404(Show.objects.select_related('venue', 'scene', 'contact'), pk=pk)
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        who = request.whirly_reader
+        if form == 'move':
+            status = request.POST.get('status')
+            if status not in dict(Show.STATUSES):
+                return HttpResponseBadRequest('No such status.')
+            if status != show.status:
+                show.move_to(status, said_by=who, note=(request.POST.get('note') or '').strip())
+        elif form == 'note':
+            body = (request.POST.get('body') or '').strip()
+            if body:
+                kind = request.POST.get('kind') if request.POST.get('kind') in dict(Note.KINDS) else Note.NOTE
+                Note.objects.create(show=show, contact=show.contact, kind=kind, body=body, written_by=who,
+                                    happened_at=None)
+        elif form == 'pitch':
+            Pitch.objects.create(
+                show=show, contact=Contact.objects.filter(pk=request.POST.get('contact') or None).first(),
+                epk=EPK.objects.filter(pk=request.POST.get('epk') or None).first(),
+                sent_on=_date(request.POST.get('sent_on')) or date.today(),
+                notes=(request.POST.get('notes') or '').strip())
+        elif form == 'details':
+            show.date = _date(request.POST.get('date'))
+            show.date_note = (request.POST.get('date_note') or '').strip()[:200]
+            show.contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
+            show.deal = (request.POST.get('deal') or '').strip()
+            show.lodging = (request.POST.get('lodging') or '').strip()
+            show.wiki_show_title = (request.POST.get('wiki_show_title') or '').strip()[:255]
+            show.notes = (request.POST.get('notes') or '').strip()
+            show.save()
+        else:
+            return HttpResponseBadRequest('Which form?')
+        return redirect('whirly:show', pk=show.pk)
+    return render(request, 'whirly/show.html', {
+        'here': 'board',
+        'show': show,
+        'statuses': Show.STATUSES,
+        'onward': show.ONWARD.get(show.status, []),
+        'notes': show.whirly_notes.all(),
+        'pitches': show.pitches.select_related('contact', 'epk'),
+        'contacts': Contact.objects.order_by('name'),
+        'epks': EPK.objects.all(),
+        'kinds': [k for k in Note.KINDS if k[0] != Note.STATUS],
+        'reader': request.whirly_reader,
+    })
+
+
+@require_GET
+@private
+def contacts(request):
+    return render(request, 'whirly/contacts.html', {
+        'here': 'contacts',
+        'contacts': Contact.objects.prefetch_related('venues', 'scenes').order_by('name'),
+        'reader': request.whirly_reader,
+    })
+
+
+@private
+def import_sheet(request):
+    report = None
+    error = ''
+    if request.method == 'POST':
+        sheet = request.FILES.get('sheet')
+        if sheet is None:
+            error = 'Choose the sheet first (a CSV: in Google Sheets, File → Download → Comma-separated values).'
+        elif sheet.size > MAX_SHEET_BYTES:
+            error = 'That file is bigger than a contact list ought to be (5 MB).'
+        else:
+            raw = sheet.read()
+            try:
+                text = raw.decode('utf-8-sig')
+            except UnicodeDecodeError:
+                text = raw.decode('latin-1')
+            dry_run = request.POST.get('go') != 'import'
+            report = import_contacts(text, dry_run=dry_run)
+            report.dry_run = dry_run
+            report.filename = sheet.name
+    return render(request, 'whirly/import.html', {
+        'here': 'import',
+        'report': report, 'error': error, 'reader': request.whirly_reader,
+    })
