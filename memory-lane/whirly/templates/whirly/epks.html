@@ -1,0 +1,35 @@
+{% extends "whirly/_base.html" %}
+{% block title %}EPKs{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .err { color: var(--err); }
+  .check { display: flex; gap: 6px; align-items: center; color: var(--ink); font-size: 13px; margin-top: 8px; }
+{% endblock %}
+{% block main %}
+<h1>EPKs</h1>
+<p class="lede">Press kits, one for each kind of room: bluegrass venues and festivals, crypto, AI and cypherpunk events. A pitch on a show's page says which went to whom. Tick "public" and it's listed on the <a href="{% url 'whirly:public' %}">public page</a>; otherwise only the people we pitch see it. Notes stay here.</p>
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
+<div class="grid">
+{% for e in epks %}
+  <form class="box" method="post">{% csrf_token %}<input type="hidden" name="pk" value="{{ e.pk }}">
+    <label>Name</label><input type="text" name="name" value="{{ e.name }}" required>
+    <label>Link</label><input type="url" name="url" value="{{ e.url }}" placeholder="https://">
+    <label>For</label><input type="text" name="meant_for" value="{{ e.meant_for }}" placeholder="bluegrass venues and festivals">
+    <label>Notes</label><textarea name="notes">{{ e.notes }}</textarea>
+    <label class="check"><input type="checkbox" name="public" value="yes"{% if e.public %} checked{% endif %}> public</label>
+    <p style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0">
+      <span class="muted" style="font-size:12px">{% if e.url %}<a href="{{ e.url }}" target="_blank" rel="noopener">open ↗</a> · {% endif %}pitched {{ e.n_pitches }} time{{ e.n_pitches|pluralize }}</span>
+      <button type="submit" class="quiet">Save</button></p>
+  </form>
+{% endfor %}
+  <form class="box" method="post">{% csrf_token %}
+    <h2 style="margin-top:0">A new EPK</h2>
+    <label>Name</label><input type="text" name="name" placeholder="Bluegrass" required>
+    <label>Link</label><input type="url" name="url" placeholder="https://epk.justinholmes.com/">
+    <label>For</label><input type="text" name="meant_for" placeholder="bluegrass venues and festivals">
+    <label>Notes</label><textarea name="notes"></textarea>
+    <label class="check"><input type="checkbox" name="public" value="yes"> public</label>
+    <p style="margin-bottom:0"><button type="submit">Add it</button></p>
+  </form>
+</div>
+{% endblock %}

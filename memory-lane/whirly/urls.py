@@ -11,4 +11,7 @@ urlpatterns = [
     path('contacts/', views.contacts, name='contacts'),
     path('import/', views.import_sheet, name='import'),
     path('people/', views.people, name='people'),
+    path('scenes/', views.scenes, name='scenes'),
+    path('epks/', views.epks, name='epks'),
+    path('public/', views.public, name='public'),
 ]
