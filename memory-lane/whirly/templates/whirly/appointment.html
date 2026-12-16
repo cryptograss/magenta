@@ -1,0 +1,20 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{{ item.title }}{% endblock %}
+{% block style %}.row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } form.box { max-width: 560px; }{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:calendar' %}">← Calendar</a></p>
+<h1>{{ item.title }}</h1>
+<p class="lede">{{ item.get_kind_display }} · {{ item.start|date:"D j M Y" }}{% if item.end %} to {{ item.end|date:"D j M Y" }}{% endif %}{% if item.added_by %} · added by {{ item.added_by }}{% endif %}{% if item.url %} · <a href="{{ item.url }}" rel="noopener">link ↗</a>{% endif %}</p>
+<form class="box" method="post">{% csrf_token %}
+  <label for="t">What</label><input type="text" id="t" name="title" value="{{ item.title }}" required>
+  <div class="row">
+    <div><label for="s">First day</label><input type="date" id="s" name="start" value="{{ item.start|date:'Y-m-d' }}" required></div>
+    <div><label for="e">Last day</label><input type="date" id="e" name="end" value="{{ item.end|date:'Y-m-d' }}"></div>
+    <div><label for="k">Kind</label><select id="k" name="kind">{% for value, label in kinds %}<option value="{{ value }}"{% if value == item.kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div><label for="u">Link</label><input type="url" id="u" name="url" value="{{ item.url }}"></div>
+  </div>
+  <label for="n">Notes</label><textarea id="n" name="notes">{{ item.notes }}</textarea>
+  <p style="display:flex;justify-content:space-between;margin-bottom:0"><button type="submit">Save</button>
+    <button type="submit" class="quiet" name="form" value="delete" onclick="return confirm('Take it off the calendar?')">Delete</button></p>
+</form>
+{% endblock %}

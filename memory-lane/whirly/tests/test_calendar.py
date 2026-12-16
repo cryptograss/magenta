@@ -1,0 +1,165 @@
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from django.core.cache import cache
+from django.test import Client, TestCase, override_settings
+
+from conversations.models import BlockAnchor, ThinkingEntity
+from conversations.services import mood_auth
+from whirly import calendar as cal
+from whirly.models import Appointment, Cell, Column, Note, Show
+
+
+class DatesTest(TestCase):
+    def test_ranges_and_lists(self):
+        self.assertEqual(cal.parse_dates('2027-03-13 to 2027-03-15, 2027-03-20'),
+                         [date(2027, 3, 13), date(2027, 3, 14), date(2027, 3, 15), date(2027, 3, 20)])
+        self.assertEqual(cal.parse_dates('2027-03-15..2027-03-13'), cal.parse_dates('2027-03-13 to 2027-03-15'))
+        self.assertEqual(cal.parse_dates(''), [])
+
+    def test_back_into_ranges(self):
+        text = '2027-03-13 to 2027-03-15, 2027-03-20'
+        self.assertEqual(cal.format_dates(cal.parse_dates(text)), text)
+
+    def test_what_it_cant_read(self):
+        with self.assertRaisesRegex(ValueError, "can't read 'March'"):
+            cal.parse_dates('2027-03-13, March')
+        with self.assertRaisesRegex(ValueError, 'at most'):
+            cal.parse_dates('2027-01-01 to 2027-12-31')
+
+
+@override_settings(WHIRLY_TIME_ZONE='America/Chicago')
+class MoonTest(TestCase):
+    """Against the US Naval Observatory's table (aa.usno.navy.mil, fetched 16 Dec 2026): new on
+    9 Dec 2026 00:52 UTC, full on 24 Dec 01:28 UTC, new on 7 Jan 2027 20:24 UTC; Central, the 8th,
+    the 23rd and the 7th."""
+
+    def test_full_and_new_on_their_days(self):
+        for day, event, utc in [(date(2026, 12, 8), 'new', datetime(2026, 12, 9, 0, 52)),
+                                (date(2026, 12, 23), 'full', datetime(2026, 12, 24, 1, 28)),
+                                (date(2027, 1, 7), 'new', datetime(2027, 1, 7, 20, 24))]:
+            m = cal.moon(day)
+            self.assertEqual(m['event'], event, day)
+            off = abs((m['at'].astimezone(ZoneInfo('UTC')).replace(tzinfo=None) - utc).total_seconds())
+            self.assertLess(off, 5 * 60, day)
+            self.assertEqual(cal.moon(day - timedelta(1))['event'], '', day)
+            self.assertEqual(cal.moon(day + timedelta(1))['event'], '', day)
+        self.assertEqual(cal.moon(date(2026, 12, 23))['emoji'], '🌕')
+        self.assertGreaterEqual(cal.moon(date(2026, 12, 23))['percent'], 99)
+        self.assertLessEqual(cal.moon(date(2026, 12, 8))['percent'], 1)
+
+    def test_first_quarter_is_half_lit_and_waxing(self):
+        m = cal.moon(date(2026, 12, 16))           # first quarter: 17 Dec 05:42 UTC
+        self.assertTrue(m['waxing'])
+        self.assertTrue(40 <= m['percent'] <= 55, m)
+
+
+@override_settings(WHIRLY_TIME_ZONE='America/Chicago')
+class NoonBlockTest(TestCase):
+    def test_past_from_anchors_future_counted(self):
+        day = date(2026, 12, 10)
+        ts = int(cal.noon(day).timestamp())
+        BlockAnchor.objects.create(number=1000, timestamp=ts - 120)
+        BlockAnchor.objects.create(number=1020, timestamp=ts + 120)
+        later = day + timedelta(2)
+        blocks = cal.noon_blocks([day, later])
+        self.assertEqual(blocks[day], (1010, True))
+        self.assertEqual(blocks[later], (1020 + (2 * 86400 - 120) // 12, False))   # no month of anchors: 12 s
+
+    def test_the_future_at_the_months_pace(self):
+        day = date(2026, 12, 10)
+        ts = int(cal.noon(day).timestamp())
+        BlockAnchor.objects.create(number=1_000_000, timestamp=ts - 30 * 86400)
+        BlockAnchor.objects.create(number=1_000_000 + 215_000, timestamp=ts)       # 216,000 slots, 1,000 missed
+        later = day + timedelta(150)
+        n, exact = cal.noon_blocks([later])[later]
+        self.assertFalse(exact)
+        self.assertEqual(n, 1_215_000 + int((int(cal.noon(later).timestamp()) - ts) * 215_000 / (30 * 86400)))  # noon by the band's clock, DST and all
+
+    def test_nothing_to_go_on(self):
+        self.assertEqual(cal.noon_blocks([date(2026, 12, 10)]), {})
+
+
+class CalendarPageTest(TestCase):
+    def setUp(self):
+        cache.clear()
+        justin = ThinkingEntity.objects.get_or_create(name='justin', defaults={'is_biological_human': True})[0]
+        _, token = mood_auth.enrol_device(justin, 'laptop', tier='key')
+        self.client = Client()
+        self.client.cookies[mood_auth.COOKIE] = token
+        self.today = cal.today()
+
+    def test_booked_show_added_straight_to_confirmed(self):
+        d = self.today + timedelta(10)
+        self.client.post('/whirly/shows/new/', {'venue': 'The Sample Room', 'city': 'Tampa', 'status': 'confirmed',
+                                                'date': d.isoformat()})
+        show = Show.objects.get()
+        self.assertEqual((show.status, show.date), ('confirmed', d))
+        self.assertEqual(Note.objects.get().body, 'confirmed: added')
+        page = self.client.get('/whirly/').content.decode()
+        self.assertIn('class="show confirmed"', page)
+        self.assertIn('The Sample Room', page)
+
+    def test_a_show_on_every_day_it_might_be(self):
+        a, b = self.today + timedelta(5), self.today + timedelta(20)
+        self.client.post('/whirly/shows/new/', {'venue': 'Sample Hall', 'status': 'held',
+                                                'maybe_dates': f'{a} to {a + timedelta(2)}, {b}'})
+        show = Show.objects.get()
+        self.assertEqual(len(show.days()), 4)
+        page = self.client.get('/whirly/').content.decode()
+        self.assertEqual(page.count('class="show held maybe"'), 4)
+        self.assertEqual(show.maybe_text, f'{a} to {a + timedelta(2)}, {b}')
+        # settled: one day only
+        self.client.post(f'/whirly/shows/{show.pk}/', {'form': 'details', 'date': b.isoformat(),
+                                                       'maybe_dates': show.maybe_text})
+        page = self.client.get('/whirly/').content.decode()
+        self.assertEqual(page.count('class="show held" href'), 1)
+        self.assertNotIn('class="show held maybe"', page)
+
+    def test_bad_dates_refused(self):
+        response = self.client.post('/whirly/shows/new/', {'venue': 'Sample Hall', 'maybe_dates': 'next week'})
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Show.objects.exists())
+
+    def test_rows(self):
+        page = self.client.get('/whirly/?before=3&after=4').content.decode()
+        self.assertIn('id="today"', page)
+        for n in ['-3', '>0<', '+4']:
+            self.assertIn(n, page)
+        self.assertNotIn('+5<', page)
+
+    def test_appointments(self):
+        start = self.today + timedelta(3)
+        self.client.post('/whirly/appointments/new/', {'title': 'Sample Fest', 'kind': 'festival',
+                                                       'start': start.isoformat(),
+                                                       'end': (start + timedelta(2)).isoformat()})
+        item = Appointment.objects.get()
+        self.assertEqual((item.added_by, item.end), ('justin', start + timedelta(2)))
+        page = self.client.get('/whirly/').content.decode()
+        self.assertEqual(page.count('Sample Fest'), 3)
+        self.client.post(f'/whirly/appointments/{item.pk}/', {'form': 'delete'})
+        self.assertFalse(Appointment.objects.exists())
+
+    def test_own_columns_and_cells(self):
+        self.client.post('/whirly/columns/', {'form': 'add', 'name': 'Practice'})
+        self.client.post('/whirly/columns/', {'form': 'add', 'name': 'Van'})
+        practice, van = Column.objects.all()
+        self.client.post('/whirly/columns/', {'form': 'left', 'pk': van.pk, 'name': 'Van'})
+        self.assertEqual([c.name for c in Column.objects.all()], ['Van', 'Practice'])
+        day = self.today + timedelta(1)
+        r = self.client.post('/whirly/cell/', {'column': practice.pk, 'day': day.isoformat(), 'text': 'Shady Grove'},
+                             HTTP_ACCEPT='application/json')
+        self.assertEqual(r.json(), {'text': 'Shady Grove'})
+        self.assertEqual(Cell.objects.get().written_by, 'justin')
+        page = self.client.get('/whirly/').content.decode()
+        self.assertIn('<th>Van</th><th>Practice</th>', page)
+        self.assertIn('>Shady Grove</td>', page)
+        self.client.post('/whirly/cell/', {'column': practice.pk, 'day': day.isoformat(), 'text': ''})
+        self.assertFalse(Cell.objects.exists())
+
+    def test_closed_to_strangers(self):
+        for url, data in [('/whirly/appointments/new/', {'title': 'x', 'start': '2027-01-01'}),
+                          ('/whirly/columns/', {'form': 'add', 'name': 'x'}),
+                          ('/whirly/cell/', {'column': 1, 'day': '2027-01-01', 'text': 'x'})]:
+            self.assertEqual(Client().post(url, data).status_code, 403, url)
+        self.assertFalse(Appointment.objects.exists() or Column.objects.exists())

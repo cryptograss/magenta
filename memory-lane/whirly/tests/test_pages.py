@@ -27,7 +27,7 @@ class PagesTest(TestCase):
     def test_private_to_the_people_named(self):
         Contact.objects.create(name='Pat Sample', email='pat@example.com')
         for client, why in [(Client(), 'signed out'), (self.client_for(self.stranger), 'not named')]:
-            for url in ['/whirly/', '/whirly/contacts/', '/whirly/import/']:
+            for url in ['/whirly/', '/whirly/board/', '/whirly/columns/', '/whirly/contacts/', '/whirly/import/']:
                 response = client.get(url)
                 self.assertEqual(response.status_code, 403, (why, url))
                 self.assertNotIn(b'pat@example.com', response.content)
@@ -43,7 +43,7 @@ class PagesTest(TestCase):
         self.assertRedirects(response, f'/whirly/shows/{show.pk}/')
         self.assertEqual((show.status, show.scene.name, show.venue.scene.name), ('wanted', 'Tampa Bay', 'Tampa Bay'))
 
-        board = self.client.get('/whirly/')
+        board = self.client.get('/whirly/board/')
         self.assertContains(board, 'The Sample Room')
         self.assertContains(board, 'a weekend in March')
 

@@ -13,7 +13,8 @@
   header { display: flex; align-items: center; gap: 14px; padding: 8px 18px; border-bottom: 1px solid var(--line);
            background: var(--panel); flex-wrap: wrap; }
   header .brand { font-weight: 700; color: var(--accent); text-decoration: none; }
-  header nav { display: flex; gap: 12px; font-size: 13px; flex: 1; }
+  header nav { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; flex: 1; }
+  @media (max-width: 560px) { header nav a { white-space: nowrap; } }
   header nav a { color: var(--muted); text-decoration: none; }
   header nav a:hover, header nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
   header .who { font-size: 12px; color: var(--muted); }
@@ -46,8 +47,9 @@
 <body>
 <header>
 {% block header %}
-  <a class="brand" href="{% url 'whirly:board' %}">🌀 Whirly</a>
+  <a class="brand" href="{% url 'whirly:calendar' %}">🌀 Whirly</a>
   <nav>
+    <a href="{% url 'whirly:calendar' %}"{% if here == 'calendar' %} aria-current="page"{% endif %}>Calendar</a>
     <a href="{% url 'whirly:board' %}"{% if here == 'board' %} aria-current="page"{% endif %}>Shows</a>
     <a href="{% url 'whirly:contacts' %}"{% if here == 'contacts' %} aria-current="page"{% endif %}>Contacts</a>
     <a href="{% url 'whirly:import' %}"{% if here == 'import' %} aria-current="page"{% endif %}>Import</a>

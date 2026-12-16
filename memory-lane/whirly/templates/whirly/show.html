@@ -11,14 +11,14 @@
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 {% endblock %}
 {% block main %}
-<p class="muted"><a href="{% url 'whirly:board' %}">← Shows</a></p>
+<p class="muted"><a href="{% url 'whirly:calendar' %}">← Calendar</a> · <a href="{% url 'whirly:board' %}">Shows</a></p>
 <h1>{% if show.venue %}{{ show.venue.name }}{% else %}{{ show.scene.name }}{% endif %}
   <span class="pill {{ show.status }}">{{ show.get_status_display }}</span></h1>
 <p class="lede">
   {% if show.scene %}{{ show.scene.name }}{% if show.scene.wiki_title %} (<a href="https://pickipedia.xyz/wiki/{{ show.scene.wiki_title|urlencode }}">PickiPedia</a>){% endif %}{% endif %}
   {% if show.venue.city %} · {{ show.venue.city }}{% endif %}
   {% if show.venue.wiki_title %} · <a href="https://pickipedia.xyz/wiki/{{ show.venue.wiki_title|urlencode }}">the venue on PickiPedia</a>{% endif %}
-  · {% if show.date %}{{ show.date|date:"l j F Y" }}{% elif show.date_note %}{{ show.date_note }}{% else %}no date yet{% endif %}
+  · {% if show.date %}{{ show.date|date:"l j F Y" }}{% elif show.maybe_text %}maybe {{ show.maybe_text }}{% elif show.date_note %}{{ show.date_note }}{% else %}no date yet{% endif %}
   {% if show.wiki_show_title %} · <a href="https://pickipedia.xyz/wiki/{{ show.wiki_show_title|urlencode }}">its Show page</a>{% endif %}
 </p>
 
@@ -59,8 +59,10 @@
       {% csrf_token %}<input type="hidden" name="form" value="details">
       <div class="row">
         <div><label for="d-date">Date</label><input type="date" id="d-date" name="date" value="{{ show.date|date:'Y-m-d' }}"></div>
-        <div><label for="d-window">or a window</label><input type="text" id="d-window" name="date_note" value="{{ show.date_note }}"></div>
+        <div><label for="d-window">or a window, in words</label><input type="text" id="d-window" name="date_note" value="{{ show.date_note }}"></div>
       </div>
+      <label for="d-maybe">Possible dates, until it's settled: a range or several (they show on the calendar)</label>
+      <input type="text" id="d-maybe" name="maybe_dates" value="{{ show.maybe_text }}" placeholder="2027-03-12 to 2027-03-14, 2027-03-20">
       <label for="d-contact">With</label>
       <select id="d-contact" name="contact"><option value="">nobody yet</option>
         {% for c in contacts %}<option value="{{ c.pk }}"{% if c.pk == show.contact_id %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>

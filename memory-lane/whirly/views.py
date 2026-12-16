@@ -7,18 +7,19 @@ nothing private is in it. The public page shows only what the contemplation call
 we want, the venues in them we're after, confirmed dates, and the EPKs marked public.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from functools import wraps
 
 from django.db.models import Count, F, Q
-from django.http import HttpResponseBadRequest
+from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
 
 from conversations.services import mood_auth
 
+from . import calendar as cal
 from .importing import import_contacts
-from .models import EPK, Access, Contact, Note, Pitch, Scene, Show, Venue
+from .models import EPK, Access, Appointment, Cell, Column, Contact, Note, Pitch, Scene, Show, Venue
 
 OPEN = [Show.WANTED, Show.PITCHED, Show.HELD, Show.CONFIRMED]
 CLOSED = [Show.PLAYED, Show.DECLINED, Show.CANCELLED]
@@ -82,6 +83,7 @@ def board(request):
         'closed': closed,
         'scenes': Scene.objects.annotate(n_shows=Count('shows')).order_by('-wanted', 'name'),
         'contacts': Contact.objects.order_by('name'),
+        'statuses': [st for st in Show.STATUSES if st[0] in OPEN],
         'reader': request.whirly_reader,
         'counts': {'contacts': Contact.objects.count(), 'venues': Venue.objects.count()},
     })
@@ -94,12 +96,19 @@ def show_add(request):
     venue = _venue(request.POST.get('venue'), request.POST.get('city'), scene)
     if not (scene or venue):
         return HttpResponseBadRequest('A show needs a scene or a venue.')
+    try:
+        maybe = [d.isoformat() for d in cal.parse_dates(request.POST.get('maybe_dates'))]
+    except ValueError as e:
+        return HttpResponseBadRequest(f'Possible dates: {e}.')
+    status = request.POST.get('status') or Show.WANTED
+    if status not in dict(Show.STATUSES):
+        return HttpResponseBadRequest('No such status.')
     contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
     show = Show.objects.create(
-        scene=scene or (venue.scene if venue else None), venue=venue, contact=contact,
+        scene=scene or (venue.scene if venue else None), venue=venue, contact=contact, status=status,
         date=_date(request.POST.get('date')), date_note=(request.POST.get('date_note') or '').strip()[:200],
-        notes=(request.POST.get('notes') or '').strip())
-    Note.objects.create(show=show, kind=Note.STATUS, written_by=request.whirly_reader, body='wanted: added')
+        maybe_dates=maybe, notes=(request.POST.get('notes') or '').strip())
+    Note.objects.create(show=show, kind=Note.STATUS, written_by=request.whirly_reader, body=f'{status}: added')
     return redirect('whirly:show', pk=show.pk)
 
 
@@ -128,6 +137,10 @@ def show(request, pk):
                 sent_on=_date(request.POST.get('sent_on')) or date.today(),
                 notes=(request.POST.get('notes') or '').strip())
         elif form == 'details':
+            try:
+                show.maybe_dates = [d.isoformat() for d in cal.parse_dates(request.POST.get('maybe_dates'))]
+            except ValueError as e:
+                return HttpResponseBadRequest(f'Possible dates: {e}.')
             show.date = _date(request.POST.get('date'))
             show.date_note = (request.POST.get('date_note') or '').strip()[:200]
             show.contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
@@ -210,7 +223,7 @@ def people(request):
         else:
             Access.objects.create(name=name, allowed=allowed, by=request.whirly_reader, note=note)
             if name == request.whirly_reader and not allowed:
-                return redirect('whirly:board')
+                return redirect('whirly:calendar')
             return redirect('whirly:people')
     return render(request, 'whirly/people.html', {
         'here': 'people',
@@ -301,3 +314,171 @@ def public(request):
         'epks': EPK.objects.filter(public=True).exclude(url=''),
     })
 
+
+
+# --- the calendar: the front page (Justin, 16 Dec 2026) ---
+
+DEFAULT_BEFORE, DEFAULT_AFTER, MOST_DAYS = 7, 150, 800
+
+
+def _int(value, default, lo, hi):
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+@require_GET
+@private
+def calendar(request):
+    """A row a day: days from now, weekday, date, shows by status, appointments, the moon, the block
+    at noon, then the band's own columns. Shows not yet settled appear on every day they might be."""
+    today = cal.today()
+    before = _int(request.GET.get('before'), DEFAULT_BEFORE, 0, MOST_DAYS)
+    after = _int(request.GET.get('after'), DEFAULT_AFTER, 0, MOST_DAYS)
+    first, last = today - timedelta(before), today + timedelta(after)
+    days = [first + timedelta(n) for n in range((last - first).days + 1)]
+
+    by_day = {d: [] for d in days}
+    undated = []
+    for show in Show.objects.select_related('venue', 'scene').exclude(status__in=[Show.DECLINED, Show.CANCELLED]):
+        on = show.days()
+        if not on:
+            if show.status in OPEN:
+                undated.append(show)
+            continue
+        for d in on:
+            if d in by_day:
+                by_day[d].append(show)
+    appointments = list(Appointment.objects.filter(start__lte=last).filter(Q(end__gte=first) | Q(end__isnull=True, start__gte=first)))
+    columns = list(Column.objects.all())
+    cells = {(c.column_id, c.day): c.text for c in Cell.objects.filter(day__gte=first, day__lte=last)}
+    blocks = cal.noon_blocks(days)
+    order = {s: i for i, (s, _) in enumerate(Show.STATUSES)}
+
+    rows = []
+    for d in days:
+        n = (d - today).days
+        rows.append({
+            'day': d, 'offset': n, 'today': n == 0, 'past': n < 0, 'weekend': d.weekday() >= 5,
+            'month_starts': d.day == 1,
+            'shows': sorted(by_day[d], key=lambda s: (order.get(s.status, 9), s.place)),
+            'appointments': [a for a in appointments if a.covers(d)],
+            'moon': cal.moon(d),
+            'block': (f'{blocks[d][0]:,}', blocks[d][1]) if d in blocks else None,
+            'cells': [(c, cells.get((c.pk, d), '')) for c in columns],
+        })
+    return render(request, 'whirly/calendar.html', {
+        'here': 'calendar',
+        'rows': rows,
+        'columns': columns,
+        'undated': undated,
+        'before': before, 'after': after,
+        'earlier': before + 30, 'later': after + 90,
+        'statuses': [st for st in Show.STATUSES if st[0] in OPEN],
+        'kinds': Appointment.KINDS,
+        'contacts': Contact.objects.order_by('name'),
+        'scenes': Scene.objects.order_by('name'),
+        'zone': cal.zone().key,
+        'reader': request.whirly_reader,
+    })
+
+
+@require_POST
+@private
+def appointment_add(request):
+    title = (request.POST.get('title') or '').strip()[:200]
+    start = _date(request.POST.get('start'))
+    if not (title and start):
+        return HttpResponseBadRequest('An appointment needs a title and a first day.')
+    end = _date(request.POST.get('end'))
+    if end and end < start:
+        start, end = end, start
+    kind = request.POST.get('kind') if request.POST.get('kind') in dict(Appointment.KINDS) else Appointment.OTHER
+    url = (request.POST.get('url') or '').strip()
+    Appointment.objects.create(title=title, kind=kind, start=start, end=end if end != start else None,
+                               url=url[:200] if url.startswith(('https://', 'http://')) else '',
+                               notes=(request.POST.get('notes') or '').strip(), added_by=request.whirly_reader)
+    return redirect('whirly:calendar')
+
+
+@private
+def appointment(request, pk):
+    item = get_object_or_404(Appointment, pk=pk)
+    if request.method == 'POST':
+        if request.POST.get('form') == 'delete':
+            item.delete()
+            return redirect('whirly:calendar')
+        title = (request.POST.get('title') or '').strip()[:200]
+        start = _date(request.POST.get('start'))
+        if title and start:
+            end = _date(request.POST.get('end'))
+            item.title, item.start = title, start
+            item.end = end if end and end > start else None
+            if request.POST.get('kind') in dict(Appointment.KINDS):
+                item.kind = request.POST.get('kind')
+            url = (request.POST.get('url') or '').strip()
+            item.url = url[:200] if url.startswith(('https://', 'http://')) else ''
+            item.notes = (request.POST.get('notes') or '').strip()
+            item.save()
+        return redirect('whirly:appointment', pk=item.pk)
+    return render(request, 'whirly/appointment.html', {
+        'here': 'calendar', 'item': item, 'kinds': Appointment.KINDS, 'reader': request.whirly_reader})
+
+
+@private
+def columns(request):
+    """The band's own columns: add, rename, move, take away (its notes go with it)."""
+    error = ''
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        name = (request.POST.get('name') or '').strip()[:60]
+        if form == 'add':
+            if not name:
+                error = 'A column needs a name.'
+            elif Column.objects.filter(name=name).exists():
+                error = f'There is a column called {name} already.'
+            else:
+                top = Column.objects.order_by('-position').values_list('position', flat=True).first()
+                Column.objects.create(name=name, position=(top or 0) + 1)
+        else:
+            column = get_object_or_404(Column, pk=request.POST.get('pk'))
+            if form == 'delete':
+                column.delete()
+            elif form == 'rename' and name and not Column.objects.filter(name=name).exclude(pk=column.pk).exists():
+                column.name = name
+                column.save()
+            elif form in ('left', 'right'):
+                ordered = list(Column.objects.all())
+                i = ordered.index(column)
+                j = i - 1 if form == 'left' else i + 1
+                if 0 <= j < len(ordered):
+                    ordered[i], ordered[j] = ordered[j], ordered[i]
+                    for position, c in enumerate(ordered):
+                        if c.position != position:
+                            c.position = position
+                            c.save(update_fields=['position'])
+        if not error:
+            return redirect('whirly:columns')
+    return render(request, 'whirly/columns.html', {
+        'here': 'calendar', 'columns': Column.objects.annotate(n=Count('cells')), 'error': error,
+        'reader': request.whirly_reader})
+
+
+@require_POST
+@private
+def cell(request):
+    """Set what a band's column says on a day; empty text clears it. Answers JSON, for the calendar's
+    click-to-edit, or redirects back to it."""
+    column = get_object_or_404(Column, pk=request.POST.get('column'))
+    day = _date(request.POST.get('day'))
+    if day is None:
+        return HttpResponseBadRequest('Which day?')
+    text = (request.POST.get('text') or '').strip()[:300]
+    if text:
+        Cell.objects.update_or_create(column=column, day=day, defaults={'text': text, 'written_by': request.whirly_reader})
+    else:
+        Cell.objects.filter(column=column, day=day).delete()
+    if request.headers.get('Accept', '').startswith('application/json'):
+        return JsonResponse({'text': text})
+    return redirect('whirly:calendar')
