@@ -8,6 +8,7 @@ from django.test import TestCase
 
 from whirly.importing import column_map, import_contacts
 from whirly.models import EPK, Contact, Note, Pitch, Scene, Show, Venue
+from whirly.tests import DATABASES, places
 
 # Sample rows, made up: no real person's details.
 SHEET = """﻿Name,Venue,City,State,Email,Phone,Scene,Capacity,Notes
@@ -19,9 +20,11 @@ Pat Sample,Second Sample Bar,St. Petersburg,FL,pat@example.com,,Tampa Bay,,also 
 
 
 class ShowStatusTests(TestCase):
+    databases = DATABASES
+
     def setUp(self):
         self.scene = Scene.objects.create(name='Tampa Bay', wiki_title='St. Pete')
-        self.venue = Venue.objects.create(name='The Sample Room', city='Tampa', scene=self.scene)
+        self.venue = Venue.objects.create(name='The Sample Room', scene=self.scene)
 
     def test_a_date_is_public_only_once_confirmed(self):
         show = Show.objects.create(venue=self.venue, scene=self.scene, date=date(2027, 2, 1))
@@ -62,6 +65,8 @@ class ShowStatusTests(TestCase):
 
 
 class ImportTests(TestCase):
+    databases = DATABASES
+
     def test_columns_are_matched_loosely(self):
         self.assertEqual(column_map(['Talent Buyer', 'E-mail', 'Cell', 'Club', 'State', 'Vibes']), {
             'Talent Buyer': 'name', 'E-mail': 'email', 'Cell': 'phone', 'Club': 'venue',
@@ -83,7 +88,25 @@ class ImportTests(TestCase):
         self.assertIn('also books this one', pat.notes)
         self.assertIn('Capacity: 120', pat.notes)                  # nothing in the sheet is lost
         room = Venue.objects.get(name='The Sample Room')
-        self.assertEqual((room.city, room.region, room.scene.name), ('Tampa', 'FL', 'Tampa Bay'))
+        self.assertEqual((room.scene.name, room.wiki_title), ('Tampa Bay', ''))
+        # its town and state are public: not kept, but handed back as its PickiPedia infobox
+        rooms = {p['name']: p for p in report.for_pickipedia}
+        self.assertEqual(sorted(rooms), ['Example Hall', 'Nashville', 'Second Sample Bar', 'Tampa Bay', 'The Sample Room'])
+        self.assertEqual(rooms['The Sample Room']['infobox'],
+                         '{{Venue\n|city=Tampa\n|state=FL\n|scene=Tampa Bay\n}}')
+        self.assertTrue(rooms['The Sample Room']['url'].endswith('/wiki/The_Sample_Room?action=edit'))
+        for c in Contact.objects.all():
+            self.assertNotIn('Tampa', c.notes)
+
+    def test_a_page_on_pickipedia_is_linked_and_not_asked_for(self):
+        with places(('venue', 'The Sample Room', {'city': 'Tampa', 'state': 'Florida'}),
+                    ('scene', 'Tampa Bay', {'state': 'Florida'})):
+            report = import_contacts(SHEET)
+            room = Venue.objects.get(name='The Sample Room')
+            self.assertEqual((room.wiki_title, room.where), ('The Sample Room', 'Tampa, Florida'))
+            self.assertEqual(Scene.objects.get(name='Tampa Bay').wiki_title, 'Tampa Bay')
+        self.assertNotIn('The Sample Room', [p['name'] for p in report.for_pickipedia])
+        self.assertNotIn('Tampa Bay', [p['name'] for p in report.for_pickipedia])
 
     def test_the_same_sheet_twice_changes_nothing(self):
         import_contacts(SHEET)

@@ -31,7 +31,7 @@
     <a class="card" href="{% url 'whirly:show' s.pk %}">
       <div class="where">{% if s.venue %}{{ s.venue.name }}{% else %}{{ s.scene.name }}{% endif %}</div>
       <div class="meta">
-        {% if s.venue and s.scene %}{{ s.scene.name }} · {% elif s.venue.city %}{{ s.venue.city }} · {% endif %}
+        {% if s.venue and s.scene %}{{ s.scene.name }} · {% elif s.venue.where %}{{ s.venue.where }} · {% endif %}
         {% if s.date %}{{ s.date|date:"D j M Y" }}{% elif s.maybe_dates %}maybe {{ s.maybe_text }}{% elif s.date_note %}{{ s.date_note }}{% else %}no date yet{% endif %}
         {% if s.contact %}<br>with {{ s.contact.name }}{% endif %}
       </div>
@@ -60,8 +60,7 @@
     <h2 style="margin-top:0">Add a show</h2>
     <div class="row">
       <div><label for="scene">Scene</label><input type="text" id="scene" name="scene" list="scene-names" placeholder="St. Pete"></div>
-      <div><label for="venue">Venue (if we know it)</label><input type="text" id="venue" name="venue" placeholder="Dee's Country Cocktail Lounge"></div>
-      <div><label for="city">City</label><input type="text" id="city" name="city"></div>
+      <div><label for="venue">Venue (if we know it)</label><input type="text" id="venue" name="venue" list="venue-pages" placeholder="Dee's Country Cocktail Lounge"></div>
       <div><label for="contact">With</label>
         <select id="contact" name="contact"><option value="">nobody yet</option>
           {% for c in contacts %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}</select></div>
@@ -72,6 +71,8 @@
     <label for="maybe_dates">or possible dates: a range or several</label><input type="text" id="maybe_dates" name="maybe_dates" placeholder="2027-03-12 to 2027-03-14, 2027-03-20">
     <label for="date_note">or a window, in words</label><input type="text" id="date_note" name="date_note" placeholder="a weekend in March">
     <label for="notes">Notes</label><textarea id="notes" name="notes"></textarea>
+    <p class="muted">A venue's town, website and the like go on its PickiPedia page, not here: a venue named as a page is titled is linked to it.</p>
+    <datalist id="venue-pages">{% for t in wiki_venues %}<option value="{{ t }}">{% endfor %}</datalist>
     <p><button type="submit">Add it</button></p>
     <datalist id="scene-names">{% for sc in scenes %}<option value="{{ sc.name }}">{% endfor %}</datalist>
   </form>

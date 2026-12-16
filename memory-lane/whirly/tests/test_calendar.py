@@ -8,9 +8,12 @@ from conversations.models import BlockAnchor, ThinkingEntity
 from conversations.services import mood_auth
 from whirly import calendar as cal
 from whirly.models import Appointment, Cell, Column, Note, Show
+from whirly.tests import DATABASES
 
 
 class DatesTest(TestCase):
+    databases = DATABASES
+
     def test_ranges_and_lists(self):
         self.assertEqual(cal.parse_dates('2027-03-13 to 2027-03-15, 2027-03-20'),
                          [date(2027, 3, 13), date(2027, 3, 14), date(2027, 3, 15), date(2027, 3, 20)])
@@ -34,6 +37,8 @@ class MoonTest(TestCase):
     9 Dec 2026 00:52 UTC, full on 24 Dec 01:28 UTC, new on 7 Jan 2027 20:24 UTC; Central, the 8th,
     the 23rd and the 7th."""
 
+    databases = DATABASES
+
     def test_full_and_new_on_their_days(self):
         for day, event, utc in [(date(2026, 12, 8), 'new', datetime(2026, 12, 9, 0, 52)),
                                 (date(2026, 12, 23), 'full', datetime(2026, 12, 24, 1, 28)),
@@ -56,6 +61,8 @@ class MoonTest(TestCase):
 
 @override_settings(WHIRLY_TIME_ZONE='America/Chicago')
 class NoonBlockTest(TestCase):
+    databases = DATABASES
+
     def test_past_from_anchors_future_counted(self):
         day = date(2026, 12, 10)
         ts = int(cal.noon(day).timestamp())
@@ -81,6 +88,8 @@ class NoonBlockTest(TestCase):
 
 
 class CalendarPageTest(TestCase):
+    databases = DATABASES
+
     def setUp(self):
         cache.clear()
         justin = ThinkingEntity.objects.get_or_create(name='justin', defaults={'is_biological_human': True})[0]
@@ -91,7 +100,7 @@ class CalendarPageTest(TestCase):
 
     def test_booked_show_added_straight_to_confirmed(self):
         d = self.today + timedelta(10)
-        self.client.post('/whirly/shows/new/', {'venue': 'The Sample Room', 'city': 'Tampa', 'status': 'confirmed',
+        self.client.post('/whirly/shows/new/', {'venue': 'The Sample Room', 'status': 'confirmed',
                                                 'date': d.isoformat()})
         show = Show.objects.get()
         self.assertEqual((show.status, show.date), ('confirmed', d))

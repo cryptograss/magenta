@@ -11,17 +11,17 @@
 {% endblock %}
 {% block main %}
 <h1>Scenes</h1>
-<p class="lede">A scene we want shows on the <a href="{% url 'whirly:public' %}">public page</a>, with the venues in it we're after (never their status or a date until it's confirmed). Give it its PickiPedia page and the public page links there.</p>
+<p class="lede">A scene we want shows on the <a href="{% url 'whirly:public' %}">public page</a>, with the venues in it we're after (never their status or a date until it's confirmed). Give it its PickiPedia page and the public page links there; where it is comes from that page, not from here.</p>
 <table>
-  <thead><tr><th>Scene</th><th>Want it?</th><th>PickiPedia page</th><th>Region</th><th>Venues · open shows</th><th></th></tr></thead>
+  <thead><tr><th>Scene</th><th>Want it?</th><th>PickiPedia page</th><th>Where, says PickiPedia</th><th>Venues · open shows</th><th></th></tr></thead>
   <tbody>
   {% for sc in scenes %}
   <tr>
     <td><form id="scene-{{ sc.pk }}" method="post">{% csrf_token %}<input type="hidden" name="pk" value="{{ sc.pk }}"></form><strong>{{ sc.name }}</strong></td>
     <td><label style="margin:0;color:var(--ink)"><input form="scene-{{ sc.pk }}" type="checkbox" name="wanted" value="yes"{% if sc.wanted %} checked{% endif %}> wanted</label></td>
-    <td><input form="scene-{{ sc.pk }}" type="text" name="wiki_title" value="{{ sc.wiki_title }}" placeholder="its page title" aria-label="PickiPedia page for {{ sc.name }}">
+    <td><input form="scene-{{ sc.pk }}" type="text" name="wiki_title" value="{{ sc.wiki_title }}" placeholder="its page title" list="scene-pages" aria-label="PickiPedia page for {{ sc.name }}">
       {% if sc.wiki_url %}<a href="{{ sc.wiki_url }}" target="_blank" rel="noopener" style="font-size:12px">open ↗</a>{% endif %}</td>
-    <td><input form="scene-{{ sc.pk }}" type="text" name="region" value="{{ sc.region }}" placeholder="state or country" aria-label="Region of {{ sc.name }}"></td>
+    <td class="muted">{% if sc.where %}{{ sc.where }}{% elif sc.wiki_url %}not on its page yet{% else %}no page{% endif %}</td>
     <td class="muted">{{ sc.n_venues }} · {{ sc.n_open }}</td>
     <td><button form="scene-{{ sc.pk }}" type="submit" class="quiet">Save</button></td>
   </tr>
@@ -30,6 +30,7 @@
   {% endfor %}
   </tbody>
 </table>
+<datalist id="scene-pages">{% for t in wiki_scenes %}<option value="{{ t }}">{% endfor %}</datalist>
 <form class="add" method="post">{% csrf_token %}<input type="hidden" name="form" value="add">
   <input type="text" name="name" placeholder="A scene: Tampa Bay, Asheville, Denver…" aria-label="New scene" required>
   <button type="submit">Add</button>

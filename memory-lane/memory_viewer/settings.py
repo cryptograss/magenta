@@ -121,6 +121,14 @@ DATABASES = {
     }
 }
 
+# Whirly (booking: contacts, deal terms, lodging) keeps its tables in a database of its own, on the
+# same Postgres, as the same user (Justin and magent, #interfaces.other-web, 16 Dec 2026): magenta's
+# own is mostly public, Whirly's is all private. Branch previews connect as memory_lane_preview,
+# which maybelle gives no CONNECT on it, and its dumps are its own. whirly/routers.py sends Whirly's
+# models here; a settings module without this alias (CI's SQLite) keeps them in 'default'.
+DATABASES['whirly'] = {**DATABASES['default'], 'NAME': os.getenv('WHIRLY_DB_NAME', 'magenta_whirly')}
+DATABASE_ROUTERS = ['whirly.routers.WhirlyRouter']
+
 # The watcher posts transcript lines in batches, and one line can hold a
 # base64 screenshot (1 MB+). Django's 2.5 MB default refused such batches
 # with a 400 the watcher then retried forever. The app's only POST

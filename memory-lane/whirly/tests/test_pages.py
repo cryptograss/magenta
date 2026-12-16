@@ -7,11 +7,14 @@ from django.test import Client, TestCase
 from conversations.models import ThinkingEntity
 from conversations.services import mood_auth
 from whirly.models import EPK, Access, Contact, Note, Scene, Show, Venue
+from whirly.tests import DATABASES
 
 SHEET = b'Name,Venue,City,Email,Scene\nPat Sample,The Sample Room,Tampa,pat@example.com,Tampa Bay\n'
 
 
 class PagesTest(TestCase):
+    databases = DATABASES
+
     def setUp(self):
         cache.clear()
         self.skyler = ThinkingEntity.objects.create(name='skyler', is_biological_human=True)
@@ -38,7 +41,7 @@ class PagesTest(TestCase):
 
     def test_a_show_from_wanted_to_confirmed(self):
         response = self.client.post('/whirly/shows/new/', {
-            'scene': 'Tampa Bay', 'venue': 'The Sample Room', 'city': 'Tampa', 'date_note': 'a weekend in March'})
+            'scene': 'Tampa Bay', 'venue': 'The Sample Room', 'date_note': 'a weekend in March'})
         show = Show.objects.get()
         self.assertRedirects(response, f'/whirly/shows/{show.pk}/')
         self.assertEqual((show.status, show.scene.name, show.venue.scene.name), ('wanted', 'Tampa Bay', 'Tampa Bay'))
@@ -89,6 +92,8 @@ class PagesTest(TestCase):
 
 
 class AccessTest(TestCase):
+    databases = DATABASES
+
     def setUp(self):
         cache.clear()
         self.skyler = ThinkingEntity.objects.create(name='skyler', is_biological_human=True)

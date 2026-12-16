@@ -16,16 +16,16 @@ class PitchInline(admin.TabularInline):
 
 @admin.register(Scene)
 class SceneAdmin(admin.ModelAdmin):
-    list_display = ['name', 'region', 'wanted', 'wiki_title']
-    list_filter = ['wanted', 'region']
-    search_fields = ['name', 'region', 'wiki_title']
+    list_display = ['name', 'wanted', 'wiki_title']
+    list_filter = ['wanted']
+    search_fields = ['name', 'wiki_title']
 
 
 @admin.register(Venue)
 class VenueAdmin(admin.ModelAdmin):
-    list_display = ['name', 'city', 'region', 'scene', 'wiki_title']
-    list_filter = ['scene', 'region']
-    search_fields = ['name', 'city', 'wiki_title']
+    list_display = ['name', 'scene', 'wiki_title']
+    list_filter = ['scene']
+    search_fields = ['name', 'wiki_title']
 
 
 @admin.register(Contact)

@@ -2,7 +2,7 @@
 {% block title %}Import{% endblock %}
 {% block main %}
 <h1>Import a contact list</h1>
-<p class="lede">A spreadsheet, saved as CSV (in Google Sheets: File → Download → Comma-separated values). Columns are matched by their names: name, email, phone, venue, city, state, scene, role, notes, and the like. A column Whirly doesn't know goes into the contact's notes, so nothing in the sheet is lost. Someone already here, by email or by name and phone, is added to rather than made twice: importing the same sheet again changes nothing.</p>
+<p class="lede">A spreadsheet, saved as CSV (in Google Sheets: File → Download → Comma-separated values). Columns are matched by their names: name, email, phone, venue, city, state, scene, role, notes, and the like. A column Whirly doesn't know goes into the contact's notes. A venue's town, state and website aren't kept here: they belong on its PickiPedia page, and the report gives you each new venue's infobox, filled from the sheet, to paste there. Someone already here, by email or by name and phone, is added to rather than made twice: importing the same sheet again changes nothing.</p>
 <p class="private">The file goes straight into Whirly's private tables. It isn't kept anywhere else.</p>
 
 <form class="box" method="post" enctype="multipart/form-data">
@@ -21,6 +21,14 @@
   <h2 style="margin-top:0">{% if report.dry_run %}Tried {{ report.filename }}: nothing written{% else %}Imported {{ report.filename }}{% endif %}</h2>
   <p>{{ report.rows }} rows. {% if report.dry_run %}It would make{% else %}Made{% endif %} {{ report.contacts_made }} contacts, and add to {{ report.contacts_added_to }} already here; {{ report.venues_made }} venues and {{ report.scenes_made }} scenes. {% if report.skipped %}{{ report.skipped }} rows skipped: no name, email or phone.{% endif %}</p>
   {% if report.unknown_columns %}<p class="muted">Kept in notes, as "column: value": {{ report.unknown_columns|join:", " }}.</p>{% endif %}
+  {% if report.for_pickipedia %}
+  <h3>For PickiPedia: {{ report.for_pickipedia|length }} with no page yet</h3>
+  <p class="muted">What the sheet says of each is public, so it goes on its page, not in Whirly. Open the page, paste the infobox, add what you know.{% if report.dry_run %} Whirly keeps none of this: it's here again when you import.{% endif %}</p>
+  {% for p in report.for_pickipedia %}
+  <div style="margin:8px 0"><strong>{{ p.name }}</strong> <span class="muted">({{ p.kind }})</span> · <a href="{{ p.url }}" target="_blank" rel="noopener">make its page ↗</a>
+    <pre style="white-space:pre-wrap; margin:4px 0">{{ p.infobox }}</pre></div>
+  {% endfor %}
+  {% endif %}
   {% if report.dry_run %}<p>If that looks right, choose the file again and press Import.</p>{% else %}<p><a href="{% url 'whirly:contacts' %}">See the contacts</a></p>{% endif %}
 </div>
 {% endif %}

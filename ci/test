@@ -11,6 +11,7 @@ pip install -q -r memory-lane/requirements.txt
 cd memory-lane
 cat > memory_viewer/_ci_sqlite.py <<'PY'
 from memory_viewer.settings import *  # noqa: F401,F403
-DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}}
+DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'},
+             'whirly': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}}  # Whirly's own (whirly/routers.py)
 PY
-DJANGO_SETTINGS_MODULE=memory_viewer._ci_sqlite PYTHONPATH=. python manage.py test conversations.tests
+DJANGO_SETTINGS_MODULE=memory_viewer._ci_sqlite PYTHONPATH=. python manage.py test conversations.tests whirly
