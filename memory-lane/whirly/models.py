@@ -1,0 +1,233 @@
+"""Whirly: booking and touring, kept in magenta.
+
+The design is on PickiPedia, at Cryptograss/Whirly (contemplation). In short:
+
+- The public half is PickiPedia's own pages. A scene, a venue and (once confirmed)
+  a show each name their page by title (`wiki_title`); Whirly keeps the title, not
+  a copy of what the page says.
+- The private half is these tables: contacts we were given privately, what was said
+  with venues and talent buyers, deal terms, and where we sleep. Private means
+  moderated, not secret: the emergents read it too. The branch-preview database role
+  is kept out of these tables (maybelle-config: magent/whirly-private).
+- Setlists and lineups never go here. They go on the Show page after the show.
+"""
+
+from django.db import models
+
+
+class Scene(models.Model):
+    """A place we want to play in: a town's or a region's music, as people there know it."""
+
+    name = models.CharField(max_length=200, unique=True)
+    wiki_title = models.CharField(max_length=255, blank=True,
+                                  help_text="Its PickiPedia page, e.g. 'St. Pete'.")
+    region = models.CharField(max_length=200, blank=True, help_text='State, province or country.')
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
+    wanted = models.BooleanField(default=True, help_text='Do we want to play here? Public.')
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class Venue(models.Model):
+    """A room, a festival or an event. Public: what it is lives on its PickiPedia page."""
+
+    name = models.CharField(max_length=200)
+    wiki_title = models.CharField(max_length=255, blank=True,
+                                  help_text="Its PickiPedia page, e.g. \"Dee's Country Cocktail Lounge\".")
+    scene = models.ForeignKey(Scene, null=True, blank=True, on_delete=models.SET_NULL, related_name='venues')
+    city = models.CharField(max_length=200, blank=True)
+    region = models.CharField(max_length=200, blank=True)
+    website = models.URLField(blank=True)
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['name']
+        constraints = [
+            models.UniqueConstraint(fields=['name', 'city'], name='whirly_venue_name_city'),
+        ]
+
+    def __str__(self):
+        return f'{self.name} ({self.city})' if self.city else self.name
+
+
+class Contact(models.Model):
+    """A talent buyer, a promoter, a venue's owner: someone we book with. Private."""
+
+    name = models.CharField(max_length=200)
+    role = models.CharField(max_length=100, blank=True, help_text='Talent buyer, owner, promoter...')
+    organization = models.CharField(max_length=200, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=50, blank=True)
+    venues = models.ManyToManyField(Venue, blank=True, related_name='contacts')
+    scenes = models.ManyToManyField(Scene, blank=True, related_name='contacts')
+    how_we_know_them = models.TextField(blank=True, help_text='Who introduced us, or where the details came from.')
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return f'{self.name}, {self.organization}' if self.organization else self.name
+
+
+class EPK(models.Model):
+    """An electronic press kit. Several, for different rooms: one for bluegrass venues and
+    festivals, one for crypto, AI and cypherpunk events (Justin, 14 Dec 2026)."""
+
+    name = models.CharField(max_length=200, unique=True)
+    url = models.URLField(blank=True)
+    meant_for = models.CharField(max_length=200, blank=True, help_text='Which rooms it is for.')
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['name']
+        verbose_name = 'EPK'
+        verbose_name_plural = 'EPKs'
+
+    def __str__(self):
+        return self.name
+
+
+class Show(models.Model):
+    """A show, from the moment we want it.
+
+    The scene and the venue are public from 'wanted'; the date only at 'confirmed', so a
+    date is never announced before the buyer announces it. Deal terms and lodging are
+    always private.
+    """
+
+    WANTED = 'wanted'
+    PITCHED = 'pitched'
+    HELD = 'held'
+    CONFIRMED = 'confirmed'
+    PLAYED = 'played'
+    DECLINED = 'declined'
+    CANCELLED = 'cancelled'
+    STATUSES = [
+        (WANTED, 'Wanted'),
+        (PITCHED, 'Pitched'),
+        (HELD, 'Held'),
+        (CONFIRMED, 'Confirmed'),
+        (PLAYED, 'Played'),
+        (DECLINED, 'Declined'),
+        (CANCELLED, 'Cancelled'),
+    ]
+    # Where a show goes next, in the usual run of things. Any status can still be set by hand.
+    ONWARD = {
+        WANTED: [PITCHED, CANCELLED],
+        PITCHED: [HELD, CONFIRMED, DECLINED, CANCELLED],
+        HELD: [CONFIRMED, DECLINED, CANCELLED],
+        CONFIRMED: [PLAYED, CANCELLED],
+        PLAYED: [],
+        DECLINED: [WANTED],
+        CANCELLED: [WANTED],
+    }
+
+    scene = models.ForeignKey(Scene, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
+    venue = models.ForeignKey(Venue, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
+    status = models.CharField(max_length=20, choices=STATUSES, default=WANTED, db_index=True)
+    date = models.DateField(null=True, blank=True, help_text='Public only once confirmed.')
+    date_note = models.CharField(max_length=200, blank=True, help_text="A window, if no date yet: 'a weekend in March'.")
+    contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows',
+                                help_text='Who we are booking it with.')
+    deal = models.TextField(blank=True, help_text='Guarantee, split, door: private.')
+    lodging = models.TextField(blank=True, help_text='Where we sleep: private.')
+    wiki_show_title = models.CharField(max_length=255, blank=True,
+                                       help_text="Its Show page once confirmed, e.g. 'Show:JustinHolmes-26985417'.")
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['date', 'created_at']
+
+    def __str__(self):
+        where = self.venue or self.scene or 'somewhere'
+        when = self.date.isoformat() if self.date else (self.date_note or 'no date')
+        return f'{where}, {when} [{self.status}]'
+
+    @property
+    def public_date(self):
+        """The date, if it may be shown to the world; else None."""
+        return self.date if self.status in (self.CONFIRMED, self.PLAYED) else None
+
+    def can_go_to(self, status):
+        return status in self.ONWARD.get(self.status, [])
+
+    def move_to(self, status, said_by='', note=''):
+        """Change the status, and keep a Note of the change. Returns the Note."""
+        if status not in dict(self.STATUSES):
+            raise ValueError(f'no such status: {status}')
+        before = self.status
+        self.status = status
+        self.save(update_fields=['status', 'updated_at'])
+        return Note.objects.create(
+            show=self, kind=Note.STATUS, written_by=said_by,
+            body=f'{before} → {status}' + (f': {note}' if note else ''),
+        )
+
+
+class Pitch(models.Model):
+    """Which EPK went to which talent buyer, for which show, and when."""
+
+    show = models.ForeignKey(Show, on_delete=models.CASCADE, related_name='pitches')
+    contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='pitches')
+    epk = models.ForeignKey(EPK, null=True, blank=True, on_delete=models.SET_NULL, related_name='pitches')
+    sent_on = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-sent_on', '-created_at']
+        verbose_name_plural = 'pitches'
+
+    def __str__(self):
+        return f'{self.epk or "no EPK"} to {self.contact or "nobody named"}'
+
+
+class Note(models.Model):
+    """What was said: an email or a text pasted in, a call, a thought. Private."""
+
+    EMAIL = 'email'
+    TEXT = 'text'
+    CALL = 'call'
+    MEETING = 'meeting'
+    NOTE = 'note'
+    STATUS = 'status'
+    KINDS = [
+        (EMAIL, 'Email'),
+        (TEXT, 'Text'),
+        (CALL, 'Call'),
+        (MEETING, 'In person'),
+        (NOTE, 'Note'),
+        (STATUS, 'Status change'),
+    ]
+
+    show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.CASCADE, related_name='whirly_notes')
+    contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.CASCADE, related_name='whirly_notes')
+    venue = models.ForeignKey(Venue, null=True, blank=True, on_delete=models.CASCADE, related_name='whirly_notes')
+    kind = models.CharField(max_length=20, choices=KINDS, default=NOTE)
+    body = models.TextField()
+    written_by = models.CharField(max_length=100, blank=True, help_text='A person or an emergent, by name.')
+    happened_at = models.DateTimeField(null=True, blank=True, help_text='When it was said, if not when it was typed in.')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.get_kind_display()}: {self.body[:60]}'
