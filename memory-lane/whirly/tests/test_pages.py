@@ -41,7 +41,7 @@ class PagesTest(TestCase):
 
     def test_a_show_from_wanted_to_confirmed(self):
         response = self.client.post('/whirly/shows/new/', {
-            'scene': 'Tampa Bay', 'venue': 'The Sample Room', 'city': 'Tampa', 'date_note': 'a weekend in March'})
+            'scene': 'Tampa Bay', 'venue': 'The Sample Room', 'date_note': 'a weekend in March'})
         show = Show.objects.get()
         self.assertRedirects(response, f'/whirly/shows/{show.pk}/')
         self.assertEqual((show.status, show.scene.name, show.venue.scene.name), ('wanted', 'Tampa Bay', 'Tampa Bay'))

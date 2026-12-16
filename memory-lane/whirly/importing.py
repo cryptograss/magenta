@@ -5,6 +5,11 @@ contact's name; 'Venue', 'Club', 'Room' the venue; and so on (HEADERS below). A 
 nobody recognises goes into the contact's notes as 'Column: value', so nothing in the
 sheet is lost. A contact already here, by email, or else by name and phone, is added
 to, not made twice. Running the same sheet again changes nothing.
+
+A venue's town, state and website, and a scene's region, are public, and live on PickiPedia, not in
+Whirly (Justin, 16 Dec 2026). A venue or scene with a PickiPedia page of the same title is linked to
+it. One without gets a line in the report (for_pickipedia): its page's infobox, filled from the
+sheet, ready to paste into the page. Those columns go nowhere else.
 """
 
 import csv
@@ -14,7 +19,7 @@ from dataclasses import dataclass, field
 
 from django.db import router, transaction
 
-from .models import Contact, Scene, Venue
+from .models import Contact, Scene, Venue, wiki_url
 
 HEADERS = {
     'name': ['name', 'contact', 'contact name', 'full name', 'talent buyer', 'buyer', 'person', 'who'],
@@ -57,6 +62,17 @@ class Report:
     venues_made: int = 0
     scenes_made: int = 0
     unknown_columns: list = field(default_factory=list)
+    for_pickipedia: list = field(default_factory=list)  # [{'name', 'kind', 'infobox', 'url'}], no page yet
+
+    def wants_page(self, kind, name, values):
+        if any(p['kind'] == kind and p['name'].lower() == name.lower() for p in self.for_pickipedia):
+            return
+        params = ''.join(f'\n|{k}={v}' for k, v in values.items() if v)
+        self.for_pickipedia.append({
+            'name': name, 'kind': kind,
+            'infobox': '{{' + kind.capitalize() + params + ('\n' if params else '') + '}}',
+            'url': wiki_url(name) + '?action=edit',
+        })
 
     def __str__(self):
         unknown = f"; kept in notes: {', '.join(self.unknown_columns)}" if self.unknown_columns else ''
@@ -115,16 +131,16 @@ def import_contacts(text, dry_run=False):
                 continue
             name = name or email or phone
 
-            scene = None
-            if row.get('scene'):
-                scene, made = Scene.objects.get_or_create(name=row['scene'], defaults={'region': row.get('region', '')})
-                report.scenes_made += made
-            venue = None
-            if row.get('venue'):
-                venue, made = Venue.objects.get_or_create(
-                    name=row['venue'], city=row.get('city', ''),
-                    defaults={'region': row.get('region', ''), 'scene': scene, 'website': row.get('website', '')})
-                report.venues_made += made
+            scene, made = Scene.named(row.get('scene'))
+            report.scenes_made += made
+            if scene and not scene.wiki_title:
+                report.wants_page('scene', scene.name, {'state': row.get('region', '')})
+            venue, made = Venue.named(row.get('venue'), scene)
+            report.venues_made += made
+            if venue and not venue.wiki_title:
+                report.wants_page('venue', venue.name, {
+                    'city': row.get('city', ''), 'state': row.get('region', ''),
+                    'scene': scene.wiki_title or scene.name if scene else '', 'website': row.get('website', '')})
 
             contact = _find_contact(name, email, phone)
             notes = '\n'.join(filter(None, [row.get('notes', '')] + extra))

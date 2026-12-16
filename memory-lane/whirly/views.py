@@ -19,6 +19,7 @@ from django.views.decorators.http import require_GET, require_POST
 from conversations.services import mood_auth
 
 from . import calendar as cal
+from . import wiki
 from .importing import import_contacts
 from .models import EPK, Access, Appointment, Cell, Column, Contact, Note, Pitch, Scene, Show, Venue
 from .routers import has_own
@@ -76,19 +77,11 @@ def _date(value):
 
 
 def _scene(name):
-    name = (name or '').strip()
-    return Scene.objects.get_or_create(name=name)[0] if name else None
+    return Scene.named(name)[0]
 
 
-def _venue(name, city, scene):
-    name, city = (name or '').strip(), (city or '').strip()
-    if not name:
-        return None
-    venue, made = Venue.objects.get_or_create(name=name, city=city, defaults={'scene': scene})
-    if not made and scene and not venue.scene:
-        venue.scene = scene
-        venue.save(update_fields=['scene', 'updated_at'])
-    return venue
+def _venue(name, scene):
+    return Venue.named(name, scene)[0]
 
 
 @require_GET
@@ -103,6 +96,7 @@ def board(request):
         'columns': columns,
         'closed': closed,
         'scenes': Scene.objects.annotate(n_shows=Count('shows')).order_by('-wanted', 'name'),
+        'wiki_venues': wiki.titles('venue'),
         'contacts': Contact.objects.order_by('name'),
         'statuses': [st for st in Show.STATUSES if st[0] in OPEN],
         'reader': request.whirly_reader,
@@ -114,7 +108,7 @@ def board(request):
 @private
 def show_add(request):
     scene = _scene(request.POST.get('scene'))
-    venue = _venue(request.POST.get('venue'), request.POST.get('city'), scene)
+    venue = _venue(request.POST.get('venue'), scene)
     if not (scene or venue):
         return HttpResponseBadRequest('A show needs a scene or a venue.')
     try:
@@ -170,6 +164,9 @@ def show(request, pk):
             show.wiki_show_title = (request.POST.get('wiki_show_title') or '').strip()[:255]
             show.notes = (request.POST.get('notes') or '').strip()
             show.save()
+            if show.venue and 'venue_wiki_title' in request.POST:
+                show.venue.wiki_title = (request.POST.get('venue_wiki_title') or '').strip()[:255]
+                show.venue.save(update_fields=['wiki_title', 'updated_at'])
         else:
             return HttpResponseBadRequest('Which form?')
         return redirect('whirly:show', pk=show.pk)
@@ -183,6 +180,7 @@ def show(request, pk):
         'contacts': Contact.objects.order_by('name'),
         'epks': EPK.objects.all(),
         'kinds': [k for k in Note.KINDS if k[0] != Note.STATUS],
+        'wiki_venues': wiki.titles('venue'),
         'reader': request.whirly_reader,
     })
 
@@ -257,17 +255,16 @@ def people(request):
 
 @private
 def scenes(request):
-    """The scenes: which we want (that's public), their PickiPedia page, their region."""
+    """The scenes: which we want (that's public), and their PickiPedia page, which says where they are."""
     if request.method == 'POST':
         if request.POST.get('form') == 'add':
             name = (request.POST.get('name') or '').strip()[:200]
             if name:
-                Scene.objects.get_or_create(name=name)
+                Scene.named(name)
         else:
             scene = get_object_or_404(Scene, pk=request.POST.get('pk'))
             scene.wanted = request.POST.get('wanted') == 'yes'
             scene.wiki_title = (request.POST.get('wiki_title') or '').strip()[:255]
-            scene.region = (request.POST.get('region') or '').strip()[:200]
             scene.save()
         return redirect('whirly:scenes')
     return render(request, 'whirly/scenes.html', {
@@ -275,6 +272,7 @@ def scenes(request):
         'scenes': Scene.objects.annotate(
             n_venues=Count('venues', distinct=True),
             n_open=Count('shows', filter=Q(shows__status__in=OPEN), distinct=True)).order_by('-wanted', 'name'),
+        'wiki_scenes': wiki.titles('scene'),
         'reader': request.whirly_reader,
     })
 
@@ -401,6 +399,7 @@ def calendar(request):
         'kinds': Appointment.KINDS,
         'contacts': Contact.objects.order_by('name'),
         'scenes': Scene.objects.order_by('name'),
+        'wiki_venues': wiki.titles('venue'),
         'zone': cal.zone().key,
         'reader': request.whirly_reader,
     })

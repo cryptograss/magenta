@@ -46,7 +46,10 @@ class MoveTest(TransactionTestCase):
         self.old_tables()
         S = lambda m: m._base_manager.using('default')
         sc = S(Scene).create(name='Sample Bay')
-        venue = S(Venue).create(name='The Sample Room', city='Tampa', scene=sc)
+        venue = S(Venue).create(name='The Sample Room', scene=sc)
+        with connections['default'].cursor() as cursor:     # and a town, as Whirly kept until 0006
+            cursor.execute("ALTER TABLE whirly_venue ADD COLUMN city varchar(200) NOT NULL DEFAULT ''")
+            cursor.execute("UPDATE whirly_venue SET city = 'Tampa'")
         pat = S(Contact).create(name='Pat Sample', email='pat@example.com')
         pat.venues.add(venue)
         S(Show).create(scene=sc, venue=venue, status='confirmed', contact=pat, deal='$300')
@@ -84,6 +87,7 @@ class MoveTest(TransactionTestCase):
         show = W(Show).get()
         self.assertEqual((show.deal, show.contact.email, show.venue.name, show.maybe_dates), ('$300', 'pat@example.com', 'The Sample Room', []))
         self.assertEqual(list(W(Contact).get().venues.values_list('name', flat=True)), ['The Sample Room'])
+        self.assertIn('{{Venue|city=Tampa}}', W(Venue).get().notes)        # the town, folded in, not lost
         self.assertEqual(sorted(W(Access).values_list('name', flat=True)), ['auntrhonda', 'justin', 'rj', 'skyler', 'visitor'])
         self.assertEqual(set(W(Access).values_list('created_at', flat=True)), {THEN})
         left = [t for t in connections['default'].introspection.table_names() if t.startswith('whirly_')]

@@ -12,7 +12,8 @@ Run by maybelle's deploy after `migrate --database whirly`; safe to run again. W
   (Its rows in django_migrations stay: the router keeps Whirly's migrations off that database.)
 
 An older Whirly table missing a newer column (magenta's database at an earlier migration) gets
-that column's default.
+that column's default. One with a column since dropped (a venue's town, before 16 Dec 2026) has
+what was in it folded into the row's notes (whirly/folding.py), as migration 0006 does.
 """
 
 from django.apps import apps
@@ -20,6 +21,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.core.management.color import no_style
 from django.db import connections, transaction
 
+from whirly.folding import GONE, fold
 from whirly.routers import ALIAS, has_own
 
 SOURCE = 'default'
@@ -104,6 +106,7 @@ class Command(BaseCommand):
                 for row in rows:
                     for f in lacking:
                         setattr(row, f.attname, f.get_default())
+                self._fold(m, have, rows)
                 stamps = [f for f in m._meta.concrete_fields if getattr(f, 'auto_now', False) or getattr(f, 'auto_now_add', False)]
                 kept = [(f, f.auto_now, f.auto_now_add) for f in stamps]
                 try:
@@ -117,6 +120,27 @@ class Command(BaseCommand):
             with connections[ALIAS].cursor() as cursor:
                 for statement in sql:
                     cursor.execute(statement)
+
+    def _fold(self, model, have, rows):
+        """Columns the old table has and Whirly no longer keeps: into each row's notes, not lost."""
+        table = model._meta.db_table
+        template, columns = GONE.get(table, ('', {}))
+        columns = {c: p for c, p in columns.items() if c in have}
+        if not columns:
+            return
+        conn = connections[SOURCE]
+        q = conn.ops.quote_name
+        with conn.cursor() as cursor:
+            cursor.execute(f'SELECT {q("id")}, {", ".join(q(c) for c in columns)} FROM {q(table)}')
+            gone = {r[0]: dict(zip(columns.values(), r[1:])) for r in cursor.fetchall()}
+        seen = set()
+        for row in rows:
+            values = gone.get(row.pk, {})
+            row.notes = fold(row.notes, template, values)
+            if table == 'whirly_venue':          # two rooms the town alone told apart
+                if (row.name.lower(), row.scene_id) in seen and values.get('city'):
+                    row.name = f"{row.name} ({values['city']})"[:200]
+                seen.add((row.name.lower(), row.scene_id))
 
     def _drop(self, old):
         conn = connections[SOURCE]

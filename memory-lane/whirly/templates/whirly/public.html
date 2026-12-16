@@ -34,7 +34,7 @@
     <span class="when">{% if s.date %}{{ s.date|date:"D j M Y" }}{% else %}date to come{% endif %}</span>
     <span class="what">
       {% if s.venue %}{% if s.venue.wiki_url %}<a href="{{ s.venue.wiki_url }}">{{ s.venue.name }}</a>{% else %}{{ s.venue.name }}{% endif %}{% elif s.scene %}{{ s.scene.name }}{% endif %}
-      <div class="sub">{% if s.venue.city %}{{ s.venue.city }}{% if s.venue.region %}, {{ s.venue.region }}{% endif %}{% endif %}{% if s.scene and s.venue and s.scene.name != s.venue.city %}{% if s.venue.city %} · {% endif %}{{ s.scene.name }}{% endif %}{% if s.show_url %} · <a href="{{ s.show_url }}">the show's page</a>{% endif %}</div>
+      <div class="sub">{% with town=s.venue.where %}{% if town %}{{ town }}{% endif %}{% if s.scene and s.venue %}{% if town %} · {% endif %}{{ s.scene.name }}{% endif %}{% endwith %}{% if s.show_url %} · <a href="{{ s.show_url }}">the show's page</a>{% endif %}</div>
     </span>
   </li>
   {% endfor %}
@@ -49,7 +49,7 @@
   {% for scene, venues in wanted %}
   <section class="box">
     <h3>{% if scene.wiki_url %}<a href="{{ scene.wiki_url }}">{{ scene.name }}</a>{% else %}{{ scene.name }}{% endif %}</h3>
-    {% if scene.region %}<div class="muted" style="font-size:12px">{{ scene.region }}</div>{% endif %}
+    {% with where=scene.where %}{% if where %}<div class="muted" style="font-size:12px">{{ where }}</div>{% endif %}{% endwith %}
     {% if venues %}<ul>{% for v in venues %}<li>{% if v.wiki_url %}<a href="{{ v.wiki_url }}">{{ v.name }}</a>{% else %}{{ v.name }}{% endif %}</li>{% endfor %}</ul>{% endif %}
   </section>
   {% endfor %}
@@ -73,7 +73,7 @@
   {% for s in played %}
   <li>
     <span class="when">{{ s.date|date:"j M Y" }}</span>
-    <span class="what">{% if s.venue %}{% if s.venue.wiki_url %}<a href="{{ s.venue.wiki_url }}">{{ s.venue.name }}</a>{% else %}{{ s.venue.name }}{% endif %}{% elif s.scene %}{{ s.scene.name }}{% endif %}{% if s.venue.city %}<span class="sub">, {{ s.venue.city }}</span>{% endif %}{% if s.show_url %} · <a href="{{ s.show_url }}">setlist and more</a>{% endif %}</span>
+    <span class="what">{% if s.venue %}{% if s.venue.wiki_url %}<a href="{{ s.venue.wiki_url }}">{{ s.venue.name }}</a>{% else %}{{ s.venue.name }}{% endif %}{% elif s.scene %}{{ s.scene.name }}{% endif %}{% with town=s.venue.where %}{% if town %}<span class="sub">, {{ town }}</span>{% endif %}{% endwith %}{% if s.show_url %} · <a href="{{ s.show_url }}">setlist and more</a>{% endif %}</span>
   </li>
   {% endfor %}
 </ul>

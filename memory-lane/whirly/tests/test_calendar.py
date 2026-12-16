@@ -100,7 +100,7 @@ class CalendarPageTest(TestCase):
 
     def test_booked_show_added_straight_to_confirmed(self):
         d = self.today + timedelta(10)
-        self.client.post('/whirly/shows/new/', {'venue': 'The Sample Room', 'city': 'Tampa', 'status': 'confirmed',
+        self.client.post('/whirly/shows/new/', {'venue': 'The Sample Room', 'status': 'confirmed',
                                                 'date': d.isoformat()})
         show = Show.objects.get()
         self.assertEqual((show.status, show.date), ('confirmed', d))

@@ -6,7 +6,7 @@ from django.test import Client, TestCase
 from conversations.models import ThinkingEntity
 from conversations.services import mood_auth
 from whirly.models import EPK, Contact, Note, Pitch, Scene, Show, Venue
-from whirly.tests import DATABASES
+from whirly.tests import DATABASES, places
 
 
 class PublicPageTest(TestCase):
@@ -16,12 +16,16 @@ class PublicPageTest(TestCase):
 
     def setUp(self):
         cache.clear()
+        wiki = places(('scene', 'Tampa Bay', {'region': 'Tampa Bay Area', 'state': 'Florida'}),
+                      ('venue', 'The Sample Room', {'city': 'Sampletown', 'state': 'Florida'}))
+        wiki.start()
+        self.addCleanup(wiki.stop)
         soon, later = date.today() + timedelta(days=30), date.today() + timedelta(days=60)
-        self.tampa = Scene.objects.create(name='Tampa Bay', wiki_title='Tampa Bay', region='Florida')
+        self.tampa = Scene.objects.create(name='Tampa Bay', wiki_title='Tampa Bay')
         Scene.objects.create(name='Somewhere Else', wanted=False)
-        room = Venue.objects.create(name='The Sample Room', city='Tampa', scene=self.tampa, wiki_title="The Sample Room")
-        hall = Venue.objects.create(name='Sample Hall', city='Tampa', scene=self.tampa)
-        barn = Venue.objects.create(name='The Sample Barn', city='Tampa', scene=self.tampa)
+        room = Venue.objects.create(name='The Sample Room', scene=self.tampa, wiki_title="The Sample Room")
+        hall = Venue.objects.create(name='Sample Hall', scene=self.tampa)
+        barn = Venue.objects.create(name='The Sample Barn', scene=self.tampa)
         pat = Contact.objects.create(name='Pat Sample', email='pat@example.com', phone='555-0100')
         self.confirmed = Show.objects.create(scene=self.tampa, venue=room, status=Show.CONFIRMED, date=soon,
                                              contact=pat, deal='$300 guarantee', lodging='the green couch',
@@ -51,6 +55,8 @@ class PublicPageTest(TestCase):
         self.assertContains(response, 'https://pickipedia.xyz/wiki/Show:Sample-1')
         self.assertContains(response, 'Sample Hall')              # a venue sought is public from 'wanted'
         self.assertContains(response, 'https://epk.example/bg')
+        self.assertContains(response, 'Sampletown, Florida')        # read from the venue's page
+        self.assertContains(response, 'Tampa Bay Area, Florida')    # and the scene's
 
     def test_what_is_not(self):
         body = Client().get('/whirly/public/').content.decode()
@@ -88,9 +94,9 @@ class ScenesAndEPKsTest(TestCase):
         self.client.post('/whirly/scenes/', {'form': 'add', 'name': 'Asheville'})
         scene = Scene.objects.get()
         self.assertTrue(scene.wanted)
-        self.client.post('/whirly/scenes/', {'pk': scene.pk, 'wiki_title': 'Asheville', 'region': 'North Carolina'})
+        self.client.post('/whirly/scenes/', {'pk': scene.pk, 'wiki_title': 'Asheville'})
         scene.refresh_from_db()
-        self.assertEqual((scene.wanted, scene.wiki_title, scene.region), (False, 'Asheville', 'North Carolina'))
+        self.assertEqual((scene.wanted, scene.wiki_title), (False, 'Asheville'))
         self.assertContains(self.client.get('/whirly/scenes/'), 'Asheville')
         self.assertNotContains(Client().get('/whirly/public/'), 'Asheville')
 

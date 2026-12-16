@@ -55,8 +55,7 @@
     <summary>Add a show: booked, in the works, or wanted</summary>
     <form method="post" action="{% url 'whirly:show_add' %}">{% csrf_token %}
       <div class="row">
-        <div><label for="a-venue">Venue</label><input type="text" id="a-venue" name="venue" placeholder="Dee's Country Cocktail Lounge"></div>
-        <div><label for="a-city">City</label><input type="text" id="a-city" name="city"></div>
+        <div><label for="a-venue">Venue</label><input type="text" id="a-venue" name="venue" list="venue-pages" placeholder="Dee's Country Cocktail Lounge"></div>
         <div><label for="a-scene">Scene</label><input type="text" id="a-scene" name="scene" list="scene-names"></div>
         <div><label for="a-status">Where it stands</label>
           <select id="a-status" name="status">{% for value, label in statuses %}<option value="{{ value }}"{% if value == 'confirmed' %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
@@ -67,6 +66,7 @@
       <label for="a-maybe">or possible dates: a range, or several</label>
       <input type="text" id="a-maybe" name="maybe_dates" placeholder="2027-03-12 to 2027-03-14, 2027-03-20">
       <p style="margin-bottom:0"><button type="submit">Add the show</button></p>
+      <datalist id="venue-pages">{% for t in wiki_venues %}<option value="{{ t }}">{% endfor %}</datalist>
       <datalist id="scene-names">{% for sc in scenes %}<option value="{{ sc.name }}">{% endfor %}</datalist>
     </form>
   </details>

@@ -4,7 +4,8 @@ The design is on PickiPedia, at Cryptograss/Whirly (contemplation). In short:
 
 - The public half is PickiPedia's own pages. A scene, a venue and (once confirmed)
   a show each name their page by title (`wiki_title`); Whirly keeps the title, not
-  a copy of what the page says.
+  a copy of what the page says: a venue's town, state, website and place on a map are
+  read from its page (whirly/wiki.py), never typed in here (Justin, 16 Dec 2026).
 - The private half is these tables: contacts we were given privately, what was said
   with venues and talent buyers, deal terms, and where we sleep. Private means
   moderated, not secret: the emergents read it too. The branch-preview database role
@@ -33,12 +34,9 @@ class Scene(models.Model):
 
     name = models.CharField(max_length=200, unique=True)
     wiki_title = models.CharField(max_length=255, blank=True,
-                                  help_text="Its PickiPedia page, e.g. 'St. Pete'.")
-    region = models.CharField(max_length=200, blank=True, help_text='State, province or country.')
-    latitude = models.FloatField(null=True, blank=True)
-    longitude = models.FloatField(null=True, blank=True)
+                                  help_text="Its PickiPedia page, e.g. 'St. Pete': its region and state are read from there.")
     wanted = models.BooleanField(default=True, help_text='Do we want to play here? Public.')
-    notes = models.TextField(blank=True)
+    notes = models.TextField(blank=True, help_text='Private.')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -52,35 +50,86 @@ class Scene(models.Model):
     def wiki_url(self):
         return wiki_url(self.wiki_title)
 
+    @property
+    def where(self):
+        """Its region and state, from its PickiPedia page; '' without one."""
+        from . import wiki
+        return wiki.where(self.wiki_title, 'scene')
+
+    @classmethod
+    def named(cls, name):
+        """The scene of that name, made if new, and linked to its PickiPedia page if one has that title."""
+        from . import wiki
+        name = (name or '').strip()[:200]
+        if not name:
+            return None, False
+        scene, made = cls.objects.get_or_create(name=name)
+        if not scene.wiki_title:
+            found = wiki.page(name, 'scene')
+            if found:
+                scene.wiki_title = found['title']
+                scene.save(update_fields=['wiki_title', 'updated_at'])
+        return scene, made
+
 
 class Venue(models.Model):
-    """A room, a festival or an event. Public: what it is lives on its PickiPedia page."""
+    """A room, a festival or an event. What it is (its town, its website, where it is) lives on its
+    PickiPedia page, from Template:Venue; here, only which page, which scene, and what we think of it."""
 
     name = models.CharField(max_length=200)
     wiki_title = models.CharField(max_length=255, blank=True,
                                   help_text="Its PickiPedia page, e.g. \"Dee's Country Cocktail Lounge\".")
     scene = models.ForeignKey(Scene, null=True, blank=True, on_delete=models.SET_NULL, related_name='venues')
-    city = models.CharField(max_length=200, blank=True)
-    region = models.CharField(max_length=200, blank=True)
-    website = models.URLField(blank=True)
-    latitude = models.FloatField(null=True, blank=True)
-    longitude = models.FloatField(null=True, blank=True)
-    notes = models.TextField(blank=True)
+    notes = models.TextField(blank=True, help_text='Private.')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ['name']
         constraints = [
-            models.UniqueConstraint(fields=['name', 'city'], name='whirly_venue_name_city'),
+            models.UniqueConstraint(fields=['name', 'scene'], name='whirly_venue_name_scene'),
         ]
 
     def __str__(self):
-        return f'{self.name} ({self.city})' if self.city else self.name
+        return self.name
 
     @property
     def wiki_url(self):
         return wiki_url(self.wiki_title)
+
+    @property
+    def where(self):
+        """Its town and state, from its PickiPedia page; '' without one."""
+        from . import wiki
+        return wiki.where(self.wiki_title, 'venue')
+
+    @property
+    def new_page_url(self):
+        """Where to start its PickiPedia page, titled as we name it."""
+        return wiki_url(self.name) + '?action=edit'
+
+    @classmethod
+    def named(cls, name, scene=None):
+        """The venue of that name (in that scene, if one is given), made if new, and linked to its
+        PickiPedia page if one has that title. A venue known with no scene takes the scene given."""
+        from . import wiki
+        name = (name or '').strip()[:200]
+        if not name:
+            return None, False
+        same = cls.objects.filter(name__iexact=name)
+        venue = (same.filter(scene=scene).first() or same.filter(scene__isnull=True).first()) if scene else same.first()
+        made = venue is None
+        if made:
+            venue = cls.objects.create(name=name, scene=scene)
+        elif scene and not venue.scene:
+            venue.scene = scene
+            venue.save(update_fields=['scene', 'updated_at'])
+        if not venue.wiki_title:
+            found = wiki.page(name, 'venue')
+            if found:
+                venue.wiki_title = found['title']
+                venue.save(update_fields=['wiki_title', 'updated_at'])
+        return venue, made
 
 
 class Contact(models.Model):
