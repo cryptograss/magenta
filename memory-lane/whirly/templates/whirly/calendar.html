@@ -7,6 +7,9 @@
   .adds .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   details.add > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 13px; }
   .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  /* Wide enough for every column: no sideways scroll, so the heads stick to the window as you scroll up. */
+  @media (min-width: 800px) { .wrap { overflow: visible; } }
+  .cal tr { scroll-margin-top: 34px; }
   table.cal { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 13px; }
   .cal th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font-size: 11.5px;
             color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -50,6 +53,38 @@
   </div>
 </div>
 
+<p class="more"><a href="?before={{ before }}&after={{ later }}">↑ later</a>
+  <span class="muted">Moon and block at noon, {{ zone }}. A block to come is counted on at the chain's pace this past month (≈).
+  <a href="{% url 'whirly:columns' %}">Your own columns…</a></span></p>
+
+<div class="wrap">
+<table class="cal">
+  <thead><tr>
+    <th title="days from today">Days</th><th>Day</th><th>Date</th><th>Shows</th><th>Also</th><th>Moon</th><th>Block at noon</th>
+    {% for c in columns %}<th>{{ c.name }}</th>{% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for r in rows %}
+    {% if forloop.first or r.month_ends %}<tr class="month"><td colspan="{{ columns|length|add:7 }}">{{ r.day|date:"F Y" }}</td></tr>{% endif %}
+    <tr class="{% if r.today %}today{% elif r.past %}past{% endif %}{% if r.weekend %} weekend{% endif %}"{% if r.today %} id="today"{% endif %}{% if r.lands %} data-lands{% endif %}>
+      <td class="n">{% if r.offset > 0 %}+{% endif %}{{ r.offset }}</td>
+      <td class="dow">{{ r.day|date:"D" }}</td>
+      <td class="date">{{ r.day|date:"j M" }}</td>
+      <td>{% for s in r.shows %}<a class="show {{ s.status }}{% if not s.settled %} maybe{% endif %}" href="{% url 'whirly:show' s.pk %}" title="{{ s.get_status_display }}{% if not s.settled %}, not settled{% endif %}">{{ s.place }}{% if not s.settled %}?{% endif %}</a>{% endfor %}</td>
+      <td>{% for a in r.appointments %}<a class="appt" href="{% url 'whirly:appointment' a.pk %}">{{ a.title }} <span class="k">{{ a.get_kind_display|lower }}</span></a>{% endfor %}</td>
+      <td class="moon" title="{{ r.moon.percent }}% lit, {% if r.moon.waxing %}waxing{% else %}waning{% endif %}{% if r.moon.at %}; {{ r.moon.event }} at {{ r.moon.at_text }}{% endif %}">{{ r.moon.emoji }} <span class="pct">{{ r.moon.percent }}%</span>{% if r.moon.event %}<span class="ev">{{ r.moon.event }}</span>{% endif %}</td>
+      <td class="blk">{% if r.block %}{% if r.block.1 %}{{ r.block.0 }}{% else %}<span class="est">≈{{ r.block.0 }}</span>{% endif %}{% endif %}</td>
+      {% for c, text in r.cells %}<td class="mine" data-column="{{ c.pk }}" data-day="{{ r.day|date:'Y-m-d' }}" title="{{ c.name }}, {{ r.day|date:'j M' }}: click to write">{{ text }}</td>{% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="more"><a href="?before={{ earlier }}&after={{ after }}">↓ earlier</a></p>
+{% if undated %}
+<p class="undated"><span class="muted">No dates yet:</span>
+  {% for s in undated %}<a class="show {{ s.status }} maybe" href="{% url 'whirly:show' s.pk %}">{{ s.place }}{% if s.date_note %} · {{ s.date_note }}{% endif %}</a>{% endfor %}</p>
+{% endif %}
 <div class="adds">
   <details class="add box">
     <summary>Add a show: booked, in the works, or wanted</summary>
@@ -85,39 +120,7 @@
   </details>
 </div>
 
-{% if undated %}
-<p class="undated"><span class="muted">No dates yet:</span>
-  {% for s in undated %}<a class="show {{ s.status }} maybe" href="{% url 'whirly:show' s.pk %}">{{ s.place }}{% if s.date_note %} · {{ s.date_note }}{% endif %}</a>{% endfor %}</p>
-{% endif %}
 
-<p class="more"><a href="?before={{ earlier }}&after={{ after }}">↑ earlier</a>
-  <span class="muted">Moon and block at noon, {{ zone }}. A block to come is counted on at the chain's pace this past month (≈).
-  <a href="{% url 'whirly:columns' %}">Your own columns…</a></span></p>
-
-<div class="wrap">
-<table class="cal">
-  <thead><tr>
-    <th title="days from today">Days</th><th>Day</th><th>Date</th><th>Shows</th><th>Also</th><th>Moon</th><th>Block at noon</th>
-    {% for c in columns %}<th>{{ c.name }}</th>{% endfor %}
-  </tr></thead>
-  <tbody>
-  {% for r in rows %}
-    {% if forloop.first or r.month_starts %}<tr class="month"><td colspan="{{ columns|length|add:7 }}">{{ r.day|date:"F Y" }}</td></tr>{% endif %}
-    <tr class="{% if r.today %}today{% elif r.past %}past{% endif %}{% if r.weekend %} weekend{% endif %}"{% if r.today %} id="today"{% endif %}>
-      <td class="n">{% if r.offset > 0 %}+{% endif %}{{ r.offset }}</td>
-      <td class="dow">{{ r.day|date:"D" }}</td>
-      <td class="date">{{ r.day|date:"j M" }}</td>
-      <td>{% for s in r.shows %}<a class="show {{ s.status }}{% if not s.settled %} maybe{% endif %}" href="{% url 'whirly:show' s.pk %}" title="{{ s.get_status_display }}{% if not s.settled %}, not settled{% endif %}">{{ s.place }}{% if not s.settled %}?{% endif %}</a>{% endfor %}</td>
-      <td>{% for a in r.appointments %}<a class="appt" href="{% url 'whirly:appointment' a.pk %}">{{ a.title }} <span class="k">{{ a.get_kind_display|lower }}</span></a>{% endfor %}</td>
-      <td class="moon" title="{{ r.moon.percent }}% lit, {% if r.moon.waxing %}waxing{% else %}waning{% endif %}{% if r.moon.at %}; {{ r.moon.event }} at {{ r.moon.at_text }}{% endif %}">{{ r.moon.emoji }} <span class="pct">{{ r.moon.percent }}%</span>{% if r.moon.event %}<span class="ev">{{ r.moon.event }}</span>{% endif %}</td>
-      <td class="blk">{% if r.block %}{% if r.block.1 %}{{ r.block.0 }}{% else %}<span class="est">≈{{ r.block.0 }}</span>{% endif %}{% endif %}</td>
-      {% for c, text in r.cells %}<td class="mine" data-column="{{ c.pk }}" data-day="{{ r.day|date:'Y-m-d' }}" title="{{ c.name }}, {{ r.day|date:'j M' }}: click to write">{{ text }}</td>{% endfor %}
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
-<p class="more"><a href="?before={{ before }}&after={{ later }}">↓ later</a></p>
 
 <form id="cell-form" method="post" action="{% url 'whirly:cell' %}" hidden>{% csrf_token %}</form>
 <script>
@@ -131,8 +134,9 @@
       headers: {'X-CSRFToken': token, 'Accept': 'application/json'}, credentials: 'same-origin'});
     if (r.ok) td.textContent = (await r.json()).text; else alert('Not saved: ' + r.status);
   }));
-  const today = document.getElementById('today');
-  if (today && !location.hash) today.scrollIntoView({block: 'center'});
+  // Open with the next few weeks in view: the row LANDS_AT days ahead at the top, today below it.
+  const lands = document.querySelector('tr[data-lands]') || document.getElementById('today');
+  if (lands && !location.hash) lands.scrollIntoView({block: 'start'});
 })();
 </script>
 {% endblock %}
