@@ -1,0 +1,30 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Your columns{% endblock %}
+{% block style %}
+  .col { display: flex; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); max-width: 640px; }
+  .col form { display: flex; gap: 6px; align-items: center; }
+  .col input[type=text] { width: 14em; }
+  .err { color: var(--err); }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:calendar' %}">← Calendar</a></p>
+<h1>Your own columns</h1>
+<p class="lede">Columns of the band's own on the calendar, after the block: a practice log, who has the van, what we're working up. Click a day's box on the calendar to write in it. Deleting a column deletes what's written in it.</p>
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
+{% for c in columns %}
+<div class="col">
+  <form method="post">{% csrf_token %}<input type="hidden" name="pk" value="{{ c.pk }}">
+    <input type="text" name="name" value="{{ c.name }}" aria-label="Name of {{ c.name }}">
+    <button type="submit" name="form" value="rename" class="quiet">Rename</button>
+    <button type="submit" name="form" value="left" class="quiet" title="Move left"{% if forloop.first %} disabled{% endif %}>←</button>
+    <button type="submit" name="form" value="right" class="quiet" title="Move right"{% if forloop.last %} disabled{% endif %}>→</button>
+    <button type="submit" name="form" value="delete" class="quiet" onclick="return confirm('Delete {{ c.name|escapejs }} and its {{ c.n }} note{{ c.n|pluralize }}?')">Delete</button>
+  </form>
+  <span class="muted" style="font-size:12px">{{ c.n }} day{{ c.n|pluralize }} written</span>
+</div>
+{% empty %}<p class="muted">None yet.</p>{% endfor %}
+<form method="post" style="display:flex;gap:8px;max-width:420px;margin-top:14px">{% csrf_token %}<input type="hidden" name="form" value="add">
+  <input type="text" name="name" placeholder="A column: practice, the van, set ideas…" required aria-label="New column">
+  <button type="submit">Add</button>
+</form>
+{% endblock %}

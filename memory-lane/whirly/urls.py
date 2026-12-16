@@ -5,7 +5,12 @@ from . import views
 app_name = 'whirly'
 
 urlpatterns = [
-    path('', views.board, name='board'),
+    path('', views.calendar, name='calendar'),
+    path('board/', views.board, name='board'),
+    path('appointments/new/', views.appointment_add, name='appointment_add'),
+    path('appointments/<int:pk>/', views.appointment, name='appointment'),
+    path('columns/', views.columns, name='columns'),
+    path('cell/', views.cell, name='cell'),
     path('shows/new/', views.show_add, name='show_add'),
     path('shows/<int:pk>/', views.show, name='show'),
     path('contacts/', views.contacts, name='contacts'),

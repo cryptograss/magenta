@@ -1,0 +1,138 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Calendar{% endblock %}
+{% block style %}
+  main { max-width: none; padding-left: 12px; padding-right: 12px; }
+  .top { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; justify-content: space-between; }
+  .adds { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin: 10px 0 14px; }
+  .adds .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  details.add > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 13px; }
+  .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  table.cal { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 13px; }
+  .cal th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font-size: 11.5px;
+            color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .cal td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .cal td.n, .cal td.dow, .cal td.date, .cal td.blk, .cal td.moon { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .cal td.n { text-align: right; color: var(--muted); }
+  .cal td.blk { color: var(--muted); font-size: 12px; }
+  .cal td.blk .est { opacity: .75; }
+  .cal tr.weekend td.dow, .cal tr.weekend td.date { color: var(--accent); }
+  .cal tr.past td { opacity: .55; }
+  .cal tr.today td { background: var(--accent-soft); opacity: 1; }
+  .cal tr.today td.n { color: var(--accent); font-weight: 700; }
+  .cal tr.month td { padding: 10px 8px 4px; font-weight: 700; font-size: 12.5px; color: var(--ink); background: var(--bg);
+                     border-bottom: 1px solid var(--line); opacity: 1; }
+  .show { display: inline-block; margin: 1px 4px 1px 0; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line);
+          font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+  .show:hover { text-decoration: none; border-color: var(--accent); }
+  .show.maybe { border-style: dashed; }
+  .show.wanted { color: var(--muted); }
+  .show.pitched { color: #3b7dd8; border-color: #3b7dd8; }
+  .show.held { color: var(--warn); border-color: var(--warn); }
+  .show.confirmed { color: #fff; background: var(--ok); border-color: var(--ok); font-weight: 600; }
+  .show.played { color: var(--ok); border-color: var(--ok); }
+  .appt { display: inline-block; margin: 1px 4px 1px 0; font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+  .appt .k { font-size: 11px; color: var(--muted); }
+  .moon .ev { font-weight: 700; font-size: 11.5px; margin-left: 2px; }
+  .moon .pct { color: var(--muted); font-size: 12px; }
+  td.mine { min-width: 7em; cursor: text; }
+  td.mine:hover { outline: 1px dashed var(--line); outline-offset: -3px; }
+  td.mine:empty::after { content: ''; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+  .more { margin: 10px 0; display: flex; gap: 14px; font-size: 13px; }
+  .undated { margin: 0 0 12px; font-size: 13px; }
+{% endblock %}
+{% block main %}
+<div class="top">
+  <h1>Calendar</h1>
+  <div class="legend">
+    {% for value, label in statuses %}<span class="show {{ value }}">{{ label }}</span>{% endfor %}
+    <span class="show maybe">dashed: not settled</span>
+  </div>
+</div>
+
+<div class="adds">
+  <details class="add box">
+    <summary>Add a show: booked, in the works, or wanted</summary>
+    <form method="post" action="{% url 'whirly:show_add' %}">{% csrf_token %}
+      <div class="row">
+        <div><label for="a-venue">Venue</label><input type="text" id="a-venue" name="venue" placeholder="Dee's Country Cocktail Lounge"></div>
+        <div><label for="a-city">City</label><input type="text" id="a-city" name="city"></div>
+        <div><label for="a-scene">Scene</label><input type="text" id="a-scene" name="scene" list="scene-names"></div>
+        <div><label for="a-status">Where it stands</label>
+          <select id="a-status" name="status">{% for value, label in statuses %}<option value="{{ value }}"{% if value == 'confirmed' %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+        <div><label for="a-date">Date, if settled</label><input type="date" id="a-date" name="date"></div>
+        <div><label for="a-contact">With</label><select id="a-contact" name="contact"><option value="">nobody yet</option>
+          {% for c in contacts %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}</select></div>
+      </div>
+      <label for="a-maybe">or possible dates: a range, or several</label>
+      <input type="text" id="a-maybe" name="maybe_dates" placeholder="2027-03-12 to 2027-03-14, 2027-03-20">
+      <p style="margin-bottom:0"><button type="submit">Add the show</button></p>
+      <datalist id="scene-names">{% for sc in scenes %}<option value="{{ sc.name }}">{% endfor %}</datalist>
+    </form>
+  </details>
+  <details class="add box">
+    <summary>Add something else: a fest, a family day, travel</summary>
+    <form method="post" action="{% url 'whirly:appointment_add' %}">{% csrf_token %}
+      <label for="p-title">What</label><input type="text" id="p-title" name="title" required placeholder="a festival we're going to">
+      <div class="row">
+        <div><label for="p-start">First day</label><input type="date" id="p-start" name="start" required></div>
+        <div><label for="p-end">Last day (if more)</label><input type="date" id="p-end" name="end"></div>
+        <div><label for="p-kind">Kind</label><select id="p-kind" name="kind">{% for value, label in kinds %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+        <div><label for="p-url">Link</label><input type="url" id="p-url" name="url" placeholder="https://"></div>
+      </div>
+      <p style="margin-bottom:0"><button type="submit">Add it</button></p>
+    </form>
+  </details>
+</div>
+
+{% if undated %}
+<p class="undated"><span class="muted">No dates yet:</span>
+  {% for s in undated %}<a class="show {{ s.status }} maybe" href="{% url 'whirly:show' s.pk %}">{{ s.place }}{% if s.date_note %} · {{ s.date_note }}{% endif %}</a>{% endfor %}</p>
+{% endif %}
+
+<p class="more"><a href="?before={{ earlier }}&after={{ after }}">↑ earlier</a>
+  <span class="muted">Moon and block at noon, {{ zone }}. A block to come is counted on at the chain's pace this past month (≈).
+  <a href="{% url 'whirly:columns' %}">Your own columns…</a></span></p>
+
+<div class="wrap">
+<table class="cal">
+  <thead><tr>
+    <th title="days from today">Days</th><th>Day</th><th>Date</th><th>Shows</th><th>Also</th><th>Moon</th><th>Block at noon</th>
+    {% for c in columns %}<th>{{ c.name }}</th>{% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for r in rows %}
+    {% if forloop.first or r.month_starts %}<tr class="month"><td colspan="{{ columns|length|add:7 }}">{{ r.day|date:"F Y" }}</td></tr>{% endif %}
+    <tr class="{% if r.today %}today{% elif r.past %}past{% endif %}{% if r.weekend %} weekend{% endif %}"{% if r.today %} id="today"{% endif %}>
+      <td class="n">{% if r.offset > 0 %}+{% endif %}{{ r.offset }}</td>
+      <td class="dow">{{ r.day|date:"D" }}</td>
+      <td class="date">{{ r.day|date:"j M" }}</td>
+      <td>{% for s in r.shows %}<a class="show {{ s.status }}{% if not s.settled %} maybe{% endif %}" href="{% url 'whirly:show' s.pk %}" title="{{ s.get_status_display }}{% if not s.settled %}, not settled{% endif %}">{{ s.place }}{% if not s.settled %}?{% endif %}</a>{% endfor %}</td>
+      <td>{% for a in r.appointments %}<a class="appt" href="{% url 'whirly:appointment' a.pk %}">{{ a.title }} <span class="k">{{ a.get_kind_display|lower }}</span></a>{% endfor %}</td>
+      <td class="moon" title="{{ r.moon.percent }}% lit, {% if r.moon.waxing %}waxing{% else %}waning{% endif %}{% if r.moon.at %}; {{ r.moon.event }} at {{ r.moon.at_text }}{% endif %}">{{ r.moon.emoji }} <span class="pct">{{ r.moon.percent }}%</span>{% if r.moon.event %}<span class="ev">{{ r.moon.event }}</span>{% endif %}</td>
+      <td class="blk">{% if r.block %}{% if r.block.1 %}{{ r.block.0 }}{% else %}<span class="est">≈{{ r.block.0 }}</span>{% endif %}{% endif %}</td>
+      {% for c, text in r.cells %}<td class="mine" data-column="{{ c.pk }}" data-day="{{ r.day|date:'Y-m-d' }}" title="{{ c.name }}, {{ r.day|date:'j M' }}: click to write">{{ text }}</td>{% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="more"><a href="?before={{ before }}&after={{ later }}">↓ later</a></p>
+
+<form id="cell-form" method="post" action="{% url 'whirly:cell' %}" hidden>{% csrf_token %}</form>
+<script>
+(function () {
+  const token = document.querySelector('#cell-form [name=csrfmiddlewaretoken]').value;
+  document.querySelectorAll('td.mine').forEach(td => td.addEventListener('click', async () => {
+    const text = prompt(td.title.replace(': click to write', ''), td.textContent.trim());
+    if (text === null) return;
+    const body = new URLSearchParams({column: td.dataset.column, day: td.dataset.day, text});
+    const r = await fetch('{% url "whirly:cell" %}', {method: 'POST', body,
+      headers: {'X-CSRFToken': token, 'Accept': 'application/json'}, credentials: 'same-origin'});
+    if (r.ok) td.textContent = (await r.json()).text; else alert('Not saved: ' + r.status);
+  }));
+  const today = document.getElementById('today');
+  if (today && !location.hash) today.scrollIntoView({block: 'center'});
+})();
+</script>
+{% endblock %}

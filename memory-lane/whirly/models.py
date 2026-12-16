@@ -12,6 +12,7 @@ The design is on PickiPedia, at Cryptograss/Whirly (contemplation). In short:
 - Setlists and lineups never go here. They go on the Show page after the show.
 """
 
+from datetime import date
 from urllib.parse import quote
 
 from django.conf import settings
@@ -163,6 +164,8 @@ class Show(models.Model):
     status = models.CharField(max_length=20, choices=STATUSES, default=WANTED, db_index=True)
     date = models.DateField(null=True, blank=True, help_text='Public only once confirmed.')
     date_note = models.CharField(max_length=200, blank=True, help_text="A window, if no date yet: 'a weekend in March'.")
+    maybe_dates = models.JSONField(default=list, blank=True,
+                                   help_text='Days it might be, ISO, until one is settled: a range, or several apart.')
     contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows',
                                 help_text='Who we are booking it with.')
     deal = models.TextField(blank=True, help_text='Guarantee, split, door: private.')
@@ -185,6 +188,38 @@ class Show(models.Model):
     def public_date(self):
         """The date, if it may be shown to the world; else None."""
         return self.date if self.status in (self.CONFIRMED, self.PLAYED) else None
+
+    def days(self):
+        """The day it is, once settled; else every day it might be."""
+        if self.date:
+            return [self.date]
+        out = []
+        for d in self.maybe_dates or []:
+            try:
+                out.append(date.fromisoformat(d))
+            except (TypeError, ValueError):
+                pass
+        return sorted(out)
+
+    @property
+    def maybe_text(self):
+        """The possible dates as typed back: '2027-03-12 to 2027-03-14, 2027-03-20'."""
+        from .calendar import format_dates
+        days = []
+        for d in self.maybe_dates or []:
+            try:
+                days.append(date.fromisoformat(d))
+            except (TypeError, ValueError):
+                pass
+        return format_dates(days)
+
+    @property
+    def settled(self):
+        return self.date is not None
+
+    @property
+    def place(self):
+        return (self.venue.name if self.venue else '') or (self.scene.name if self.scene else '') or 'somewhere'
 
     @property
     def show_url(self):
@@ -292,3 +327,62 @@ class Access(models.Model):
     def may_open(cls, name):
         row = cls.objects.filter(name=(name or '').lower()).order_by('-created_at', '-id').first()
         return bool(row and row.allowed)
+
+
+class Appointment(models.Model):
+    """Not a show, but in the calendar: a festival we're going to, a family birthday, a flight. Private."""
+
+    FESTIVAL = 'festival'
+    FAMILY = 'family'
+    TRAVEL = 'travel'
+    OTHER = 'other'
+    KINDS = [(FESTIVAL, 'Festival'), (FAMILY, 'Family'), (TRAVEL, 'Travel'), (OTHER, 'Other')]
+
+    title = models.CharField(max_length=200)
+    kind = models.CharField(max_length=20, choices=KINDS, default=OTHER)
+    start = models.DateField()
+    end = models.DateField(null=True, blank=True, help_text='The last day, if more than one.')
+    url = models.URLField(blank=True)
+    notes = models.TextField(blank=True)
+    added_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['start', 'title']
+
+    def __str__(self):
+        return self.title
+
+    def covers(self, day):
+        return self.start <= day <= (self.end or self.start)
+
+
+class Column(models.Model):
+    """A column of the band's own in the calendar: anything worth a note a day (Justin, 16 Dec 2026:
+    "custom for our band", so they're rows here, not code)."""
+
+    name = models.CharField(max_length=60, unique=True)
+    position = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['position', 'id']
+
+    def __str__(self):
+        return self.name
+
+
+class Cell(models.Model):
+    """What a band's column says on a day."""
+
+    column = models.ForeignKey(Column, on_delete=models.CASCADE, related_name='cells')
+    day = models.DateField(db_index=True)
+    text = models.CharField(max_length=300)
+    written_by = models.CharField(max_length=100, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['column', 'day'], name='whirly_cell_column_day')]
+
+    def __str__(self):
+        return f'{self.column}, {self.day}: {self.text}'
