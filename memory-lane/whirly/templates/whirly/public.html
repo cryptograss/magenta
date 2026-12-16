@@ -1,0 +1,81 @@
+{% extends "whirly/_base.html" %}
+{% block robots %}{% endblock %}
+{% block title %}Where we're playing{% endblock %}
+{% block header %}
+  <a class="brand" href="{% url 'whirly:public' %}">🌀 Where we're playing</a>
+  <nav></nav>
+  <a class="who" href="https://pickipedia.xyz/wiki/Justin_Holmes">Justin Holmes on PickiPedia ↗</a>
+{% endblock %}
+{% block style %}
+  main { max-width: 860px; }
+  .shows { list-style: none; margin: 0; padding: 0; }
+  .shows li { display: grid; grid-template-columns: 8.5em 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .shows .when { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .shows .what { min-width: 0; }
+  .shows .sub { font-size: 12.5px; color: var(--muted); }
+  .scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .scenes .box h3 { margin: 0 0 4px; font-size: 14px; }
+  .scenes ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+  .epks { display: flex; flex-wrap: wrap; gap: 10px; }
+  .epks a.box { display: block; color: var(--ink); min-width: 200px; }
+  .epks a.box:hover { border-color: var(--accent); text-decoration: none; }
+  .empty { color: var(--muted); font-style: italic; }
+  @media (max-width: 480px) { .shows li { grid-template-columns: 1fr; gap: 2px; } }
+{% endblock %}
+{% block main %}
+<h1>Where we're playing</h1>
+<p class="lede">Shows appear here once the room has confirmed them. Below them are the scenes, and the rooms in them, we're hoping to play.</p>
+
+<h2>Coming up</h2>
+{% if coming %}
+<ul class="shows">
+  {% for s in coming %}
+  <li>
+    <span class="when">{% if s.date %}{{ s.date|date:"D j M Y" }}{% else %}date to come{% endif %}</span>
+    <span class="what">
+      {% if s.venue %}{% if s.venue.wiki_url %}<a href="{{ s.venue.wiki_url }}">{{ s.venue.name }}</a>{% else %}{{ s.venue.name }}{% endif %}{% elif s.scene %}{{ s.scene.name }}{% endif %}
+      <div class="sub">{% if s.venue.city %}{{ s.venue.city }}{% if s.venue.region %}, {{ s.venue.region }}{% endif %}{% endif %}{% if s.scene and s.venue and s.scene.name != s.venue.city %}{% if s.venue.city %} · {% endif %}{{ s.scene.name }}{% endif %}{% if s.show_url %} · <a href="{{ s.show_url }}">the show's page</a>{% endif %}</div>
+    </span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty">Nothing confirmed just yet.</p>
+{% endif %}
+
+<h2>Scenes we want to play</h2>
+{% if wanted %}
+<div class="scenes">
+  {% for scene, venues in wanted %}
+  <section class="box">
+    <h3>{% if scene.wiki_url %}<a href="{{ scene.wiki_url }}">{{ scene.name }}</a>{% else %}{{ scene.name }}{% endif %}</h3>
+    {% if scene.region %}<div class="muted" style="font-size:12px">{{ scene.region }}</div>{% endif %}
+    {% if venues %}<ul>{% for v in venues %}<li>{% if v.wiki_url %}<a href="{{ v.wiki_url }}">{{ v.name }}</a>{% else %}{{ v.name }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty">None listed yet.</p>
+{% endif %}
+
+{% if epks %}
+<h2>Press kits</h2>
+<div class="epks">
+  {% for e in epks %}
+  <a class="box" href="{{ e.url }}" rel="noopener"><strong>{{ e.name }}</strong>{% if e.meant_for %}<div class="muted" style="font-size:12px">for {{ e.meant_for }}</div>{% endif %}</a>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if played %}
+<h2>Played</h2>
+<ul class="shows">
+  {% for s in played %}
+  <li>
+    <span class="when">{{ s.date|date:"j M Y" }}</span>
+    <span class="what">{% if s.venue %}{% if s.venue.wiki_url %}<a href="{{ s.venue.wiki_url }}">{{ s.venue.name }}</a>{% else %}{{ s.venue.name }}{% endif %}{% elif s.scene %}{{ s.scene.name }}{% endif %}{% if s.venue.city %}<span class="sub">, {{ s.venue.city }}</span>{% endif %}{% if s.show_url %} · <a href="{{ s.show_url }}">setlist and more</a>{% endif %}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

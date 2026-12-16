@@ -1,14 +1,16 @@
-"""Whirly's pages: the board of shows by status, a show, the contacts, and the import.
+"""Whirly's pages: the board of shows by status, a show, the contacts, the import, the scenes and
+the EPKs, and the one public page.
 
-All of it is booking's private half, so every page here is for WHIRLY_PEOPLE only,
-signed in to magenta with any device (services/mood_auth.py). Anyone else gets a
-403 that says so; nothing private is in it.
+All but the public page are booking's private half, for the people on Whirly's own list (Access),
+signed in to magenta with any device (services/mood_auth.py). Anyone else gets a 403 that says so;
+nothing private is in it. The public page shows only what the contemplation calls public: the scenes
+we want, the venues in them we're after, confirmed dates, and the EPKs marked public.
 """
 
 from datetime import date
 from functools import wraps
 
-from django.db.models import Count
+from django.db.models import Count, F, Q
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
@@ -217,3 +219,85 @@ def people(request):
         'error': error,
         'reader': request.whirly_reader,
     })
+
+
+@private
+def scenes(request):
+    """The scenes: which we want (that's public), their PickiPedia page, their region."""
+    if request.method == 'POST':
+        if request.POST.get('form') == 'add':
+            name = (request.POST.get('name') or '').strip()[:200]
+            if name:
+                Scene.objects.get_or_create(name=name)
+        else:
+            scene = get_object_or_404(Scene, pk=request.POST.get('pk'))
+            scene.wanted = request.POST.get('wanted') == 'yes'
+            scene.wiki_title = (request.POST.get('wiki_title') or '').strip()[:255]
+            scene.region = (request.POST.get('region') or '').strip()[:200]
+            scene.save()
+        return redirect('whirly:scenes')
+    return render(request, 'whirly/scenes.html', {
+        'here': 'scenes',
+        'scenes': Scene.objects.annotate(
+            n_venues=Count('venues', distinct=True),
+            n_open=Count('shows', filter=Q(shows__status__in=OPEN), distinct=True)).order_by('-wanted', 'name'),
+        'reader': request.whirly_reader,
+    })
+
+
+@private
+def epks(request):
+    """The EPKs: several, for different rooms. Each can be listed on the public page, or not."""
+    error = ''
+    if request.method == 'POST':
+        pk = request.POST.get('pk')
+        epk = get_object_or_404(EPK, pk=pk) if pk else EPK()
+        name = (request.POST.get('name') or '').strip()[:200]
+        url = (request.POST.get('url') or '').strip()
+        if not name:
+            error = 'An EPK needs a name.'
+        elif url and not url.startswith(('https://', 'http://')):
+            error = 'Its link starts with https://.'
+        elif EPK.objects.filter(name=name).exclude(pk=epk.pk).exists():
+            error = f'There is an EPK called {name} already.'
+        else:
+            epk.name, epk.url = name, url[:200]
+            epk.meant_for = (request.POST.get('meant_for') or '').strip()[:200]
+            epk.public = request.POST.get('public') == 'yes'
+            epk.notes = (request.POST.get('notes') or '').strip()
+            epk.save()
+            return redirect('whirly:epks')
+    return render(request, 'whirly/epks.html', {
+        'here': 'epks',
+        'epks': EPK.objects.annotate(n_pitches=Count('pitches')),
+        'error': error,
+        'reader': request.whirly_reader,
+    })
+
+
+@require_GET
+def public(request):
+    """Where we want to play and where we're playing, for anyone.
+
+    Nothing private comes through here: no contact, deal, lodging or note, and no date
+    before a show is confirmed. Declined and cancelled shows aren't mentioned.
+    """
+    today = date.today()
+    sought = Q(status__in=[Show.WANTED, Show.PITCHED, Show.HELD])
+    coming = (Show.objects.select_related('venue', 'scene')
+              .filter(status=Show.CONFIRMED).filter(Q(date__gte=today) | Q(date__isnull=True))
+              .order_by(F('date').asc(nulls_last=True), 'created_at'))
+    played = (Show.objects.select_related('venue', 'scene')
+              .filter(status__in=[Show.CONFIRMED, Show.PLAYED], date__lt=today).order_by('-date')[:24])
+    wanted = []
+    for scene in Scene.objects.filter(wanted=True).order_by('name'):
+        venues = sorted({s.venue for s in scene.shows.filter(sought).select_related('venue') if s.venue},
+                        key=lambda v: v.name.lower())
+        wanted.append((scene, venues))
+    return render(request, 'whirly/public.html', {
+        'coming': list(coming),
+        'played': list(played),
+        'wanted': wanted,
+        'epks': EPK.objects.filter(public=True).exclude(url=''),
+    })
+

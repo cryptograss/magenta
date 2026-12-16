@@ -12,7 +12,19 @@ The design is on PickiPedia, at Cryptograss/Whirly (contemplation). In short:
 - Setlists and lineups never go here. They go on the Show page after the show.
 """
 
+from urllib.parse import quote
+
+from django.conf import settings
 from django.db import models
+
+
+def wiki_url(title):
+    """A PickiPedia page's address, from its title; '' for no title."""
+    title = (title or '').strip()
+    if not title:
+        return ''
+    base = getattr(settings, 'PICKIPEDIA_URL', 'https://pickipedia.xyz').rstrip('/')
+    return f"{base}/wiki/{quote(title.replace(' ', '_'), safe='/:_,()')}"
 
 
 class Scene(models.Model):
@@ -34,6 +46,10 @@ class Scene(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def wiki_url(self):
+        return wiki_url(self.wiki_title)
 
 
 class Venue(models.Model):
@@ -60,6 +76,10 @@ class Venue(models.Model):
 
     def __str__(self):
         return f'{self.name} ({self.city})' if self.city else self.name
+
+    @property
+    def wiki_url(self):
+        return wiki_url(self.wiki_title)
 
 
 class Contact(models.Model):
@@ -91,7 +111,8 @@ class EPK(models.Model):
     name = models.CharField(max_length=200, unique=True)
     url = models.URLField(blank=True)
     meant_for = models.CharField(max_length=200, blank=True, help_text='Which rooms it is for.')
-    notes = models.TextField(blank=True)
+    public = models.BooleanField(default=False, help_text='Listed on the public page. Off: only sent to whom we pitch.')
+    notes = models.TextField(blank=True, help_text='Private.')
 
     class Meta:
         ordering = ['name']
@@ -164,6 +185,10 @@ class Show(models.Model):
     def public_date(self):
         """The date, if it may be shown to the world; else None."""
         return self.date if self.status in (self.CONFIRMED, self.PLAYED) else None
+
+    @property
+    def show_url(self):
+        return wiki_url(self.wiki_show_title)
 
     def can_go_to(self, status):
         return status in self.ONWARD.get(self.status, [])
