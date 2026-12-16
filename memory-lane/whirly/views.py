@@ -339,6 +339,7 @@ def public(request):
 # --- the calendar: the front page (Justin, 16 Dec 2026) ---
 
 DEFAULT_BEFORE, DEFAULT_AFTER, MOST_DAYS = 7, 150, 800
+LANDS_AT = 20   # the page opens with this many days ahead at the top; the further future is up (Justin, 16 Dec 2026)
 
 
 def _int(value, default, lo, hi):
@@ -352,7 +353,9 @@ def _int(value, default, lo, hi):
 @private
 def calendar(request):
     """A row a day: days from now, weekday, date, shows by status, appointments, the moon, the block
-    at noon, then the band's own columns. Shows not yet settled appear on every day they might be."""
+    at noon, then the band's own columns. Shows not yet settled appear on every day they might be.
+    The future is on top (Justin, 16 Dec 2026): the newest day first, and the page opens at LANDS_AT
+    days ahead, so what's coming is scrolled up to and the past is below."""
     today = cal.today()
     before = _int(request.GET.get('before'), DEFAULT_BEFORE, 0, MOST_DAYS)
     after = _int(request.GET.get('after'), DEFAULT_AFTER, 0, MOST_DAYS)
@@ -381,13 +384,15 @@ def calendar(request):
         n = (d - today).days
         rows.append({
             'day': d, 'offset': n, 'today': n == 0, 'past': n < 0, 'weekend': d.weekday() >= 5,
-            'month_starts': d.day == 1,
+            'month_ends': (d + timedelta(1)).month != d.month,
+            'lands': n == min(LANDS_AT, after),
             'shows': sorted(by_day[d], key=lambda s: (order.get(s.status, 9), s.place)),
             'appointments': [a for a in appointments if a.covers(d)],
             'moon': cal.moon(d),
             'block': (f'{blocks[d][0]:,}', blocks[d][1]) if d in blocks else None,
             'cells': [(c, cells.get((c.pk, d), '')) for c in columns],
         })
+    rows.reverse()
     return render(request, 'whirly/calendar.html', {
         'here': 'calendar',
         'rows': rows,
