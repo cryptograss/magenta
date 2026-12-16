@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import EPK, Contact, Note, Pitch, Scene, Show, Venue
+from .models import EPK, Access, Contact, Note, Pitch, Scene, Show, Venue
 
 
 class NoteInline(admin.TabularInline):
@@ -45,3 +45,8 @@ class ShowAdmin(admin.ModelAdmin):
 
 admin.site.register(EPK)
 admin.site.register(Note)
+
+
+@admin.register(Access)
+class AccessAdmin(admin.ModelAdmin):
+    list_display = ['name', 'allowed', 'by', 'note', 'created_at']

@@ -231,3 +231,39 @@ class Note(models.Model):
 
     def __str__(self):
         return f'{self.get_kind_display()}: {self.body[:60]}'
+
+
+class Access(models.Model):
+    """Who may open Whirly: a person added, or taken off, by someone who could already open it.
+
+    Rows are only ever added; the newest row for a name says whether they're in now, and the rest are the
+    history, who let whom in, and when. It's its own category, not SSH access (Justin, 16 Dec 2026): someone
+    signed in to magenta with any device may be in, a key-holder may not. In Whirly's own tables, not
+    magenta's settings, so a branch preview (which may add settings rows) can't let anyone in.
+    """
+
+    name = models.CharField(max_length=100, db_index=True, help_text="Their name in magenta, as 'skyler'.")
+    allowed = models.BooleanField(default=True)
+    by = models.CharField(max_length=100, blank=True)
+    note = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name_plural = 'access'
+
+    def __str__(self):
+        return f"{self.name} {'in' if self.allowed else 'out'}, by {self.by or 'nobody named'}"
+
+    @classmethod
+    def people(cls):
+        """The names that may open Whirly now, sorted."""
+        newest = {}
+        for row in cls.objects.order_by('created_at', 'id').values('name', 'allowed'):
+            newest[row['name']] = row['allowed']
+        return sorted(name for name, allowed in newest.items() if allowed)
+
+    @classmethod
+    def may_open(cls, name):
+        row = cls.objects.filter(name=(name or '').lower()).order_by('-created_at', '-id').first()
+        return bool(row and row.allowed)

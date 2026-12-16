@@ -8,7 +8,6 @@ signed in to magenta with any device (services/mood_auth.py). Anyone else gets a
 from datetime import date
 from functools import wraps
 
-from django.conf import settings
 from django.db.models import Count
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,7 +16,7 @@ from django.views.decorators.http import require_GET, require_POST
 from conversations.services import mood_auth
 
 from .importing import import_contacts
-from .models import EPK, Contact, Note, Pitch, Scene, Show, Venue
+from .models import EPK, Access, Contact, Note, Pitch, Scene, Show, Venue
 
 OPEN = [Show.WANTED, Show.PITCHED, Show.HELD, Show.CONFIRMED]
 CLOSED = [Show.PLAYED, Show.DECLINED, Show.CANCELLED]
@@ -27,10 +26,10 @@ MAX_SHEET_BYTES = 5 * 1024 * 1024
 def reader_of(request):
     """The name of the person behind this request if Whirly is theirs to read, else None."""
     device = mood_auth.device_for(request)
-    if device is None:
+    if device is None or not device.entity.is_biological_human:
         return None
     name = (device.entity.name or '').lower()
-    return name if name in settings.WHIRLY_PEOPLE else None
+    return name if Access.may_open(name) else None
 
 
 def private(view):
@@ -185,4 +184,36 @@ def import_sheet(request):
     return render(request, 'whirly/import.html', {
         'here': 'import',
         'report': report, 'error': error, 'reader': request.whirly_reader,
+    })
+
+
+@private
+def people(request):
+    """Who may open Whirly; anyone who may can let another in, or take them off. Every change is kept."""
+    from conversations.models import ThinkingEntity
+    error = ''
+    if request.method == 'POST':
+        name = (request.POST.get('name') or '').strip().lower()
+        allowed = request.POST.get('allowed') == 'yes'
+        note = (request.POST.get('note') or '').strip()[:200]
+        now = Access.people()
+        if not ThinkingEntity.objects.filter(name=name, is_biological_human=True).exists():
+            error = f"There's nobody called '{name}' in magenta. A person's name there, as in a Mood."
+        elif allowed and name in now:
+            error = f'{name} can open Whirly already.'
+        elif not allowed and name not in now:
+            error = f"{name} can't open Whirly anyway."
+        elif not allowed and now == [name]:
+            error = 'That would leave nobody who can open Whirly.'
+        else:
+            Access.objects.create(name=name, allowed=allowed, by=request.whirly_reader, note=note)
+            if name == request.whirly_reader and not allowed:
+                return redirect('whirly:board')
+            return redirect('whirly:people')
+    return render(request, 'whirly/people.html', {
+        'here': 'people',
+        'people': Access.people(),
+        'history': Access.objects.all()[:100],
+        'error': error,
+        'reader': request.whirly_reader,
     })

@@ -50,6 +50,7 @@
     <a href="{% url 'whirly:board' %}"{% if here == 'board' %} aria-current="page"{% endif %}>Shows</a>
     <a href="{% url 'whirly:contacts' %}"{% if here == 'contacts' %} aria-current="page"{% endif %}>Contacts</a>
     <a href="{% url 'whirly:import' %}"{% if here == 'import' %} aria-current="page"{% endif %}>Import</a>
+    <a href="{% url 'whirly:people' %}"{% if here == 'people' %} aria-current="page"{% endif %}>Who's in</a>
   </nav>
   {% if reader %}<span class="who">{{ reader }}</span>{% endif %}
 </header>
