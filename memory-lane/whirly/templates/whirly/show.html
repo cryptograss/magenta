@@ -45,9 +45,16 @@
       <textarea id="body" name="body" required></textarea>
       <p><button type="submit">Keep it</button></p>
     </form>
+    <form class="box" method="post" enctype="multipart/form-data" style="margin-top:8px">
+      {% csrf_token %}<input type="hidden" name="form" value="eml">
+      <label for="eml">Or an email saved as a file (.eml), one or several</label>
+      <input type="file" id="eml" name="eml" accept=".eml,message/rfc822" multiple required>
+      <p class="muted" style="font-size:12px">Its sender, recipients, date, subject and words are kept; attachments only by name.</p>
+      <p style="margin-bottom:0"><button type="submit">Keep them</button></p>
+    </form>
     {% for n in notes %}
     <div class="note {{ n.kind }}">
-      <div class="meta">{{ n.get_kind_display }} · {{ n.written_by|default:"someone" }} · {{ n.created_at|date:"j M Y, H:i" }}</div>
+      <div class="meta">{{ n.get_kind_display }} · {{ n.written_by|default:"someone" }} · {% if n.happened_at %}{{ n.happened_at|date:"j M Y, H:i" }}{% else %}{{ n.created_at|date:"j M Y, H:i" }}{% endif %}</div>
       <div class="body">{{ n.body }}</div>
     </div>
     {% empty %}<p class="muted">Nothing yet.</p>{% endfor %}

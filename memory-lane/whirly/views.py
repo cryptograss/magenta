@@ -12,6 +12,7 @@ from functools import wraps
 
 from django.db import OperationalError
 from django.db.models import Count, F, Q
+from django.db.models.functions import Coalesce
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
@@ -19,6 +20,7 @@ from django.views.decorators.http import require_GET, require_POST
 from conversations.services import mood_auth
 
 from . import calendar as cal
+from . import eml
 from . import wiki
 from .importing import import_contacts
 from .models import EPK, Access, Appointment, Cell, Column, Contact, Note, Pitch, Scene, Show, Venue
@@ -145,6 +147,23 @@ def show(request, pk):
                 kind = request.POST.get('kind') if request.POST.get('kind') in dict(Note.KINDS) else Note.NOTE
                 Note.objects.create(show=show, contact=show.contact, kind=kind, body=body, written_by=who,
                                     happened_at=None)
+        elif form == 'eml':
+            files = request.FILES.getlist('eml')
+            if not files:
+                return HttpResponseBadRequest('No file.')
+            read = []
+            for f in files:
+                try:
+                    read.append(eml.read(f.read(eml.MAX_BYTES + 1)))
+                except ValueError as e:
+                    return HttpResponseBadRequest(f'{f.name}: {e}. Nothing kept.')
+            for mail in read:
+                body = mail.note_body()
+                if show.whirly_notes.filter(kind=Note.EMAIL, body=body).exists():
+                    continue                                  # the same email twice: kept once
+                contact = Contact.objects.filter(email__in=mail.addresses).first() if mail.addresses else None
+                Note.objects.create(show=show, contact=contact or show.contact, kind=Note.EMAIL, body=body,
+                                    written_by=who, happened_at=mail.sent_at)
         elif form == 'pitch':
             Pitch.objects.create(
                 show=show, contact=Contact.objects.filter(pk=request.POST.get('contact') or None).first(),
@@ -175,7 +194,7 @@ def show(request, pk):
         'show': show,
         'statuses': Show.STATUSES,
         'onward': show.ONWARD.get(show.status, []),
-        'notes': show.whirly_notes.all(),
+        'notes': show.whirly_notes.order_by(Coalesce('happened_at', 'created_at').desc(), '-id'),
         'pitches': show.pitches.select_related('contact', 'epk'),
         'contacts': Contact.objects.order_by('name'),
         'epks': EPK.objects.all(),
