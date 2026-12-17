@@ -1,0 +1,39 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{{ person.name }}{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  label.tag { display: inline-flex; gap: 4px; align-items: center; margin: 0; color: var(--ink); font-size: 13px; }
+  .t { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+  .item { border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
+  .err { color: var(--err); font-weight: 600; }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:contacts' %}">← Contacts</a></p>
+<h1>{{ person.name }} {% for t in person.tags.all %}<span class="t">{{ t.name }}</span> {% endfor %}</h1>
+<p class="lede">{% if person.role %}{{ person.role }}{% endif %}{% if person.role and person.organization %}, {% endif %}{{ person.organization }}
+  {% if person.email %} · <a href="mailto:{{ person.email }}">{{ person.email }}</a>{% endif %}
+  {% if person.phone %} · <a href="tel:{{ person.phone }}">{{ person.phone }}</a>{% endif %}
+  {% if person.website %} · <a href="{{ person.website }}" rel="noopener noreferrer">{{ person.website }}</a>{% endif %}</p>
+<div class="grid">
+  <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="details">
+    {% if error %}<p class="err">{{ error }}</p>{% endif %}
+    {% include "whirly/_contact_fields.html" with c=person chosen=mine p="c-" %}
+    <p style="margin-bottom:0"><button type="submit">Save</button></p>
+  </form>
+  <section>
+    <h2 style="margin-top:0">Media</h2>
+    {% for m in media %}<div class="item"><a href="{% url 'whirly:media_item' m.pk %}">{{ m.label }}</a> · {{ m.get_kind_display|lower }} · {{ m.get_status_display|lower }}{% if m.date %} · {{ m.date|date:"j M Y" }}{% endif %}{% if m.press_release %} · sent "{{ m.press_release }}"{% endif %}</div>
+    {% empty %}<p class="muted">Nothing yet. <a href="{% url 'whirly:media' %}">Media</a> or a <a href="{% url 'whirly:press' %}">press release</a>.</p>{% endfor %}
+    <h2>Shows</h2>
+    {% for s in shows %}<div class="item"><a href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a> · {{ s.get_status_display|lower }}{% if s.date %} · {{ s.date|date:"j M Y" }}{% endif %}</div>
+    {% empty %}<p class="muted">None.</p>{% endfor %}
+    {% if notes %}<h2>What was said</h2>
+    {% for n in notes %}<div class="item"><span class="muted">{{ n.get_kind_display }} · {{ n.created_at|date:"j M Y" }}</span><br>{{ n.body|truncatechars:300 }}</div>{% endfor %}{% endif %}
+    <form method="post" style="margin-top:18px" onsubmit="return confirm('Forget {{ person.name|escapejs }}? Their shows and media stay, without them.')">{% csrf_token %}
+      <input type="hidden" name="form" value="delete"><button type="submit" class="quiet">Forget this contact</button></form>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,14 @@
+{# A media item's fields; `m` is a MediaItem or absent, for a new one. #}
+<div class="row">
+  <div><label for="m-kind">What</label><select id="m-kind" name="kind">{% for v, l in kinds %}<option value="{{ v }}"{% if m.kind == v %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  <div><label for="m-status">Where it stands</label><select id="m-status" name="status">{% for v, l in media_statuses %}<option value="{{ v }}"{% if m.status == v %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  <div><label for="m-outlet">Station, show, podcast, paper</label><input type="text" id="m-outlet" name="outlet" value="{{ m.outlet|default:'' }}"></div>
+  <div><label for="m-title">Episode, article, song played</label><input type="text" id="m-title" name="title" value="{{ m.title|default:'' }}"></div>
+  <div><label for="m-contact">With</label><select id="m-contact" name="contact"><option value="">nobody named</option>
+    {% for c in contacts %}<option value="{{ c.pk }}"{% if m.contact_id == c.pk %} selected{% endif %}>{{ c }}{% for t in c.tags.all %} · {{ t.name }}{% endfor %}</option>{% endfor %}</select></div>
+  <div><label for="m-date">Date it airs or came out</label><input type="date" id="m-date" name="date" value="{{ m.date|date:'Y-m-d' }}"></div>
+  <div><label for="m-url">Link</label><input type="url" id="m-url" name="url" value="{{ m.url|default:'' }}" placeholder="https://"></div>
+  <div><label for="m-pr">Press release</label><select id="m-pr" name="press_release"><option value="">none</option>
+    {% for r in releases %}<option value="{{ r.pk }}"{% if m.press_release_id == r.pk %} selected{% endif %}>{{ r.title }}</option>{% endfor %}</select></div>
+</div>
+<label for="m-notes">Notes</label><textarea id="m-notes" name="notes">{{ m.notes|default:'' }}</textarea>

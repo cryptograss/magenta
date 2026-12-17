@@ -1,0 +1,16 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{{ item.label }}{% endblock %}
+{% block style %}
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  form.box { max-width: 760px; }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:media' %}">← Media</a>{% if item.contact %} · <a href="{% url 'whirly:contact' item.contact.pk %}">{{ item.contact.name }}</a>{% endif %}{% if item.press_release %} · <a href="{% url 'whirly:press_release' item.press_release.pk %}">{{ item.press_release }}</a>{% endif %}</p>
+<h1>{{ item.label }} <span class="pill">{{ item.get_status_display|lower }}</span></h1>
+<p class="lede">{{ item.get_kind_display }}{% if item.date %} · {{ item.date|date:"l j F Y" }}{% endif %}{% if item.url %} · <a href="{{ item.url }}" rel="noopener noreferrer">link</a>{% endif %}</p>
+<form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="details">
+  {% include "whirly/_media_fields.html" with m=item %}
+  <p style="margin-bottom:0"><button type="submit">Save</button></p>
+</form>
+<form method="post" style="margin-top:14px" onsubmit="return confirm('Forget this one?')">{% csrf_token %}<input type="hidden" name="form" value="delete"><button type="submit" class="quiet">Forget it</button></form>
+{% endblock %}

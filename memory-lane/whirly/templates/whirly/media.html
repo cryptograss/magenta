@@ -1,0 +1,41 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Media{% endblock %}
+{% block style %}
+  .cols { display: grid; grid-template-columns: repeat(5, minmax(170px, 1fr)); gap: 10px; overflow-x: auto; }
+  .col h2 { font-size: 13px; margin: 0 0 6px; }
+  .card { display: block; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 7px 9px; margin-bottom: 6px; color: var(--ink); font-size: 13px; }
+  .card:hover { text-decoration: none; border-color: var(--accent); }
+  .card .meta { font-size: 12px; color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; font-size: 12.5px; align-items: center; }
+  .chips a { padding: 1px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+  .chips a[aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  details.add { margin-top: 16px; max-width: 760px; }
+  details.add > summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+  .empty { color: var(--muted); font-size: 12px; }
+{% endblock %}
+{% block main %}
+<h1>Media</h1>
+<p class="private">Radio play, podcasts, press, video: from the pitch to the day it's out. Press releases, and who they went to, are on <a href="{% url 'whirly:press' %}">Press releases</a>.</p>
+<div class="chips"><a href="?"{% if not kind %} aria-current="page"{% endif %}>all</a>
+  {% for v, l in kinds %}<a href="?kind={{ v }}"{% if kind == v %} aria-current="page"{% endif %}>{{ l|lower }}</a>{% endfor %}
+  <span class="muted">·</span> <a href="{% url 'whirly:press' %}">press releases →</a></div>
+<div class="cols">
+{% for status, label, items in columns %}
+  <section class="col">
+    <h2>{{ label }} <span class="muted">{{ items|length }}</span></h2>
+    {% for m in items %}
+    <a class="card" href="{% url 'whirly:media_item' m.pk %}">{{ m.label }}
+      <div class="meta">{{ m.get_kind_display|lower }}{% if m.date %} · {{ m.date|date:"j M Y" }}{% endif %}{% if m.contact %} · {{ m.contact.name }}{% endif %}{% if m.press_release %}<br>sent "{{ m.press_release.title|truncatechars:40 }}"{% endif %}</div></a>
+    {% empty %}<p class="empty">none</p>{% endfor %}
+  </section>
+{% endfor %}
+</div>
+<details class="add box"{% if not columns.0.2 and not columns.1.2 and not columns.2.2 %} open{% endif %}>
+  <summary>Add: a spin, an episode, an article</summary>
+  <form method="post">{% csrf_token %}
+    {% include "whirly/_media_fields.html" %}
+    <p style="margin-bottom:0"><button type="submit">Add it</button></p>
+  </form>
+</details>
+{% endblock %}

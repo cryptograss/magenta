@@ -1,0 +1,48 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{{ release.title }}{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .item { border-bottom: 1px solid var(--line); padding: 5px 0; font-size: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; font-size: 12.5px; }
+  .chips a { padding: 1px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+  .chips a[aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .who { max-height: 22em; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: var(--bg); }
+  .who label { display: flex; gap: 6px; align-items: baseline; color: var(--ink); font-size: 13px; margin: 3px 0; }
+  .t { font-size: 11px; color: var(--accent); }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:press' %}">← Press releases</a></p>
+<h1>{{ release.title }}</h1>
+<p class="lede">{% if release.issued_on %}Issued {{ release.issued_on|date:"j F Y" }} · {% endif %}sent to {{ sent|length }}{% if release.url %} · <a href="{{ release.url }}" rel="noopener noreferrer">where it lives</a>{% endif %}</p>
+<div class="grid">
+  <section>
+    <h2 style="margin-top:0">Sent to</h2>
+    {% for m in sent %}<div class="item"><a href="{% url 'whirly:media_item' m.pk %}">{% if m.contact %}{{ m.contact.name }}{% else %}{{ m.label }}{% endif %}</a>
+      {% if m.outlet %}<span class="muted">· {{ m.outlet }}</span>{% endif %} · {{ m.get_status_display|lower }}{% if m.date %} · {{ m.date|date:"j M" }}{% endif %}</div>
+    {% empty %}<p class="muted">Nobody yet.</p>{% endfor %}
+    <form class="box" method="post" style="margin-top:12px">{% csrf_token %}<input type="hidden" name="form" value="send">
+      <h2 style="margin-top:0">Send it to more</h2>
+      <div class="chips"><a href="?"{% if not tag %} aria-current="page"{% endif %}>everyone</a>
+        {% for t in tags %}<a href="?tag={{ t.name }}"{% if tag == t.name %} aria-current="page"{% endif %}>{{ t.name }}</a>{% endfor %}</div>
+      <div class="who">{% for p in people %}<label><input type="checkbox" name="to" value="{{ p.pk }}"> {{ p.name }}{% if p.organization %} <span class="muted">· {{ p.organization }}</span>{% endif %}
+        {% for t in p.tags.all %}<span class="t">{{ t.name }}</span>{% endfor %}</label>
+        {% empty %}<p class="muted">Nobody{% if tag %} tagged {{ tag }}{% endif %} left to send it to.</p>{% endfor %}</div>
+      <label for="s-on">Sent on</label><input type="date" id="s-on" name="sent_on" value="{{ today|date:'Y-m-d' }}" style="max-width:12em">
+      <p class="muted" style="font-size:12px">This records who it went to; Whirly doesn't send email yet.</p>
+      <p style="margin-bottom:0"><button type="submit">Record it as sent</button></p>
+    </form>
+  </section>
+  <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="details">
+    <div class="row">
+      <div><label for="r-title">Title</label><input type="text" id="r-title" name="title" value="{{ release.title }}" required></div>
+      <div><label for="r-on">Issued</label><input type="date" id="r-on" name="issued_on" value="{{ release.issued_on|date:'Y-m-d' }}"></div>
+    </div>
+    <label for="r-url">Where it lives</label><input type="url" id="r-url" name="url" value="{{ release.url }}" placeholder="https://">
+    <label for="r-body">The words</label><textarea id="r-body" name="body" style="min-height:14em">{{ release.body }}</textarea>
+    <label for="r-notes">Notes</label><textarea id="r-notes" name="notes">{{ release.notes }}</textarea>
+    <p style="margin-bottom:0"><button type="submit">Save</button></p>
+  </form>
+</div>
+{% endblock %}
