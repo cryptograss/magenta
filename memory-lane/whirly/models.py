@@ -13,6 +13,7 @@ The design is on PickiPedia, at Cryptograss/Whirly (contemplation). In short:
 - Setlists and lineups never go here. They go on the Show page after the show.
 """
 
+import re
 from datetime import date
 from urllib.parse import quote
 
@@ -167,6 +168,8 @@ class Contact(models.Model):
     venues = models.ManyToManyField(Venue, blank=True, related_name='contacts')
     scenes = models.ManyToManyField(Scene, blank=True, related_name='contacts')
     website = models.URLField(blank=True)
+    instagram = models.CharField(max_length=30, blank=True, help_text='Their Instagram handle, without the @.')
+    socials = models.TextField(blank=True, help_text='Their other profiles (TikTok, Facebook, Bluesky, YouTube...), one link a line.')
     tags = models.ManyToManyField(Tag, blank=True, related_name='contacts')
     how_we_know_them = models.TextField(blank=True, help_text='Who introduced us, or where the details came from.')
     notes = models.TextField(blank=True)
@@ -178,6 +181,47 @@ class Contact(models.Model):
 
     def __str__(self):
         return f'{self.name}, {self.organization}' if self.organization else self.name
+
+    @property
+    def instagram_url(self):
+        return f'https://www.instagram.com/{self.instagram}/' if self.instagram else ''
+
+    @property
+    def social_links(self):
+        """[(label, url)] for the other profiles: the label is the site's name where it's one we know."""
+        out = []
+        for line in self.socials.splitlines():
+            url = line.strip()
+            if not url:
+                continue
+            if not url.startswith(('https://', 'http://')):
+                url = 'https://' + url
+            host = re.sub(r'^https?://(www\.|m\.)?', '', url).split('/')[0].lower()
+            out.append((SOCIAL_SITES.get(host, host), url))
+        return out
+
+
+SOCIAL_SITES = {'tiktok.com': 'TikTok', 'facebook.com': 'Facebook', 'fb.com': 'Facebook', 'bsky.app': 'Bluesky',
+                'youtube.com': 'YouTube', 'youtu.be': 'YouTube', 'x.com': 'X', 'twitter.com': 'X',
+                'threads.net': 'Threads', 'threads.com': 'Threads', 'soundcloud.com': 'SoundCloud',
+                'bandcamp.com': 'Bandcamp', 'linkedin.com': 'LinkedIn', 'instagram.com': 'Instagram'}
+
+# What Instagram allows in a handle: letters, digits, dots and underscores, at most 30.
+INSTAGRAM_HANDLE = re.compile(r'[A-Za-z0-9._]{1,30}')
+NOT_A_HANDLE = {'p', 'reel', 'reels', 'stories', 'explore', 'tv', 'accounts'}
+
+
+def instagram_handle(text):
+    """A handle from whatever was typed or pasted: '@jo.sample', 'jo.sample', 'instagram.com/jo.sample',
+    'https://www.instagram.com/jo.sample/?hl=en'. '' if it isn't one."""
+    text = (text or '').strip()
+    found = re.search(r'instagram\.com/([^/?#\s]+)', text, re.I)
+    if found:
+        text = found.group(1)
+    text = text.lstrip('@').strip()
+    if text.lower() in NOT_A_HANDLE or not INSTAGRAM_HANDLE.fullmatch(text):
+        return ''
+    return text
 
 
 class EPK(models.Model):
@@ -573,8 +617,10 @@ class MediaItem(models.Model):
     PODCAST = 'podcast'
     PRESS = 'press'
     VIDEO = 'video'
+    SOCIAL = 'social'
     OTHER = 'other'
-    KINDS = [(RADIO, 'Radio play'), (PODCAST, 'Podcast'), (PRESS, 'Press'), (VIDEO, 'TV or video'), (OTHER, 'Other')]
+    KINDS = [(RADIO, 'Radio play'), (PODCAST, 'Podcast'), (PRESS, 'Press'), (VIDEO, 'TV or video'),
+             (SOCIAL, 'Social post'), (OTHER, 'Other')]
 
     PITCHED = 'pitched'
     BOOKED = 'booked'

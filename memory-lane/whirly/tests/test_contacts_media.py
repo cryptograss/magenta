@@ -9,7 +9,7 @@ from conversations.models import ThinkingEntity
 from conversations.services import mood_auth
 from whirly import calendar as cal
 from whirly import reading
-from whirly.models import Contact, MediaItem, PressRelease, Tag
+from whirly.models import Contact, MediaItem, PressRelease, Tag, instagram_handle
 from whirly.tests import DATABASES
 
 PASTED = """Jo Sample
@@ -96,6 +96,61 @@ class ContactsTest(TestCase):
                 mock.patch('whirly.reading.requests.post', side_effect=reading.requests.ConnectionError()):
             fields, how = reading.read(PASTED, ['radio-dj'])
         self.assertEqual((how, fields['email']), ('plain', 'jo@example.org'))
+
+
+class SocialsTest(TestCase):
+    """A contact's Instagram and other profiles (Justin, 17 Dec 2026: "track socials, at least insta")."""
+    databases = DATABASES
+
+    def setUp(self):
+        cache.clear()
+        justin = ThinkingEntity.objects.get_or_create(name='justin', defaults={'is_biological_human': True})[0]
+        _, token = mood_auth.enrol_device(justin, 'laptop', tier='key')
+        self.client = Client()
+        self.client.cookies[mood_auth.COOKIE] = token
+
+    def test_handle_from_whatever_was_typed(self):
+        for typed in ('@jo.sample', 'jo.sample', 'instagram.com/jo.sample', 'https://www.instagram.com/jo.sample/?hl=en'):
+            self.assertEqual(instagram_handle(typed), 'jo.sample', typed)
+        for typed in ('', 'jo sample', 'https://www.instagram.com/p/Cx1/', '@' + 'x' * 31):
+            self.assertEqual(instagram_handle(typed), '', typed)
+
+    def test_saved_and_shown(self):
+        r = self.client.post('/whirly/contacts/', {
+            'name': 'Jo Sample', 'instagram': 'https://instagram.com/jo.sample',
+            'socials': 'tiktok.com/@josample\nhttps://bsky.app/profile/jo.example.org\n'})
+        jo = Contact.objects.get()
+        self.assertEqual(jo.instagram, 'jo.sample')
+        self.assertEqual([label for label, _ in jo.social_links], ['TikTok', 'Bluesky'])
+        page = self.client.get(f'/whirly/contacts/{jo.pk}/').content.decode()
+        self.assertIn('href="https://www.instagram.com/jo.sample/"', page)
+        self.assertIn('href="https://tiktok.com/@josample"', page)
+        self.assertIn('@jo.sample', self.client.get('/whirly/contacts/').content.decode())
+
+    def test_not_a_handle_refused(self):
+        r = self.client.post('/whirly/contacts/', {'name': 'Jo Sample', 'instagram': 'jo sample!'})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("doesn&#x27;t look like an Instagram handle", r.content.decode())
+        self.assertFalse(Contact.objects.exists())
+
+    def test_read_plainly(self):
+        fields = reading.plainly('Jo Sample\nIG: @jo.sample\nhttps://wsmp.example.org')
+        self.assertEqual((fields['instagram'], fields['website']), ('jo.sample', 'https://wsmp.example.org'))
+        fields = reading.plainly('Jo Sample\nhttps://www.instagram.com/jo.sample/')
+        self.assertEqual((fields['instagram'], fields['website']), ('jo.sample', ''))
+        self.assertEqual(reading.plainly('Jo Sample\nfind her on instagram as jo')['instagram'], '')
+
+    def test_read_by_the_model(self):
+        found = {'name': 'Jo Sample', 'website': 'https://instagram.com/jo.sample',
+                 'socials': 'https://tiktok.com/@josample\nnot a link'}
+        with mock.patch.dict('os.environ', {'WHIRLY_MODEL_KEY': 'sample-key'}), \
+                mock.patch('whirly.reading.requests.post', return_value=answer(found)):
+            fields, how = reading.read('Jo Sample', [])
+        self.assertEqual((fields['instagram'], fields['website'], fields['socials']),
+                         ('jo.sample', '', 'https://tiktok.com/@josample'))
+
+    def test_social_post_is_a_media_kind(self):
+        self.assertIn(MediaItem.SOCIAL, dict(MediaItem.KINDS))
 
 
 class MediaTest(TestCase):

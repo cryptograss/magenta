@@ -16,7 +16,9 @@
 <p class="lede">{% if person.role %}{{ person.role }}{% endif %}{% if person.role and person.organization %}, {% endif %}{{ person.organization }}
   {% if person.email %} · <a href="mailto:{{ person.email }}">{{ person.email }}</a>{% endif %}
   {% if person.phone %} · <a href="tel:{{ person.phone }}">{{ person.phone }}</a>{% endif %}
-  {% if person.website %} · <a href="{{ person.website }}" rel="noopener noreferrer">{{ person.website }}</a>{% endif %}</p>
+  {% if person.website %} · <a href="{{ person.website }}" rel="noopener noreferrer">{{ person.website }}</a>{% endif %}
+  {% if person.instagram %} · <a href="{{ person.instagram_url }}" rel="noopener noreferrer">Instagram @{{ person.instagram }}</a>{% endif %}
+  {% for label, url in person.social_links %} · <a href="{{ url }}" rel="noopener noreferrer">{{ label }}</a>{% endfor %}</p>
 <div class="grid">
   <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="details">
     {% if error %}<p class="err">{{ error }}</p>{% endif %}

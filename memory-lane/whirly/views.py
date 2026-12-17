@@ -27,7 +27,7 @@ from . import eml
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Delivery, Inbox, MediaItem, Note, Pitch,
-                     PressRelease, Scene, Show, Tag, Venue)
+                     PressRelease, Scene, Show, Tag, Venue, instagram_handle)
 from . import reading
 from .routers import has_own
 
@@ -222,8 +222,12 @@ def _contact_from(post, contact=None):
     contact = contact or Contact()
     for field, n in CONTACT_FIELDS.items():
         setattr(contact, field, (post.get(field) or '').strip()[:n])
-    for field in ('how_we_know_them', 'notes'):
+    for field in ('how_we_know_them', 'notes', 'socials'):
         setattr(contact, field, (post.get(field) or '').strip())
+    typed = (post.get('instagram') or '').strip()
+    contact.instagram = instagram_handle(typed)
+    if typed and not contact.instagram:
+        return contact, f"'{typed}' doesn't look like an Instagram handle."
     if not contact.name:
         return contact, 'A contact needs a name.'
     if contact.website and not contact.website.startswith(('https://', 'http://')):

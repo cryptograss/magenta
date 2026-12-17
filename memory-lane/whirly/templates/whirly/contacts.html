@@ -28,7 +28,7 @@
     <label for="pasted" style="margin-top:0">Paste anything about someone: a signature, a bio, notes from a call</label>
     <textarea id="pasted" name="pasted" class="paste" placeholder="Jo Sample&#10;Host, Sunday Bluegrass Hour, WSMP 88.1&#10;jo@example.org · (555) 010-0199">{{ pasted }}</textarea>
     <p style="margin-bottom:0"><button type="submit">Read it</button>
-      <span class="read-note">{% if can_read %}A small model reads it and fills the form; nothing is saved until you save it.{% else %}No model key yet, so only the plain parts are read: email, phone, website, the first line as the name.{% endif %}</span></p>
+      <span class="read-note">{% if can_read %}A small model reads it and fills the form; nothing is saved until you save it.{% else %}No model key yet, so only the plain parts are read: email, phone, website, Instagram, the first line as the name.{% endif %}</span></p>
   </form>
   <form class="box" method="post" id="add">{% csrf_token %}<input type="hidden" name="form" value="add">
     <h2 style="margin-top:0">{% if read %}Read {% if how == 'model' %}by the model{% else %}plainly{% endif %}: look it over, then save{% else %}Add someone{% endif %}</h2>
@@ -42,7 +42,7 @@
   {% for t in tags %}<a href="?tag={{ t.name }}"{% if tag == t.name %} aria-current="page"{% endif %}>{{ t.name }} <span class="muted">{{ t.n }}</span></a>{% endfor %}</div>
 <p><input type="search" id="find" placeholder="Find a name, a station, a venue, a scene, a town…"></p>
 <div class="table box"><table>
-  <thead><tr><th>Name</th><th>Tags</th><th>Role</th><th>Email</th><th>Phone</th><th>Venues</th><th>Scenes</th><th>Notes</th></tr></thead>
+  <thead><tr><th>Name</th><th>Tags</th><th>Role</th><th>Email</th><th>Phone</th><th>Instagram</th><th>Venues</th><th>Scenes</th><th>Notes</th></tr></thead>
   <tbody>
   {% for c in contacts %}
     <tr>
@@ -51,12 +51,13 @@
       <td>{{ c.role }}</td>
       <td>{% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% endif %}</td>
       <td>{% if c.phone %}<a href="tel:{{ c.phone }}">{{ c.phone }}</a>{% endif %}</td>
+      <td>{% if c.instagram %}<a href="{{ c.instagram_url }}" rel="noopener noreferrer">@{{ c.instagram }}</a>{% endif %}</td>
       <td>{% for v in c.venues.all %}{{ v }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td>
       <td>{% for s in c.scenes.all %}{{ s.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
       <td class="notes">{{ c.notes|truncatechars:240 }}</td>
     </tr>
   {% empty %}
-    <tr><td colspan="8" class="muted">None{% if tag %} tagged {{ tag }}{% endif %} yet. <a href="{% url 'whirly:import' %}">Import a sheet</a>.</td></tr>
+    <tr><td colspan="9" class="muted">None{% if tag %} tagged {{ tag }}{% endif %} yet. <a href="{% url 'whirly:import' %}">Import a sheet</a>.</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
