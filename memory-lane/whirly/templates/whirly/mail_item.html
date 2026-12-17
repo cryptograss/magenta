@@ -1,0 +1,52 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{{ item.subject|default:"(no subject)" }}{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .head { font-size: 13px; line-height: 1.6; }
+  .head b { color: var(--muted); font-weight: 600; display: inline-block; min-width: 4.5em; }
+  .words { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .err { color: var(--err); font-weight: 600; }
+  .item { border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
+  .t { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:mail' %}">← Mail</a>{% if item.contact %} · <a href="{% url 'whirly:contact' item.contact.pk %}">{{ item.contact.name }}</a>{% endif %}{% if item.show %} · <a href="{% url 'whirly:show' item.show.pk %}">{{ item.show.place }}</a>{% endif %}</p>
+<h1>{{ item.subject|default:"(no subject)" }}{% if item.direction == 'out' %} <span class="t">sent{% if item.sent_by %} by {{ item.sent_by }}{% endif %}</span>{% endif %}</h1>
+<div class="grid">
+  <section>
+    <div class="box">
+      <div class="head">
+        <div><b>From</b> {{ item.sender }}</div>
+        <div><b>To</b> {{ item.to }}</div>
+        {% if item.cc %}<div><b>Cc</b> {{ item.cc }}</div>{% endif %}
+        <div><b>When</b> {{ item.received_at|date:"l j F Y, H:i" }}</div>
+        {% if item.attachments %}<div><b>📎</b> {{ item.attachments|join:", " }} <span class="muted">(in the mailbox at Fastmail)</span></div>{% endif %}
+      </div>
+      <hr>
+      <div class="words">{{ item.text|default:"(no words)" }}</div>
+    </div>
+    <h2>Answer</h2>
+    {% if error %}<p class="err">{{ error }}</p>{% endif %}
+    <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="reply">
+      {% include "whirly/_mail_send.html" with f=reply %}
+      <p style="margin-bottom:0"><button type="submit">Send</button></p>
+    </form>
+  </section>
+  <section>
+    <h2 style="margin-top:0">File it</h2>
+    <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="file">
+      <label for="f-contact">Contact</label>
+      <select id="f-contact" name="contact"><option value="">—</option>{% for c in contacts %}<option value="{{ c.pk }}"{% if item.contact_id == c.pk %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+      <label for="f-show">Show</label>
+      <select id="f-show" name="show"><option value="">—</option>{% for s in shows %}<option value="{{ s.pk }}"{% if item.show_id == s.pk %} selected{% endif %}>{{ s.place }}{% if s.date %}, {{ s.date|date:"j M Y" }}{% endif %}</option>{% endfor %}</select>
+      <p style="margin-bottom:0"><button type="submit">File</button></p>
+    </form>
+    {% if thread %}<h2>The rest of the thread</h2>
+    {% for m in thread %}<div class="item"><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.received_at|date:"j M, H:i" }}</a> · {% if m.direction == 'out' %}<span class="t">sent</span> {{ m.to|truncatechars:40 }}{% else %}{{ m.sender|truncatechars:40 }}{% endif %}<br><span class="muted">{{ m.text|truncatechars:140 }}</span></div>{% endfor %}{% endif %}
+    <form method="post" style="margin-top:14px">{% csrf_token %}<input type="hidden" name="form" value="unseen"><button type="submit" class="quiet">Mark as new</button></form>
+  </section>
+</div>
+<datalist id="contact-emails">{% for c in contacts %}{% if c.email %}<option value="{{ c.email }}">{{ c.name }}</option>{% endif %}{% endfor %}</datalist>
+{% endblock %}

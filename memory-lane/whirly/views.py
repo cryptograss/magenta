@@ -24,10 +24,11 @@ from conversations.services import mood_auth
 
 from . import calendar as cal
 from . import eml
+from . import jmap, mail
 from . import wiki
 from .importing import import_contacts
-from .models import (EPK, Access, Appointment, Cell, Column, Contact, Delivery, Inbox, MediaItem, Note, Pitch,
-                     PressRelease, Scene, Show, Tag, Venue, instagram_handle)
+from .models import (EPK, Access, Appointment, Cell, Column, Contact, Delivery, Inbox, Mail, MailState, MediaItem,
+                     Note, Pitch, PressRelease, Scene, Show, Tag, Venue, instagram_handle)
 from . import reading
 from .routers import has_own
 
@@ -165,13 +166,13 @@ def show(request, pk):
                     read.append(eml.read(f.read(eml.MAX_BYTES + 1)))
                 except ValueError as e:
                     return HttpResponseBadRequest(f'{f.name}: {e}. Nothing kept.')
-            for mail in read:
-                body = mail.note_body()
+            for one in read:
+                body = one.note_body()
                 if show.whirly_notes.filter(kind=Note.EMAIL, body=body).exists():
                     continue                                  # the same email twice: kept once
-                contact = Contact.objects.filter(email__in=mail.addresses).first() if mail.addresses else None
+                contact = Contact.objects.filter(email__in=one.addresses).first() if one.addresses else None
                 Note.objects.create(show=show, contact=contact or show.contact, kind=Note.EMAIL, body=body,
-                                    written_by=who, happened_at=mail.sent_at)
+                                    written_by=who, happened_at=one.sent_at)
         elif form == 'pitch':
             Pitch.objects.create(
                 show=show, contact=Contact.objects.filter(pk=request.POST.get('contact') or None).first(),
@@ -320,6 +321,7 @@ def contact(request, pk):
         'mine': set(person.tags.values_list('name', flat=True)),
         'shows': person.shows.select_related('venue', 'scene'),
         'media': person.media.select_related('press_release'),
+        'mail': person.mail.order_by('-received_at')[:50],
         'notes': person.whirly_notes.order_by('-created_at')[:50],
         'error': error,
         'reader': request.whirly_reader,
@@ -846,3 +848,95 @@ def press_release(request, pk):
         'here': 'media', 'release': release, 'sent': sent,
         'people': [p for p in people if p.pk not in sent_to], 'tags': Tag.objects.all(), 'tag': tag,
         'today': date.today(), 'reader': request.whirly_reader})
+
+
+# --- mail: Whirly's own Fastmail mailbox (Justin, 17 Dec 2026) ---
+
+ADDRESS = re.compile(r'[^@\s,<>]+@[^@\s,<>]+\.[^@\s,<>]+')
+
+
+def _send_from(request, answering=None):
+    """Send what the form says; returns (Mail or None, error)."""
+    sender = (request.POST.get('sender') or '').strip().lower()
+    to = ADDRESS.findall(request.POST.get('to') or '')
+    subject = (request.POST.get('subject') or '').strip()[:500]
+    text = (request.POST.get('text') or '').strip()
+    if not mail.ours(sender):
+        return None, 'Send from one of our addresses.'
+    if not to:
+        return None, 'Whom to? No address there.'
+    if not text:
+        return None, 'Nothing to send: the message is empty.'
+    try:
+        return mail.send(sender, to, subject, text, request.whirly_reader, answering=answering), ''
+    except jmap.JMAPError as e:
+        return None, f"Fastmail didn't send it: {e}"
+
+
+def _senders():
+    """The From choices: Fastmail's sending addresses, a '*@domain' one shown as its domain."""
+    return [email for _, email, _ in mail.identities()]
+
+
+@private
+def mailbox(request):
+    """What's come in to booking@, media@ and the rest, newest first; and a new email."""
+    error, sent = '', None
+    if request.method == 'POST':
+        sent, error = _send_from(request)
+        if sent:
+            return redirect('whirly:mail_item', pk=sent.pk)
+    which = request.GET.get('to', '')
+    items = Mail.objects.select_related('contact', 'show')
+    if which:
+        items = items.filter(ours=which)
+    if request.GET.get('dir') in (Mail.IN, Mail.OUT):
+        items = items.filter(direction=request.GET['dir'])
+    state = MailState.objects.filter(name='email').first()
+    return render(request, 'whirly/mail.html', {
+        'here': 'mail', 'items': items[:300], 'which': which, 'dir': request.GET.get('dir', ''),
+        'addresses': Mail.objects.exclude(ours='').values('ours').annotate(n=Count('id')).order_by('ours'),
+        'on': mail.on(), 'state': state, 'senders': _senders(), 'error': error,
+        'form': request.POST if error else {'sender': 'booking@justinholmes.com', 'to': request.GET.get('write', '')},
+        'contacts': Contact.objects.exclude(email='').order_by('name'),
+    }, status=400 if error else 200)
+
+
+@private
+def mail_item(request, pk):
+    item = get_object_or_404(Mail.objects.select_related('contact', 'show'), pk=pk)
+    error = ''
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        if form == 'reply':
+            sent, error = _send_from(request, answering=item)
+            if sent:
+                return redirect('whirly:mail_item', pk=sent.pk)
+        elif form == 'file':
+            item.contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
+            item.show = Show.objects.filter(pk=request.POST.get('show') or None).first()
+            item.save(update_fields=['contact', 'show'])
+            return redirect('whirly:mail_item', pk=item.pk)
+        elif form == 'unseen':
+            item.seen = False
+            item.save(update_fields=['seen'])
+            return redirect('whirly:mail')
+        else:
+            return HttpResponseBadRequest('Which form?')
+    elif not item.seen:
+        item.seen = True
+        item.save(update_fields=['seen'])
+    thread = Mail.objects.filter(thread_id=item.thread_id).exclude(pk=item.pk).order_by('received_at') \
+        if item.thread_id else Mail.objects.none()
+    subject = item.subject if item.subject.lower().startswith('re:') else f'Re: {item.subject}'.strip()
+    quoted = '\n'.join('> ' + line for line in item.text.splitlines()[:200])
+    text = request.POST.get('text', '')
+    if not text and item.direction == Mail.IN:
+        text = f'\n\n{item.sender} wrote:\n{quoted}'
+    return render(request, 'whirly/mail_item.html', {
+        'here': 'mail', 'item': item, 'thread': thread, 'error': error, 'senders': _senders(),
+        'reply': {'sender': item.ours if mail.ours(item.ours) else '', 'to': item.answer_to, 'subject': subject,
+                  'text': text},
+        'contacts': Contact.objects.order_by('name'),
+        'shows': Show.objects.select_related('venue').order_by('-date')[:300],
+    }, status=400 if error else 200)

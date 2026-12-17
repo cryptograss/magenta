@@ -674,3 +674,63 @@ class MediaItem(models.Model):
         if names & {'podcast-host', 'podcast'}:
             return MediaItem.PODCAST
         return MediaItem.PRESS
+
+
+class Mail(models.Model):
+    """An email in Whirly's own Fastmail mailbox (the `whirly` user: booking@, media@, and anything@booking. or
+    @media.justinholmes.com), read over JMAP as it arrives, or one Whirly sent from there (Justin,
+    #interfaces.other-web, 17 Dec 2026). The mailbox keeps the email itself; this is what Whirly needs to show it,
+    answer it and file it: who, to which of our addresses, when, the words, and the attachments' names."""
+
+    IN = 'in'
+    OUT = 'out'
+    DIRECTIONS = [(IN, 'Received'), (OUT, 'Sent')]
+
+    jmap_id = models.CharField(max_length=100, unique=True)
+    thread_id = models.CharField(max_length=100, blank=True, db_index=True)
+    blob_id = models.CharField(max_length=200, blank=True)
+    direction = models.CharField(max_length=3, choices=DIRECTIONS, default=IN)
+    ours = models.CharField(max_length=254, blank=True, db_index=True,
+                            help_text='Which of our addresses: the one it was sent to, or sent from.')
+    sender = models.CharField(max_length=500, blank=True)
+    sender_email = models.CharField(max_length=254, blank=True, db_index=True)
+    reply_to = models.CharField(max_length=254, blank=True)
+    to = models.TextField(blank=True)
+    cc = models.TextField(blank=True)
+    subject = models.CharField(max_length=500, blank=True)
+    message_id = models.CharField(max_length=500, blank=True)
+    references = models.JSONField(default=list, blank=True, help_text='Message-IDs this answers, oldest first.')
+    text = models.TextField(blank=True)
+    attachments = models.JSONField(default=list, blank=True)
+    received_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
+    show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
+    seen = models.BooleanField(default=False)
+    sent_by = models.CharField(max_length=100, blank=True, help_text='Who sent it from Whirly, if Whirly did.')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-received_at', '-id']
+        verbose_name_plural = 'mail'
+
+    def __str__(self):
+        return f'{self.sender_email or self.ours}: {self.subject or "(no subject)"}'
+
+    @property
+    def answer_to(self):
+        """Where an answer goes: Reply-To if it gave one, else who sent it; for one we sent, whom we sent it to."""
+        if self.direction == self.OUT:
+            return self.to.split(',')[0].strip()
+        return self.reply_to or self.sender_email
+
+
+class MailState(models.Model):
+    """Where reading the mailbox got to: JMAP's state string for Email, so the next read asks only what changed."""
+
+    name = models.CharField(max_length=50, unique=True)
+    value = models.CharField(max_length=200, blank=True)
+    checked_at = models.DateTimeField(null=True, blank=True)
+    error = models.TextField(blank=True)
+
+    def __str__(self):
+        return f'{self.name}: {self.value}'

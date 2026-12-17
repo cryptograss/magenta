@@ -1,0 +1,59 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Mail{% endblock %}
+{% block style %}
+  table.list { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .list th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  .list td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .list tr.new td { font-weight: 600; }
+  .list .when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .list .gist { color: var(--muted); font-weight: 400; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+  .chips a { font-size: 12.5px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); text-decoration: none; }
+  .chips a[aria-current] { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .err { color: var(--err); font-weight: 600; }
+  details.write { margin: 12px 0 18px; max-width: 760px; }
+  details.write summary { cursor: pointer; font-weight: 600; }
+  .t { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+{% endblock %}
+{% block main %}
+<h1>Mail</h1>
+{% if not on %}
+<p class="private">Mail is off: Whirly has no Fastmail token yet (WHIRLY_JMAP_TOKEN, from the vault on maybelle's deploy).</p>
+{% else %}
+<p class="private">Whirly's own mailbox at Fastmail: booking@ and media@justinholmes.com, and anything@booking. or
+  @media.justinholmes.com. Your own mail isn't here, and Whirly can't read it.
+  {% if state.checked_at %}Read {{ state.checked_at|timesince }} ago.{% endif %}
+  {% if state.error %}<span class="err">Last read failed: {{ state.error }}</span>{% endif %}</p>
+{% endif %}
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
+
+<details class="write"{% if error or form.to %} open{% endif %}><summary>Write an email</summary>
+  <datalist id="contact-emails">{% for c in contacts %}<option value="{{ c.email }}">{{ c.name }}</option>{% endfor %}</datalist>
+  <form class="box" method="post">{% csrf_token %}
+    {% include "whirly/_mail_send.html" with f=form %}
+    <p style="margin-bottom:0"><button type="submit"{% if not on %} disabled{% endif %}>Send</button></p>
+  </form>
+</details>
+
+<div class="chips"><a href="?"{% if not which and not dir %} aria-current="page"{% endif %}>everything</a>
+  <a href="?dir=out"{% if dir == 'out' %} aria-current="page"{% endif %}>sent</a>
+  {% for a in addresses %}<a href="?to={{ a.ours|urlencode }}"{% if which == a.ours %} aria-current="page"{% endif %}>{{ a.ours }} <span class="muted">{{ a.n }}</span></a>{% endfor %}</div>
+
+{% if items %}
+<table class="list">
+  <thead><tr><th>When</th><th>Who</th><th>To</th><th>Subject</th><th>Filed</th></tr></thead>
+  <tbody>
+  {% for m in items %}
+  <tr{% if not m.seen %} class="new"{% endif %}>
+    <td class="when">{{ m.received_at|date:"j M, H:i" }}</td>
+    <td>{% if m.direction == 'out' %}<span class="t">sent</span> {{ m.to|truncatechars:40 }}{% else %}{{ m.sender|truncatechars:48 }}{% endif %}</td>
+    <td>{{ m.ours }}</td>
+    <td><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)" }}</a> <span class="gist">{{ m.text|truncatechars:90 }}</span>{% if m.attachments %} 📎{% endif %}</td>
+    <td>{% if m.contact %}<a href="{% url 'whirly:contact' m.contact.pk %}">{{ m.contact.name }}</a>{% endif %}{% if m.show %}{% if m.contact %}<br>{% endif %}<a href="{% url 'whirly:show' m.show.pk %}">{{ m.show.place }}</a>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">Nothing yet.</p>{% endif %}
+{% endblock %}
