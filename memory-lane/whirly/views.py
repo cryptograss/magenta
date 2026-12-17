@@ -101,6 +101,7 @@ def board(request):
         'wiki_venues': wiki.titles('venue'),
         'contacts': Contact.objects.order_by('name'),
         'statuses': [st for st in Show.STATUSES if st[0] in OPEN],
+        'types': Show.TYPES, 'runs': Show.RUNS,
         'reader': request.whirly_reader,
         'counts': {'contacts': Contact.objects.count(), 'venues': Venue.objects.count()},
     })
@@ -121,10 +122,12 @@ def show_add(request):
     if status not in dict(Show.STATUSES):
         return HttpResponseBadRequest('No such status.')
     contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
-    show = Show.objects.create(
+    show = Show(
         scene=scene or (venue.scene if venue else None), venue=venue, contact=contact, status=status,
         date=_date(request.POST.get('date')), date_note=(request.POST.get('date_note') or '').strip()[:200],
         maybe_dates=maybe, notes=(request.POST.get('notes') or '').strip())
+    show.set_kind_from(request.POST)
+    show.save()
     Note.objects.create(show=show, kind=Note.STATUS, written_by=request.whirly_reader, body=f'{status}: added')
     return redirect('whirly:show', pk=show.pk)
 
@@ -182,6 +185,7 @@ def show(request, pk):
             show.lodging = (request.POST.get('lodging') or '').strip()
             show.wiki_show_title = (request.POST.get('wiki_show_title') or '').strip()[:255]
             show.notes = (request.POST.get('notes') or '').strip()
+            show.set_kind_from(request.POST)
             show.save()
             if show.venue and 'venue_wiki_title' in request.POST:
                 show.venue.wiki_title = (request.POST.get('venue_wiki_title') or '').strip()[:255]
@@ -193,6 +197,7 @@ def show(request, pk):
         'here': 'board',
         'show': show,
         'statuses': Show.STATUSES,
+        'types': Show.TYPES, 'runs': Show.RUNS,
         'onward': show.ONWARD.get(show.status, []),
         'notes': show.whirly_notes.order_by(Coalesce('happened_at', 'created_at').desc(), '-id'),
         'pitches': show.pitches.select_related('contact', 'epk'),
@@ -419,6 +424,7 @@ def calendar(request):
         'before': before, 'after': after,
         'earlier': before + 30, 'later': after + 90,
         'statuses': [st for st in Show.STATUSES if st[0] in OPEN],
+        'types': Show.TYPES, 'runs': Show.RUNS,
         'kinds': Appointment.KINDS,
         'contacts': Contact.objects.order_by('name'),
         'scenes': Scene.objects.order_by('name'),
