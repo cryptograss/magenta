@@ -1,0 +1,16 @@
+{# A contact's fields. `c` is a Contact or a dict of what was read; `chosen` the tag names ticked; `p` prefixes ids. #}
+<div class="row">
+  <div><label for="{{ p }}name">Name</label><input type="text" id="{{ p }}name" name="name" value="{{ c.name|default:'' }}" required></div>
+  <div><label for="{{ p }}org">Station, show, venue, outlet</label><input type="text" id="{{ p }}org" name="organization" value="{{ c.organization|default:'' }}"></div>
+  <div><label for="{{ p }}role">Role</label><input type="text" id="{{ p }}role" name="role" value="{{ c.role|default:'' }}" placeholder="talent buyer, DJ, host, writer…"></div>
+  <div><label for="{{ p }}email">Email</label><input type="text" id="{{ p }}email" name="email" value="{{ c.email|default:'' }}"></div>
+  <div><label for="{{ p }}phone">Phone</label><input type="text" id="{{ p }}phone" name="phone" value="{{ c.phone|default:'' }}"></div>
+  <div><label for="{{ p }}web">Website</label><input type="text" id="{{ p }}web" name="website" value="{{ c.website|default:'' }}" placeholder="https://"></div>
+  <div><label for="{{ p }}ig">Instagram</label><input type="text" id="{{ p }}ig" name="instagram" value="{{ c.instagram|default:'' }}" placeholder="@handle or a link"></div>
+</div>
+<label for="{{ p }}socials">Other socials</label><textarea id="{{ p }}socials" name="socials" rows="2" placeholder="TikTok, Facebook, Bluesky, YouTube… one link a line">{{ c.socials|default:'' }}</textarea>
+<label>Tags</label>
+<div class="tags">{% for t in tags %}<label class="tag"><input type="checkbox" name="tags" value="{{ t.name }}"{% if t.name in chosen %} checked{% endif %}> {{ t.name }}</label>{% endfor %}
+  <input type="text" name="new_tags" placeholder="new tags, comma-separated" style="width:auto; flex:1; min-width:12em"></div>
+<label for="{{ p }}how">How we know them</label><input type="text" id="{{ p }}how" name="how_we_know_them" value="{{ c.how_we_know_them|default:'' }}">
+<label for="{{ p }}notes">Notes</label><textarea id="{{ p }}notes" name="notes">{{ c.notes|default:'' }}</textarea>

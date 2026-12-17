@@ -7,6 +7,7 @@ nothing private is in it. The public page shows only what the contemplation call
 we want, the venues in them we're after, confirmed dates, and the EPKs marked public.
 """
 
+import re
 from datetime import date, timedelta
 from functools import wraps
 
@@ -25,7 +26,9 @@ from . import calendar as cal
 from . import eml
 from . import wiki
 from .importing import import_contacts
-from .models import EPK, Access, Appointment, Cell, Column, Contact, Delivery, Inbox, Note, Pitch, Scene, Show, Venue
+from .models import (EPK, Access, Appointment, Cell, Column, Contact, Delivery, Inbox, MediaItem, Note, Pitch,
+                     PressRelease, Scene, Show, Tag, Venue, instagram_handle)
+from . import reading
 from .routers import has_own
 
 OPEN = [Show.WANTED, Show.PITCHED, Show.HELD, Show.CONFIRMED]
@@ -211,14 +214,98 @@ def show(request, pk):
     })
 
 
-@require_GET
-@private
-def contacts(request):
+CONTACT_FIELDS = {'name': 200, 'role': 100, 'organization': 200, 'email': 254, 'phone': 50, 'website': 200}
+
+
+def _contact_from(post, contact=None):
+    """Fill a contact from a form; returns (contact, error). Not saved if there's an error."""
+    contact = contact or Contact()
+    for field, n in CONTACT_FIELDS.items():
+        setattr(contact, field, (post.get(field) or '').strip()[:n])
+    for field in ('how_we_know_them', 'notes', 'socials'):
+        setattr(contact, field, (post.get(field) or '').strip())
+    typed = (post.get('instagram') or '').strip()
+    contact.instagram = instagram_handle(typed)
+    if typed and not contact.instagram:
+        return contact, f"'{typed}' doesn't look like an Instagram handle."
+    if not contact.name:
+        return contact, 'A contact needs a name.'
+    if contact.website and not contact.website.startswith(('https://', 'http://')):
+        contact.website = 'https://' + contact.website
+    if contact.email and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', contact.email):
+        return contact, f"'{contact.email}' doesn't look like an email address."
+    return contact, ''
+
+
+def _save_contact(post, contact=None):
+    contact, error = _contact_from(post, contact)
+    if error:
+        return contact, error
+    contact.save()
+    tags = list(Tag.objects.filter(name__in=post.getlist('tags'))) + Tag.names(post.get('new_tags'))
+    contact.tags.set(tags)
+    return contact, ''
+
+
+def _contacts_page(request, read=None, how='', pasted='', error=''):
+    tag = request.GET.get('tag', '')
+    people = Contact.objects.prefetch_related('venues', 'scenes', 'tags').order_by('name')
+    if tag:
+        people = people.filter(tags__name=tag)
     return render(request, 'whirly/contacts.html', {
         'here': 'contacts',
-        'contacts': Contact.objects.prefetch_related('venues', 'scenes').order_by('name'),
+        'contacts': people,
+        'tags': Tag.objects.annotate(n=Count('contacts')).order_by('name'),
+        'tag': tag,
+        'read': read, 'how': how, 'pasted': pasted, 'error': error,
+        'can_read': bool(reading.key()),
         'reader': request.whirly_reader,
-    })
+    }, status=400 if error else 200)
+
+
+@private
+def contacts(request):
+    """Everyone we work with, by tag; add one by hand, or paste what you have about them and let a small model
+    fill in the form (Justin, 17 Dec 2026)."""
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        if form == 'read':
+            pasted = (request.POST.get('pasted') or '').strip()
+            if not pasted:
+                return redirect('whirly:contacts')
+            found, how = reading.read(pasted, list(Tag.objects.values_list('name', flat=True)))
+            return _contacts_page(request, read=found, how=how, pasted=pasted)
+        contact, error = _save_contact(request.POST)
+        if error:
+            return _contacts_page(request, read={**request.POST.dict(), 'tags': request.POST.getlist('tags')},
+                                  error=error)
+        return redirect('whirly:contact', pk=contact.pk)
+    return _contacts_page(request)
+
+
+@private
+def contact(request, pk):
+    person = get_object_or_404(Contact, pk=pk)
+    error = ''
+    if request.method == 'POST':
+        if request.POST.get('form') == 'delete':
+            person.delete()
+            return redirect('whirly:contacts')
+        person, error = _save_contact(request.POST, person)
+        if not error:
+            return redirect('whirly:contact', pk=person.pk)
+        person.refresh_from_db()
+    return render(request, 'whirly/contact.html', {
+        'here': 'contacts',
+        'person': person,
+        'tags': Tag.objects.all(),
+        'mine': set(person.tags.values_list('name', flat=True)),
+        'shows': person.shows.select_related('venue', 'scene'),
+        'media': person.media.select_related('press_release'),
+        'notes': person.whirly_notes.order_by('-created_at')[:50],
+        'error': error,
+        'reader': request.whirly_reader,
+    }, status=400 if error else 200)
 
 
 @private
@@ -400,6 +487,10 @@ def calendar(request):
             if d in by_day:
                 by_day[d].append(show)
     appointments = list(Appointment.objects.filter(start__lte=last).filter(Q(end__gte=first) | Q(end__isnull=True, start__gte=first)))
+    media_on = {}
+    for item in (MediaItem.objects.filter(date__gte=first, date__lte=last, status__in=[MediaItem.BOOKED, MediaItem.OUT])
+                 .select_related('contact')):           # what airs or came out that day; not the day it was pitched
+        media_on.setdefault(item.date, []).append(item)
     columns = list(Column.objects.all())
     cells = {(c.column_id, c.day): c.text for c in Cell.objects.filter(day__gte=first, day__lte=last)}
     blocks = cal.noon_blocks(days)
@@ -413,6 +504,7 @@ def calendar(request):
             'month_ends': (d + timedelta(1)).month != d.month,
             'shows': sorted(by_day[d], key=lambda s: (order.get(s.status, 9), s.place)),
             'appointments': [a for a in appointments if a.covers(d)],
+            'media': media_on.get(d, []),
             'moon': cal.moon(d),
             'block': (f'{blocks[d][0]:,}', blocks[d][1]) if d in blocks else None,
             'cells': [(c, cells.get((c.pk, d), '')) for c in columns],
@@ -629,3 +721,110 @@ def delivery(request, pk):
     return render(request, 'whirly/delivery.html', {
         'here': 'inboxes', 'item': item, 'text': item.text(shown), 'more': len(item.body) > shown,
         'reader': request.whirly_reader})
+
+
+# --- media: radio play, podcasts, press, and press releases (Justin, 17 Dec 2026) ---
+
+def _media_from(post, item):
+    item.kind = post.get('kind') if post.get('kind') in dict(MediaItem.KINDS) else MediaItem.PRESS
+    item.status = post.get('status') if post.get('status') in dict(MediaItem.STATUSES) else MediaItem.PITCHED
+    item.outlet = (post.get('outlet') or '').strip()[:200]
+    item.title = (post.get('title') or '').strip()[:200]
+    item.contact = Contact.objects.filter(pk=post.get('contact') or None).first()
+    item.press_release = PressRelease.objects.filter(pk=post.get('press_release') or None).first()
+    item.date = _date(post.get('date'))
+    url = (post.get('url') or '').strip()
+    item.url = url[:200] if url.startswith(('https://', 'http://')) else ''
+    item.notes = (post.get('notes') or '').strip()
+    return item
+
+
+def _media_context(request):
+    return {'kinds': MediaItem.KINDS, 'media_statuses': MediaItem.STATUSES,
+            'contacts': Contact.objects.prefetch_related('tags').order_by('name'),
+            'releases': PressRelease.objects.all(), 'reader': request.whirly_reader}
+
+
+@private
+def media(request):
+    """Radio play, podcast appearances, press: pitched, booked, out. Filter by kind."""
+    if request.method == 'POST':
+        item = _media_from(request.POST, MediaItem())
+        if not (item.outlet or item.contact or item.title):
+            return HttpResponseBadRequest('Name the outlet, the contact or the title.')
+        item.save()
+        return redirect('whirly:media')
+    kind = request.GET.get('kind', '')
+    items = MediaItem.objects.select_related('contact', 'press_release')
+    if kind in dict(MediaItem.KINDS):
+        items = items.filter(kind=kind)
+    columns = [(status, label, [i for i in items if i.status == status]) for status, label in MediaItem.STATUSES]
+    return render(request, 'whirly/media.html', {
+        'here': 'media', 'columns': columns, 'kind': kind, 'today': date.today(), **_media_context(request)})
+
+
+@private
+def media_item(request, pk):
+    item = get_object_or_404(MediaItem.objects.select_related('contact', 'press_release'), pk=pk)
+    if request.method == 'POST':
+        if request.POST.get('form') == 'delete':
+            item.delete()
+            return redirect('whirly:media')
+        _media_from(request.POST, item).save()
+        return redirect('whirly:media_item', pk=item.pk)
+    return render(request, 'whirly/media_item.html', {'here': 'media', 'item': item, **_media_context(request)})
+
+
+@private
+def press(request):
+    """The press releases; make one, then send it to people from its page."""
+    if request.method == 'POST':
+        title = (request.POST.get('title') or '').strip()[:200]
+        if not title:
+            return HttpResponseBadRequest('A press release needs a title.')
+        url = (request.POST.get('url') or '').strip()
+        release = PressRelease.objects.create(
+            title=title, issued_on=_date(request.POST.get('issued_on')),
+            url=url[:200] if url.startswith(('https://', 'http://')) else '',
+            body=(request.POST.get('body') or '').strip(), notes=(request.POST.get('notes') or '').strip())
+        return redirect('whirly:press_release', pk=release.pk)
+    return render(request, 'whirly/press.html', {
+        'here': 'media', 'releases': PressRelease.objects.annotate(n=Count('sent')), 'reader': request.whirly_reader})
+
+
+@private
+def press_release(request, pk):
+    """A press release, who it went to, and sending it to more: each one sent is a media item, pitched."""
+    release = get_object_or_404(PressRelease, pk=pk)
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        if form == 'send':
+            on = _date(request.POST.get('sent_on')) or date.today()
+            already = set(release.sent.values_list('contact_id', flat=True))
+            for person in Contact.objects.filter(pk__in=request.POST.getlist('to')).prefetch_related('tags'):
+                if person.pk in already:
+                    continue
+                MediaItem.objects.create(kind=MediaItem.kind_for(person), status=MediaItem.PITCHED,
+                                         outlet=person.organization[:200], contact=person, press_release=release,
+                                         date=on, notes=f'Sent "{release.title}"')
+        elif form == 'details':
+            title = (request.POST.get('title') or '').strip()[:200]
+            if title:
+                release.title = title
+            release.issued_on = _date(request.POST.get('issued_on'))
+            url = (request.POST.get('url') or '').strip()
+            release.url = url[:200] if url.startswith(('https://', 'http://')) else ''
+            release.body = (request.POST.get('body') or '').strip()
+            release.notes = (request.POST.get('notes') or '').strip()
+            release.save()
+        return redirect('whirly:press_release', pk=release.pk)
+    sent = release.sent.select_related('contact')
+    sent_to = {i.contact_id for i in sent}
+    tag = request.GET.get('tag', '')
+    people = Contact.objects.prefetch_related('tags').order_by('name')
+    if tag:
+        people = people.filter(tags__name=tag)
+    return render(request, 'whirly/press_release.html', {
+        'here': 'media', 'release': release, 'sent': sent,
+        'people': [p for p in people if p.pk not in sent_to], 'tags': Tag.objects.all(), 'tag': tag,
+        'today': date.today(), 'reader': request.whirly_reader})

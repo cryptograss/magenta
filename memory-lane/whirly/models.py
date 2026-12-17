@@ -13,6 +13,7 @@ The design is on PickiPedia, at Cryptograss/Whirly (contemplation). In short:
 - Setlists and lineups never go here. They go on the Show page after the show.
 """
 
+import re
 from datetime import date
 from urllib.parse import quote
 
@@ -132,8 +133,32 @@ class Venue(models.Model):
         return venue, made
 
 
+class Tag(models.Model):
+    """What sort of contact someone is: talent-buyer, radio-dj, podcast-host... (Justin, 17 Dec 2026). A contact may
+    have several. Rows, not code, so the band can add its own."""
+
+    name = models.SlugField(max_length=40, unique=True, help_text="Lower case, hyphens: 'radio-dj'.")
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def names(cls, text):
+        """The tags named in 'radio-dj, Podcast host' (made if new), as rows."""
+        import re
+        out = []
+        for piece in re.split(r'[,\n]+', text or ''):
+            slug = re.sub(r'[^a-z0-9]+', '-', piece.strip().lower()).strip('-')[:40]
+            if slug:
+                out.append(cls.objects.get_or_create(name=slug)[0])
+        return out
+
+
 class Contact(models.Model):
-    """A talent buyer, a promoter, a venue's owner: someone we book with. Private."""
+    """Someone we work with: a talent buyer, a radio DJ, a podcast host, a writer. Their tags say which. Private."""
 
     name = models.CharField(max_length=200)
     role = models.CharField(max_length=100, blank=True, help_text='Talent buyer, owner, promoter...')
@@ -142,6 +167,10 @@ class Contact(models.Model):
     phone = models.CharField(max_length=50, blank=True)
     venues = models.ManyToManyField(Venue, blank=True, related_name='contacts')
     scenes = models.ManyToManyField(Scene, blank=True, related_name='contacts')
+    website = models.URLField(blank=True)
+    instagram = models.CharField(max_length=30, blank=True, help_text='Their Instagram handle, without the @.')
+    socials = models.TextField(blank=True, help_text='Their other profiles (TikTok, Facebook, Bluesky, YouTube...), one link a line.')
+    tags = models.ManyToManyField(Tag, blank=True, related_name='contacts')
     how_we_know_them = models.TextField(blank=True, help_text='Who introduced us, or where the details came from.')
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -152,6 +181,47 @@ class Contact(models.Model):
 
     def __str__(self):
         return f'{self.name}, {self.organization}' if self.organization else self.name
+
+    @property
+    def instagram_url(self):
+        return f'https://www.instagram.com/{self.instagram}/' if self.instagram else ''
+
+    @property
+    def social_links(self):
+        """[(label, url)] for the other profiles: the label is the site's name where it's one we know."""
+        out = []
+        for line in self.socials.splitlines():
+            url = line.strip()
+            if not url:
+                continue
+            if not url.startswith(('https://', 'http://')):
+                url = 'https://' + url
+            host = re.sub(r'^https?://(www\.|m\.)?', '', url).split('/')[0].lower()
+            out.append((SOCIAL_SITES.get(host, host), url))
+        return out
+
+
+SOCIAL_SITES = {'tiktok.com': 'TikTok', 'facebook.com': 'Facebook', 'fb.com': 'Facebook', 'bsky.app': 'Bluesky',
+                'youtube.com': 'YouTube', 'youtu.be': 'YouTube', 'x.com': 'X', 'twitter.com': 'X',
+                'threads.net': 'Threads', 'threads.com': 'Threads', 'soundcloud.com': 'SoundCloud',
+                'bandcamp.com': 'Bandcamp', 'linkedin.com': 'LinkedIn', 'instagram.com': 'Instagram'}
+
+# What Instagram allows in a handle: letters, digits, dots and underscores, at most 30.
+INSTAGRAM_HANDLE = re.compile(r'[A-Za-z0-9._]{1,30}')
+NOT_A_HANDLE = {'p', 'reel', 'reels', 'stories', 'explore', 'tv', 'accounts'}
+
+
+def instagram_handle(text):
+    """A handle from whatever was typed or pasted: '@jo.sample', 'jo.sample', 'instagram.com/jo.sample',
+    'https://www.instagram.com/jo.sample/?hl=en'. '' if it isn't one."""
+    text = (text or '').strip()
+    found = re.search(r'instagram\.com/([^/?#\s]+)', text, re.I)
+    if found:
+        text = found.group(1)
+    text = text.lstrip('@').strip()
+    if text.lower() in NOT_A_HANDLE or not INSTAGRAM_HANDLE.fullmatch(text):
+        return ''
+    return text
 
 
 class EPK(models.Model):
@@ -519,3 +589,79 @@ class Delivery(models.Model):
             return raw.decode('utf-8')
         except UnicodeDecodeError:
             return raw.decode('latin-1')
+
+
+class PressRelease(models.Model):
+    """A press release: what we said, and when. Who it went to is the media items pitched with it."""
+
+    title = models.CharField(max_length=200)
+    issued_on = models.DateField(null=True, blank=True)
+    url = models.URLField(blank=True, help_text='Where it lives, if anywhere.')
+    body = models.TextField(blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-issued_on', '-created_at']
+
+    def __str__(self):
+        return self.title
+
+
+class MediaItem(models.Model):
+    """Radio play, a podcast appearance, an article, a video: anything but a show that puts the music in front of
+    people, from the moment we pitch it (Justin, 17 Dec 2026). A press release sent to someone is one of these,
+    pitched, with the release named."""
+
+    RADIO = 'radio'
+    PODCAST = 'podcast'
+    PRESS = 'press'
+    VIDEO = 'video'
+    SOCIAL = 'social'
+    OTHER = 'other'
+    KINDS = [(RADIO, 'Radio play'), (PODCAST, 'Podcast'), (PRESS, 'Press'), (VIDEO, 'TV or video'),
+             (SOCIAL, 'Social post'), (OTHER, 'Other')]
+
+    PITCHED = 'pitched'
+    BOOKED = 'booked'
+    OUT = 'out'
+    DECLINED = 'declined'
+    QUIET = 'quiet'
+    STATUSES = [(PITCHED, 'Pitched'), (BOOKED, 'Booked'), (OUT, 'Aired or out'), (DECLINED, 'Declined'),
+                (QUIET, 'No answer')]
+    OPEN = [PITCHED, BOOKED]
+
+    kind = models.CharField(max_length=20, choices=KINDS, default=PRESS)
+    status = models.CharField(max_length=20, choices=STATUSES, default=PITCHED, db_index=True)
+    outlet = models.CharField(max_length=200, blank=True, help_text='The station, the show, the podcast, the paper.')
+    title = models.CharField(max_length=200, blank=True, help_text='The episode, the article, the song played.')
+    contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='media')
+    press_release = models.ForeignKey(PressRelease, null=True, blank=True, on_delete=models.SET_NULL, related_name='sent')
+    date = models.DateField(null=True, blank=True, help_text='When it airs or came out; when pitched, until then.')
+    url = models.URLField(blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-date', '-created_at']
+        verbose_name = 'media item'
+
+    def __str__(self):
+        return self.label
+
+    @property
+    def label(self):
+        who = self.outlet or (self.contact.organization if self.contact and self.contact.organization else '') \
+            or (self.contact.name if self.contact else '') or 'somewhere'
+        return f'{who}: {self.title}' if self.title else who
+
+    @staticmethod
+    def kind_for(contact):
+        """What a pitch to this contact most likely is, from their tags."""
+        names = {t.name for t in contact.tags.all()} if contact else set()
+        if names & {'radio-dj', 'radio'}:
+            return MediaItem.RADIO
+        if names & {'podcast-host', 'podcast'}:
+            return MediaItem.PODCAST
+        return MediaItem.PRESS

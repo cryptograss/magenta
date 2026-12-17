@@ -6,26 +6,58 @@
   th { font-size: 12px; color: var(--muted); font-weight: 600; }
   td.notes { white-space: pre-wrap; color: var(--muted); font-size: 12px; max-width: 28em; }
   .table { overflow-x: auto; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; font-size: 12.5px; }
+  .chips a { padding: 1px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+  .chips a[aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .t { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin: 1px 2px 1px 0; }
+  .adds { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; margin: 10px 0 16px; }
+  @media (max-width: 900px) { .adds { grid-template-columns: 1fr; } }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  label.tag { display: inline-flex; gap: 4px; align-items: center; margin: 0; color: var(--ink); font-size: 13px; }
+  .read-note { font-size: 12px; color: var(--muted); }
+  .err { color: var(--err); font-weight: 600; }
+  textarea.paste { min-height: 9em; }
 {% endblock %}
 {% block main %}
 <h1>Contacts <span class="muted" style="font-weight:400">{{ contacts|length }}</span></h1>
 <p class="private">Private: given to us privately. Never on PickiPedia, never in a Mood.</p>
-<p><input type="search" id="find" placeholder="Find a name, a venue, a scene, a town…" autofocus></p>
+
+<div class="adds">
+  <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="read">
+    <label for="pasted" style="margin-top:0">Paste anything about someone: a signature, a bio, notes from a call</label>
+    <textarea id="pasted" name="pasted" class="paste" placeholder="Jo Sample&#10;Host, Sunday Bluegrass Hour, WSMP 88.1&#10;jo@example.org · (555) 010-0199">{{ pasted }}</textarea>
+    <p style="margin-bottom:0"><button type="submit">Read it</button>
+      <span class="read-note">{% if can_read %}A small model reads it and fills the form; nothing is saved until you save it.{% else %}No model key yet, so only the plain parts are read: email, phone, website, Instagram, the first line as the name.{% endif %}</span></p>
+  </form>
+  <form class="box" method="post" id="add">{% csrf_token %}<input type="hidden" name="form" value="add">
+    <h2 style="margin-top:0">{% if read %}Read {% if how == 'model' %}by the model{% else %}plainly{% endif %}: look it over, then save{% else %}Add someone{% endif %}</h2>
+    {% if error %}<p class="err">{{ error }}</p>{% endif %}
+    {% include "whirly/_contact_fields.html" with c=read chosen=read.tags p="n-" %}
+    <p style="margin-bottom:0"><button type="submit">Save the contact</button></p>
+  </form>
+</div>
+
+<div class="chips"><a href="?"{% if not tag %} aria-current="page"{% endif %}>everyone</a>
+  {% for t in tags %}<a href="?tag={{ t.name }}"{% if tag == t.name %} aria-current="page"{% endif %}>{{ t.name }} <span class="muted">{{ t.n }}</span></a>{% endfor %}</div>
+<p><input type="search" id="find" placeholder="Find a name, a station, a venue, a scene, a town…"></p>
 <div class="table box"><table>
-  <thead><tr><th>Name</th><th>Role</th><th>Email</th><th>Phone</th><th>Venues</th><th>Scenes</th><th>Notes</th></tr></thead>
+  <thead><tr><th>Name</th><th>Tags</th><th>Role</th><th>Email</th><th>Phone</th><th>Instagram</th><th>Venues</th><th>Scenes</th><th>Notes</th></tr></thead>
   <tbody>
   {% for c in contacts %}
     <tr>
-      <td>{{ c.name }}{% if c.organization %}<br><span class="muted">{{ c.organization }}</span>{% endif %}</td>
+      <td><a href="{% url 'whirly:contact' c.pk %}">{{ c.name }}</a>{% if c.organization %}<br><span class="muted">{{ c.organization }}</span>{% endif %}</td>
+      <td>{% for t in c.tags.all %}<span class="t">{{ t.name }}</span>{% endfor %}</td>
       <td>{{ c.role }}</td>
       <td>{% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% endif %}</td>
       <td>{% if c.phone %}<a href="tel:{{ c.phone }}">{{ c.phone }}</a>{% endif %}</td>
+      <td>{% if c.instagram %}<a href="{{ c.instagram_url }}" rel="noopener noreferrer">@{{ c.instagram }}</a>{% endif %}</td>
       <td>{% for v in c.venues.all %}{{ v }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td>
       <td>{% for s in c.scenes.all %}{{ s.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
-      <td class="notes">{{ c.notes }}</td>
+      <td class="notes">{{ c.notes|truncatechars:240 }}</td>
     </tr>
   {% empty %}
-    <tr><td colspan="7" class="muted">None yet. <a href="{% url 'whirly:import' %}">Import the sheet</a>.</td></tr>
+    <tr><td colspan="9" class="muted">None{% if tag %} tagged {{ tag }}{% endif %} yet. <a href="{% url 'whirly:import' %}">Import a sheet</a>.</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -37,5 +69,6 @@
       row.hidden = q && !row.textContent.toLowerCase().includes(q);
     }
   });
+  {% if read %}document.getElementById('add').scrollIntoView({block: 'center'});{% endif %}
 </script>
 {% endblock %}
