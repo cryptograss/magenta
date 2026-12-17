@@ -6,6 +6,8 @@
   <div><label for="{{ p }}email">Email</label><input type="text" id="{{ p }}email" name="email" value="{{ c.email|default:'' }}"></div>
   <div><label for="{{ p }}phone">Phone</label><input type="text" id="{{ p }}phone" name="phone" value="{{ c.phone|default:'' }}"></div>
   <div><label for="{{ p }}web">Website</label><input type="text" id="{{ p }}web" name="website" value="{{ c.website|default:'' }}" placeholder="https://"></div>
+  <div><label for="{{ p }}venues">Venues</label><input type="text" id="{{ p }}venues" name="venue_names" value="{{ c.venue_names|default:'' }}" placeholder="comma-separated"></div>
+  <div><label for="{{ p }}scenes">Scenes</label><input type="text" id="{{ p }}scenes" name="scene_names" value="{{ c.scene_names|default:'' }}" placeholder="St. Pete, Nashville…"></div>
   <div><label for="{{ p }}ig">Instagram</label><input type="text" id="{{ p }}ig" name="instagram" value="{{ c.instagram|default:'' }}" placeholder="@handle or a link"></div>
 </div>
 <label for="{{ p }}socials">Other socials</label><textarea id="{{ p }}socials" name="socials" rows="2" placeholder="TikTok, Facebook, Bluesky, YouTube… one link a line">{{ c.socials|default:'' }}</textarea>

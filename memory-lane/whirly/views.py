@@ -244,7 +244,25 @@ def _save_contact(post, contact=None):
     contact.save()
     tags = list(Tag.objects.filter(name__in=post.getlist('tags'))) + Tag.names(post.get('new_tags'))
     contact.tags.set(tags)
+    # Venues and scenes by name, as the import takes them (Skyler, #general, 17 Dec 2026: "you should be able
+    # to fill out all the aspects of the form"). One scene given is the scene of a new venue.
+    if 'scene_names' in post or 'venue_names' in post:
+        scenes = [s for s in (Scene.named(n)[0] for n in _names(post.get('scene_names'))) if s]
+        home = scenes[0] if len(scenes) == 1 else None
+        venues = [v for v in (Venue.named(n, home)[0] for n in _names(post.get('venue_names'))) if v]
+        contact.scenes.set(scenes)
+        contact.venues.set(venues)
     return contact, ''
+
+
+def _names(typed):
+    """Names typed comma-separated (or a line each), once each, in order."""
+    out = []
+    for n in re.split(r'[,\n]', typed or ''):
+        n = n.strip()
+        if n and n.casefold() not in {o.casefold() for o in out}:
+            out.append(n)
+    return out
 
 
 def _contacts_page(request, read=None, how='', pasted='', error=''):
