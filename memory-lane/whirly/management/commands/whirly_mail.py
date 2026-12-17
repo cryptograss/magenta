@@ -1,0 +1,56 @@
+"""Keep reading Whirly's Fastmail mailbox: read what changed, then wait for Fastmail to say something else did,
+or five minutes, whichever comes first (whirly/mail.py). Runs as maybelle's whirly-mail container.
+
+Without WHIRLY_JMAP_TOKEN it says so once an hour and reads nothing."""
+
+import logging
+import time
+
+from django.core.management.base import BaseCommand
+
+from whirly import jmap, mail
+
+logger = logging.getLogger(__name__)
+
+WAIT = 300          # seconds between reads when Fastmail says nothing
+LEAST = 15          # never read more often than this
+BACKOFF = [30, 60, 120, 300, 600]
+
+
+class Command(BaseCommand):
+    help = "Keep reading Whirly's Fastmail mailbox into Whirly"
+
+    def add_arguments(self, parser):
+        parser.add_argument('--once', action='store_true', help='Read once and stop.')
+
+    def handle(self, *args, once=False, **options):
+        failures = 0
+        client = None
+        while True:
+            if not mail.on():
+                self.stdout.write('whirly mail: no WHIRLY_JMAP_TOKEN, so nothing is read')
+                if once:
+                    return
+                time.sleep(3600)
+                continue
+            began = time.monotonic()
+            client = client or jmap.Client()
+            kept = mail.read(client)
+            error = mail.MailState.objects.get(name='email').error
+            if error:
+                failures += 1
+                client = None                                 # ask for the session again next time
+                self.stdout.write(f'whirly mail: {error}')
+            else:
+                failures = 0
+                if kept:
+                    self.stdout.write(f'whirly mail: kept {kept}')
+            if once:
+                return
+            if failures:
+                time.sleep(BACKOFF[min(failures, len(BACKOFF)) - 1])
+                continue
+            client.wait(WAIT)
+            spent = time.monotonic() - began
+            if spent < LEAST:
+                time.sleep(LEAST - spent)

@@ -29,6 +29,10 @@
     <h2 style="margin-top:0">Media</h2>
     {% for m in media %}<div class="item"><a href="{% url 'whirly:media_item' m.pk %}">{{ m.label }}</a> · {{ m.get_kind_display|lower }} · {{ m.get_status_display|lower }}{% if m.date %} · {{ m.date|date:"j M Y" }}{% endif %}{% if m.press_release %} · sent "{{ m.press_release }}"{% endif %}</div>
     {% empty %}<p class="muted">Nothing yet. <a href="{% url 'whirly:media' %}">Media</a> or a <a href="{% url 'whirly:press' %}">press release</a>.</p>{% endfor %}
+    <h2>Mail</h2>
+    {% for m in mail %}<div class="item"><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)" }}</a> · {% if m.direction == 'out' %}sent{% else %}from them{% endif %} · {{ m.received_at|date:"j M Y" }}</div>
+    {% empty %}<p class="muted">None.</p>{% endfor %}
+    {% if person.email %}<p><a href="{% url 'whirly:mail' %}?write={{ person.email|urlencode }}">Write to {{ person.name }}</a></p>{% endif %}
     <h2>Shows</h2>
     {% for s in shows %}<div class="item"><a href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a> · {{ s.get_status_display|lower }}{% if s.date %} · {{ s.date|date:"j M Y" }}{% endif %}</div>
     {% empty %}<p class="muted">None.</p>{% endfor %}
