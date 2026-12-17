@@ -20,6 +20,12 @@ agent can edit pages, so it can propose a task but not set one going.
               past it, the task doesn't start, and says so
     tools     full (it may change things: edit the wiki, push a branch) or
               look (the default: read and search only)
+    model     the model the task runs on, named as a Mood's model setting is
+              ('opus', 'sonnet', 'fable', 'haiku', a full name, or vendor/model
+              on Pi); none: whatever the agent runs on in that Mood (Justin,
+              #interfaces, 17 Dec 2026)
+    effort    how hard it thinks (low, medium, high, xhigh, max); none: the
+              agent's effort in that Mood
     shared    a page whose text is the task's instructions, for tasks several
               agents run alike; what the task page says after its template is
               added below it, as that agent's own. The shared page is plain
@@ -86,6 +92,8 @@ class Task:
     schedule: str = ''
     cap: float = None
     tools: str = 'look'
+    model: str = ''             # '' runs on the agent's model in its Mood
+    effort: str = ''            # '' runs at the agent's effort in its Mood
     blanks: list = field(default_factory=list)
     shared: str = ''            # the page whose text is read as these instructions' base, if any
     shared_revision: int = None  # the trusted revision of that page that was read
@@ -141,7 +149,8 @@ def parse(agent, name, revision, editor, wikitext, page_title=None):
     tools = 'full' if fields.get('tools', '').lower() == 'full' else 'look'
     blanks = list(dict.fromkeys(BLANK.findall(prompt)))
     return Task(agent, name, page_title or title(agent, name), revision, editor, prompt,
-                fields.get('mood', '').lstrip('#').strip().lower(), fields.get('schedule', ''), cap, tools, blanks,
+                fields.get('mood', '').lstrip('#').strip().lower(), fields.get('schedule', ''), cap, tools,
+                fields.get('model', '').strip(), fields.get('effort', '').strip().lower(), blanks,
                 fields.get('shared', '').strip())
 
 
@@ -341,11 +350,13 @@ def start(task, by, params=None, mood=None, slot=None, now=None):
                       else f'{task.title} names no mood, and none was given')
     content = {'type': 'task', 'for': task.agent, 'task': task.name, 'page': task.title,
                'revision': task.revision, 'by': by, 'tools': task.tools, 'params': params or {},
+               **({'model': task.model} if task.model else {}), **({'effort': task.effort} if task.effort else {}),
                **({'slot': slot} if slot else {}),
                # Where the instructions themselves came from, when they are shared with other agents.
                **({'shared': {'page': task.shared, 'revision': task.shared_revision}} if task.shared else {})}
     try:
         content['text'] = fill(task, params)
+        _check_how(task)
         if task.cap is not None:
             spent = spent_today(task.agent, where, now, task=task.name)
             if spent >= task.cap:
@@ -356,6 +367,18 @@ def start(task, by, params=None, mood=None, slot=None, now=None):
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
     return Message.objects.create(id=uuid.uuid4(), sender=system, mood=where, source_file=SOURCE,
                                   content=content, timestamp=int(time.time() * 1000))
+
+
+def _check_how(task):
+    """Refused when the page's model or effort isn't one a Mood's setting could take: checked when the task
+    starts, not when the page is read, so a model switched off since (settings: models offered) is caught too."""
+    from . import settings as knobs
+    for key, value in (('model', task.model), ('mention_effort', task.effort)):
+        if value:
+            try:
+                knobs.clean(key, value)
+            except knobs.Invalid as e:
+                raise Refused(f"its {key.replace('mention_', '')}, '{value}', won't do: {e}")
 
 
 NOT_YET = object()
@@ -415,12 +438,15 @@ def mention(msg, agent):
     shared = c.get('shared') or {}
     from_shared = (f", instructions from {shared['page']} revision {shared['revision']}"
                    if shared.get('page') else '')
+    on = ''.join(f"; {k} {c[k]}" for k in ('model', 'effort') if c.get(k))
     text = (f"@{agent}: your task {c.get('task')}, {how} ({c.get('page')}, revision {c.get('revision')}{from_shared}; "
-            f"{'full tools' if c.get('tools') == 'full' else 'look-only'}):\n\n{c.get('text', '')}")
+            f"{'full tools' if c.get('tools') == 'full' else 'look-only'}{on}):\n\n{c.get('text', '')}")
     # Not a person's words: the page decides its tools, not who called it (poller trusted()).
     return {'id': str(msg.id), 'sender': 'task', 'is_human': False, 'created_at': msg.created_at.isoformat(),
             'via': 'task', 'tier': None, 'text': text, 'mentions': [agent], 'reply': None,
-            'full_tools': c.get('tools') == 'full'}
+            'full_tools': c.get('tools') == 'full',
+            # The page's model and effort, over the Mood's (poller MoodPoller.task_how).
+            **{k: c[k] for k in ('model', 'effort') if c.get(k)}}
 
 
 def line(c):
@@ -459,7 +485,7 @@ def board(now=None, get=None, search=None):
                 try:
                     t = read(agent, name, get=get)
                     row.update(revision=t.revision, editor=t.editor, mood=t.mood, schedule=t.schedule, cap=t.cap,
-                               tools=t.tools, blanks=t.blanks, shared=t.shared)
+                               tools=t.tools, model=t.model, effort=t.effort, blanks=t.blanks, shared=t.shared)
                 except Refused as e:
                     row['error'] = str(e)
                 pages.append(row)
