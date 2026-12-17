@@ -2348,7 +2348,9 @@ class MoodPoller:
             prompt = self.prompt(slug, owed, full=full, again=[i for f in cut_off for i in f.get('handed', ())])
             if cut_off:
                 prompt = cut_off_note(cut_off[0]['started']) + prompt
-        session, switched = (None, []) if fresh or lost or commands else self.session_for(slug, sessions)
+        how = {} if commands else self.task_how(owed)
+        session, switched = ((None, []) if fresh or lost or commands
+                             else self.session_for(slug, sessions, model=how.get('model')))
         if commands:
             session = sessions[0]
         if fresh:
@@ -2367,8 +2369,8 @@ class MoodPoller:
         self.state['handled'] = sorted(set(self.state['handled']) | set(settled))
         flight = self.take_off(slug, owed, str(uuid.uuid4()), command=bool(commands))
         self.save()
-        options = dict(effort=self.knob(slug, 'mention_effort', self.mention_effort), model=self.knob(slug, 'model'),
-                       full=full)
+        options = dict(effort=how.get('effort') or self.knob(slug, 'mention_effort', self.mention_effort),
+                       model=how.get('model') or self.knob(slug, 'model'), full=full)
         if not commands and (incorporate_of(owed) or handoff_of(owed)):
             options.update(self.handoff_options(slug))
         if commands:
@@ -3441,9 +3443,18 @@ class MoodPoller:
                 poster.close()
 
 
-    def session_for(self, slug, sessions):
+    @staticmethod
+    def task_how(owed):
+        """{'model', 'effort'} a task's page asks for (memory-lane services/tasks.py), over the Mood's settings:
+        only when every turn owed is a task's, so a person's post that comes in with it is answered as the Mood
+        is set. Two tasks asking differently: the first's."""
+        if not owed or not all(t.get('via') == 'task' for t in owed):
+            return {}
+        return {k: next((t[k] for t in owed if t.get(k)), None) for k in ('model', 'effort')}
+
+    def session_for(self, slug, sessions, model=None):
         """(session, opening): which of the agent's sessions in `slug` (newest first) a turn there
-        resumes, and what it's told first. The newest, unless the Mood's model runs on the other of two
+        resumes, and what it's told first. The newest, unless the Mood's model (or the task's, `model`) runs on the other of two
         harnesses (Harnesses): then that harness's newest, told it has been away; past the size cap
         (the Mood's session_cap_mb, else SESSION_BYTES_CAP), a new session, told why; with none, a new
         session (None), told where to catch up. Only asked once the newest is this machine's."""
@@ -3459,7 +3470,7 @@ class MoodPoller:
         harness_for = getattr(self.waker, 'harness_for', None)
         if harness_for is None:
             return newest, []
-        harness, was = harness_for(self.knob(slug, 'model')), self.waker.owner(sessions[0])
+        harness, was = harness_for(model or self.knob(slug, 'model')), self.waker.owner(sessions[0])
         if was in (None, harness):
             return sessions[0], []
         own = next((s for s in sessions if self.waker.wakers[harness].can_wake(s)), None)

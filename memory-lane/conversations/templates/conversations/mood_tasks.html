@@ -80,7 +80,7 @@
     the ones whose schedule has come round start, each as a line in its Mood. Schedules are UTC, or Ethereum blocks.</p>
 
   <table>
-    <tr><th>emergent</th><th>task</th><th>Mood</th><th>schedule</th><th>cap</th><th>tools</th><th>last run</th></tr>
+    <tr><th>emergent</th><th>task</th><th>Mood</th><th>schedule</th><th>cap</th><th>tools</th><th>model</th><th>last run</th></tr>
     {% for t in board.tasks %}
     <tr{% if t.error %} class="broken"{% endif %}>
       <td>{{ t.agent }}</td>
@@ -88,12 +88,13 @@
       <td><a href="https://pickipedia.xyz/wiki/{{ t.page|urlencode }}" target="_blank" rel="noopener">{{ t.name }}</a>{% if t.shared %} <span class="why" title="its instructions are shared: {{ t.shared }}">shared</span>{% endif %}</td>
       {% else %}<td></td>{% endif %}
       {% if t.error %}
-      <td colspan="4">{{ t.error }}</td>
+      <td colspan="5">{{ t.error }}</td>
       {% else %}
       <td>{% if t.mood %}<a href="/moods/{{ t.mood }}/">#{{ t.mood }}</a>{% endif %}</td>
       <td>{{ t.schedule|default:"on call only" }}</td>
       <td class="num">{% if t.cap is not None %}${{ t.cap|floatformat:2 }}{% endif %}</td>
       <td>{{ t.tools }}</td>
+      <td>{{ t.model|default:"the Mood's" }}{% if t.effort %}, {{ t.effort }}{% endif %}</td>
       {% endif %}
       <td class="num">{% if t.last %}<a href="/moods/{{ t.last.mood }}/#m-{{ t.last.id }}">{{ t.last.at|date:"j M H:i" }}Z</a> <span class="state {{ t.last.state }}"{% if t.last.reason %} title="{{ t.last.reason }}"{% endif %}>{{ t.last.state }}</span>{% else %}never{% endif %}</td>
     </tr>

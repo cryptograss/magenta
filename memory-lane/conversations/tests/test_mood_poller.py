@@ -420,6 +420,26 @@ class MoodPollerTest(TestCase):
             self.assertIn('one of your tasks was started here', self.waker.woken[0][1])
             self.assertIn(says, self.waker.woken[0][1])
 
+    def test_a_tasks_model_and_effort_are_its_pages_not_the_moods(self):
+        started = dict(turn('a', 'task', 0, '@magent: your task Daily, on its schedule:\n\nWrite the day.'),
+                       via='task', is_human=False, full_tools=True, model='sonnet', effort='low')
+        poller = self.make(FakeAPI([mention('m26', started)], sessions={'m26': ['s-local']}), minutes_now=0)
+        poller.settings = {'m26': {'model': 'opus', 'mention_effort': 'high'}}
+        self.assertEqual(poller.poll_once(), ['m26'])
+        self.assertEqual((self.waker.options['model'], self.waker.options['effort']), ('sonnet', 'low'))
+        # A task whose page names neither runs as the Mood is set.
+        plain = dict(turn('b', 'task', 0, '@magent: your task Weekly, on its schedule:\n\nLook.'), via='task',
+                     is_human=False, full_tools=True)
+        poller = self.make(FakeAPI([mention('m26', plain)], sessions={'m26': ['s-local']}), minutes_now=0)
+        poller.settings = {'m26': {'model': 'opus', 'mention_effort': 'high'}}
+        poller.poll_once()
+        self.assertEqual((self.waker.options['model'], self.waker.options['effort']), ('opus', 'high'))
+
+    def test_a_person_posting_with_a_task_is_answered_as_the_mood_is_set(self):
+        owed = [dict(turn('a', 'task', 0), via='task', model='sonnet'), dict(turn('b', 'justin', 0), via='web')]
+        self.assertEqual(MoodPoller.task_how(owed), {})
+        self.assertEqual(MoodPoller.task_how(owed[:1]), {'model': 'sonnet', 'effort': None})
+
     def test_a_handoff_it_sent_itself_wakes_it_but_its_own_words_never_do(self):
         mine = dict(turn('a', 'magent', 0, '@magent: you handed this over from #m25: the docs'), via='handoff',
                     is_human=False)
@@ -2966,6 +2986,14 @@ class HarnessesTest(TestCase):
         self.assertIn('runs on Pi again', prompt)
         self.assertIn('through Claude Code', prompt)
         self.assertEqual(self.streamed, ['pi'])
+
+    def test_a_tasks_model_chooses_the_harness_too(self):
+        # The Mood runs on Pi's DeepSeek; a task naming opus runs on Claude Code, resuming its session there.
+        poller = self.poller(['p-2', 'c-1', 'p-1'], model='openrouter/deepseek/deepseek-v4-pro')
+        task = dict(turn('t', 'task', 0, '@re: your task Daily, on its schedule:\n\nWrite.'), via='task',
+                    is_human=False, full_tools=True, model='opus')
+        self.assertEqual(poller.session_for('m26', ['p-2', 'c-1', 'p-1'], model=task['model'])[0], 'c-1')
+        self.assertEqual(poller.session_for('m26', ['p-2', 'c-1', 'p-1'])[0], 'p-2')
 
     def test_staying_on_one_harness_is_as_before(self):
         self.poller(['p-2', 'p-1']).poll_once()

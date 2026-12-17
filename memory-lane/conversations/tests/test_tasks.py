@@ -164,6 +164,34 @@ class StartingTest(TestCase):
         self.assertIn('played with: Peter Rowan.', turn['text'])
         self.assertEqual(self.mentions('magent'), [])  # it's blu's, nobody else's
 
+    def test_its_page_can_name_a_model_and_an_effort(self):
+        # Justin, #interfaces, 17 Dec 2026: "I want to be able to specify a model to run Tasks on."
+        self.assertEqual((self.task().model, self.task().effort), ('', ''))  # none: the Mood's
+        self.pages[tasks.title('blu', 'Cheap')] = [(70, 'JMyles', CONNECT.replace('tools=full', 'tools=full|model=sonnet|effort=Medium'))]
+        task = self.task('Cheap')
+        self.assertEqual((task.model, task.effort), ('sonnet', 'medium'))
+        line = tasks.start(task, 'justin', params={'names': 'x'})
+        self.assertEqual((line.content['state'], line.content['model'], line.content['effort']),
+                         ('asked', 'sonnet', 'medium'))
+        [m] = self.mentions()
+        self.assertEqual((m['turn']['model'], m['turn']['effort']), ('sonnet', 'medium'))
+        self.assertIn('full tools; model sonnet; effort medium)', m['turn']['text'])
+        # Without them the turn carries neither, and the Mood's settings stand.
+        line.delete()
+        tasks.start(self.task(), 'justin', params={'names': 'x'})
+        [m] = self.mentions()
+        self.assertNotIn('model', m['turn'])
+        self.assertNotIn('effort', m['turn'])
+
+    def test_a_model_or_effort_that_wont_do_refuses_it(self):
+        for field, says in (('model=opus 5', "its model, 'opus 5', won't do"),
+                            ('effort=enormous', "its effort, 'enormous', won't do")):
+            self.pages[tasks.title('blu', 'Odd')] = [(71, 'JMyles', CONNECT.replace('tools=full', f'tools=full|{field}'))]
+            line = tasks.start(self.task('Odd'), 'justin', params={'names': 'x'})
+            self.assertEqual(line.content['state'], 'refused')
+            self.assertIn(says, line.content['reason'])
+        self.assertEqual(self.mentions(), [])
+
     def test_shared_instructions_are_named_in_the_wake_and_the_record(self):
         self.pages[tasks.title('blu', 'Journal')] = [(51, 'JMyles', JOURNAL)]
         self.pages['Cryptograss:Emergents/Tasks/Journal'] = [(60, 'JMyles', JOURNAL_SHARED)]
