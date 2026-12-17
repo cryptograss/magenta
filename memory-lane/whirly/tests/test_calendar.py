@@ -125,6 +125,35 @@ class CalendarPageTest(TestCase):
         self.assertEqual(page.count('class="show held" href'), 1)
         self.assertNotIn('class="show held maybe"', page)
 
+    def test_type_sound_and_lights(self):
+        d = self.today + timedelta(12)
+        self.client.post('/whirly/shows/new/', {'venue': 'The Sample Room', 'status': 'confirmed', 'date': d.isoformat(),
+                                                'show_type': 'opener', 'sound': 'theirs', 'lights': 'ours'})
+        show = Show.objects.get()
+        self.assertEqual((show.show_type, show.sound, show.lights), ('opener', 'theirs', 'ours'))
+        self.assertEqual(show.production, 'our lights')
+        page = self.client.get('/whirly/').content.decode()
+        self.assertIn('<span class="ty">opener</span>', page)
+        self.assertIn('Confirmed; our lights', page)
+        # the details form sets them, and anything not a choice is left blank
+        self.client.post(f'/whirly/shows/{show.pk}/', {'form': 'details', 'date': d.isoformat(),
+                                                       'show_type': 'sit-in', 'sound': 'ours', 'lights': 'bogus'})
+        show.refresh_from_db()
+        self.assertEqual((show.show_type, show.sound, show.lights), ('sit-in', 'ours', ''))
+        self.assertEqual(show.production, 'our sound')
+        page = self.client.get(f'/whirly/shows/{show.pk}/').content.decode()
+        self.assertIn('<option value="sit-in" selected>', page)
+        # a note or a status change leaves them as they were
+        self.client.post(f'/whirly/shows/{show.pk}/', {'form': 'move', 'status': 'played'})
+        show.refresh_from_db()
+        self.assertEqual((show.show_type, show.sound), ('sit-in', 'ours'))
+
+    def test_a_day_says_which_it_is_for_the_add_box(self):
+        page = self.client.get('/whirly/?before=1&after=1').content.decode()
+        self.assertIn(f'data-day="{self.today.isoformat()}"', page)
+        self.assertIn('<dialog class="add" id="add">', page)
+        self.assertIn('id="to-today"', page)
+
     def test_bad_dates_refused(self):
         response = self.client.post('/whirly/shows/new/', {'venue': 'Sample Hall', 'maybe_dates': 'next week'})
         self.assertEqual(response.status_code, 400)

@@ -1,0 +1,9 @@
+{# A show's type, and who runs sound and lights; `show` may be absent, for a new one. `p` prefixes the ids. #}
+<div class="row3">
+  <div><label for="{{ p }}type">Type</label><select id="{{ p }}type" name="show_type"><option value="">not said</option>
+    {% for value, label in types %}<option value="{{ value }}"{% if show.show_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  <div><label for="{{ p }}sound">Sound</label><select id="{{ p }}sound" name="sound"><option value="">not known yet</option>
+    {% for value, label in runs %}<option value="{{ value }}"{% if show.sound == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  <div><label for="{{ p }}lights">Lights</label><select id="{{ p }}lights" name="lights"><option value="">not known yet</option>
+    {% for value, label in runs %}<option value="{{ value }}"{% if show.lights == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+</div>

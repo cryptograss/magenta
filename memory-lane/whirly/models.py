@@ -207,10 +207,23 @@ class Show(models.Model):
         DECLINED: [WANTED],
         CANCELLED: [WANTED],
     }
+    # What sort of show (Justin, 17 Dec 2026). Blank: not said yet.
+    FESTIVAL = 'festival'
+    HEADLINE = 'headline'
+    OPENER = 'opener'
+    SIT_IN = 'sit-in'
+    TYPES = [(FESTIVAL, 'Festival'), (HEADLINE, 'Headline'), (OPENER, 'Opener'), (SIT_IN, 'Sit-in')]
+    # Whether we run our own sound, and our own lights (Justin, 17 Dec 2026). Blank: not known yet.
+    OURS = 'ours'
+    THEIRS = 'theirs'
+    RUNS = [(OURS, 'We run our own'), (THEIRS, 'The venue runs it')]
 
     scene = models.ForeignKey(Scene, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
     venue = models.ForeignKey(Venue, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
     status = models.CharField(max_length=20, choices=STATUSES, default=WANTED, db_index=True)
+    show_type = models.CharField(max_length=20, choices=TYPES, blank=True, help_text='Festival, headline, opener or sit-in.')
+    sound = models.CharField(max_length=10, choices=RUNS, blank=True, help_text='Who runs sound.')
+    lights = models.CharField(max_length=10, choices=RUNS, blank=True, help_text='Who runs lights.')
     date = models.DateField(null=True, blank=True, help_text='Public only once confirmed.')
     date_note = models.CharField(max_length=200, blank=True, help_text="A window, if no date yet: 'a weekend in March'.")
     maybe_dates = models.JSONField(default=list, blank=True,
@@ -273,6 +286,18 @@ class Show(models.Model):
     @property
     def show_url(self):
         return wiki_url(self.wiki_show_title)
+
+    @property
+    def production(self):
+        """What we bring, in a few words: 'our sound and lights', 'our sound'; '' if nothing of ours is known."""
+        ours = [what for what, who in (('sound', self.sound), ('lights', self.lights)) if who == self.OURS]
+        return f"our {' and '.join(ours)}" if ours else ''
+
+    def set_kind_from(self, data):
+        """Set the type, sound and lights from a form's values; anything not one of the choices is left blank."""
+        self.show_type = data.get('show_type') if data.get('show_type') in dict(self.TYPES) else ''
+        self.sound = data.get('sound') if data.get('sound') in dict(self.RUNS) else ''
+        self.lights = data.get('lights') if data.get('lights') in dict(self.RUNS) else ''
 
     def can_go_to(self, status):
         return status in self.ONWARD.get(self.status, [])
