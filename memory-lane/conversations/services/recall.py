@@ -222,16 +222,25 @@ def mentions(agent, limit=20, named=False, before=None, scan=SCAN, answers=True)
 
 
 def answer_to(agent, msg):
-    """The agent's first turn in msg's Mood after it, within a day, as (message, text), or None."""
+    """The agent's answer in msg's Mood after it, within a day, as (message, text), or None: the line that ends
+    its first turn there, not that turn's first line. A tools turn opens with lines written as it works ("Now
+    the tests.") and ends with its answer; quoting the first made the agents read their own working notes as
+    what they'd said, and journal them as posts that leaked (Justin, #emergence, 17 Dec 2026: "that must give
+    you a really weird impression of your own conversations"). A turn that ends with no words of its own
+    answers with its first line, as before."""
     later = (Message.objects.filter(mood_id=msg.mood_id, sender_id=agent, is_sidechain=False,
                                     created_at__gt=msg.created_at,
                                     created_at__lt=msg.created_at + timedelta(days=1))
              .order_by('created_at'))
-    for reply in later[:20]:
+    first = None
+    for reply in later[:200]:
         text = prose(reply.content)
-        if text and not is_wrapper(text) and not is_summary(reply, text):
-            return reply, text
-    return None
+        said = bool(text) and not is_wrapper(text) and not is_summary(reply, text)
+        if said and first is None:
+            first = (reply, text)
+        if reply.stop_reason == 'end_turn':
+            return (reply, text) if said else first
+    return first
 
 
 def mentions_text(agent, limit=20, named=False, before=None):
