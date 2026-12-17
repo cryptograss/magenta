@@ -5367,20 +5367,32 @@
         + (e.comment && !(e.kind === 'upload' && /^Uploaded a work by /.test(e.comment))
           // The MCP server signs every edit "(via update-page on MediaWiki MCP Server)": the tool says enough (Justin, 31 Oct).
           ? ` · <i>${esc(e.comment.replace(/\(via ([\w-]+) on MediaWiki MCP Server\)/g, '(via $1)'))}</i>` : '');
-      // A run of changes by one account folds into one line, opened on demand; its pictures stay in view.
-      const last = container.lastElementChild;
-      if (last && last.classList.contains('wiki') && last.dataset.user === (e.user || '')) {
-        const n = Number(last.dataset.n) + 1;
-        last.dataset.n = n;
-        if (n === 2) last.innerHTML = `<details><summary></summary><div class="each">${last.dataset.first}</div></details>`;
-        last.querySelector('.each').insertAdjacentHTML('beforeend', `<div>${one}</div>`);
-        if (thumb) last.dataset.thumbs = (last.dataset.thumbs || '') + thumb;
-        last.querySelector('summary').innerHTML = `✎ <b>${esc(e.user || 'someone')}</b> made ${n} changes on PickiPedia · ${esc(stamp(e.at || e.created_at))}`
-          + (last.dataset.thumbs ? ` ${last.dataset.thumbs}` : '');
+      // Changes with nothing said between them fold into one line, whoever made them and whatever came
+      // between (a redeploy, a quiet dot): "Blu and JMyles made 3 edits to PickiPedia" (Justin, 17 Dec 2026).
+      // Each change, with who made it, a click away; its pictures stay in view.
+      const each = `<div>${wikiLine(e, one)} · ${esc(stamp(e.at || e.created_at))}</div>`;
+      const group = calmOf(container, x => x.classList.contains('wiki'));
+      if (group) {
+        const n = Number(group.dataset.n) + 1;
+        group.dataset.n = n;
+        if (n === 2) group.innerHTML = `<details><summary></summary><div class="each">${group.dataset.first}</div></details>`;
+        group.querySelector('.each').insertAdjacentHTML('beforeend', each);
+        if (thumb) group.dataset.thumbs = (group.dataset.thumbs || '') + thumb;
+        const users = JSON.parse(group.dataset.users || '[]');
+        if (!users.includes(e.user || 'someone')) users.push(e.user || 'someone');
+        group.dataset.users = JSON.stringify(users);
+        // From the first change to the last, by the wiki's clock: they come in the order magenta heard them.
+        const at = e.at || e.created_at;
+        if (at < group.dataset.from) group.dataset.from = at;
+        if (at > group.dataset.to) group.dataset.to = at;
+        const names = users.map(u => `<b>${esc(u)}</b>`);
+        group.querySelector('summary').innerHTML = `✎ ${names.length > 2 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names.join(' and ')}`
+          + ` made ${n} edits to PickiPedia · ${esc(spanOf(group.dataset.from, group.dataset.to))}` + (group.dataset.thumbs ? ` ${group.dataset.thumbs}` : '');
         return;
       }
       el.className = 'event wiki';
-      el.dataset.user = e.user || ''; el.dataset.n = 1; el.dataset.first = `<div>${one}</div>`; el.dataset.thumbs = thumb;
+      el.dataset.users = JSON.stringify([e.user || 'someone']); el.dataset.n = 1; el.dataset.first = each; el.dataset.thumbs = thumb;
+      el.dataset.from = el.dataset.to = e.at || e.created_at || '';
       el.innerHTML = wikiLine(e, one) + ` · ${esc(stamp(e.at || e.created_at))}`;
       container.appendChild(el);
       prev = null;
@@ -5669,9 +5681,16 @@
     const commit = e.commit ? ` · <code>${esc(e.commit.slice(0, 8))}</code>` : '';
     const by = e.by ? ` · by ${deployer(e.by)}` : '';
     const log = deployLog(e.note);
+    // Its start, if it's here: under way, or given up on. A start drawn from the record more than DEPLOY_PATIENCE_MS
+    // after it began is given up on at once, before its own end is drawn, which then took a second line: "began
+    // redeploying; no word of how it ended", then "redeployed in 4m". Its end, when it is that start's by its time.
+    const startOf = x => x.dataset.server === (e.server || '') && (x.classList.contains('started') || (() => {
+      const gap = new Date(e.created_at).getTime() - new Date(x.dataset.at).getTime();
+      return gap >= 0 && gap <= ((Number(e.took) || 0) + 600) * 1000;
+    })());
     const started = e.state === 'started' ? null
-      : [...container.querySelectorAll(':scope > .event.started, :scope > .deployrun .event.started')]
-          .filter(x => x.dataset.server === (e.server || '')).pop();
+      : [...container.querySelectorAll(':scope > .event.started, :scope > .deployrun .event.started, :scope > .event.unheard, :scope > .deployrun .event.unheard')]
+          .filter(startOf).pop();
     const line = started || el;
     line.className = 'event deploy ' + (e.state || '');
     line.dataset.server = e.server || '';
@@ -5682,7 +5701,7 @@
                  : `⚙ ${server} redeploying…${by}${commit} · ${esc(stamp(e.created_at))}`)
       : e.state === 'failed' ? `✗ ${server} redeploy failed${took(e.took)}${by}${log} · ${esc(stamp(e.created_at))}`
       : `✓ ${server} redeployed${took(e.took)}${commit}${by}${log} · ${esc(stamp(e.created_at))}`;
-    if (unheard) line.classList.remove('started');  // over, presumed: a finish that comes late gets a line of its own
+    if (unheard) { line.classList.remove('started'); line.classList.add('unheard'); }  // over, presumed, until its end is heard
     if (!started) deployInRun(line, container);
     const run = line.closest('.deployrun');
     if (run) sayRun(run);
@@ -5690,18 +5709,18 @@
     serversSoon();  // the dots, now
     return started ? null : line;
   }
-  // Redeploys in a row, nothing said between them, fold into one line: how many times each server
-  // was redeployed, and each line a click away (Justin, 2 Nov: "collapse them, and just say how many
-  // times each server was deployed in the header").
+  // Redeploys with nothing said between them fold into one line: how many times each server was redeployed,
+  // and each line a click away (Justin, 2 Nov: "collapse them, and just say how many times each server was
+  // deployed in the header"). A change on the wiki or a quiet dot between them doesn't split them (17 Dec 2026).
   function deployInRun(line, container) {
-    const last = container.lastElementChild;
-    if (last && last.classList.contains('deployrun')) { last.querySelector('.each').appendChild(line); return; }
-    if (!last || !last.classList.contains('deploy')) { container.appendChild(line); return; }
+    const kin = calmOf(container, x => x.classList.contains('deployrun') || x.classList.contains('deploy'));
+    if (!kin) { container.appendChild(line); return; }
+    if (kin.classList.contains('deployrun')) { kin.querySelector('.each').appendChild(line); return; }
     const run = document.createElement('div');
     run.className = 'event deployrun';
     run.innerHTML = '<details><summary></summary><div class="each"></div></details>';
-    container.replaceChild(run, last);
-    run.querySelector('.each').append(last, line);
+    container.replaceChild(run, kin);
+    run.querySelector('.each').append(kin, line);
   }
   function sayRun(run) {
     const lines = [...run.querySelectorAll('.each > .event.deploy')];
@@ -5710,15 +5729,18 @@
     const failed = lines.filter(l => l.classList.contains('failed')).length;
     const going = lines.filter(l => l.classList.contains('started')).map(l => l.dataset.server);
     run.classList.toggle('failed', failed > 0 && !going.length);
-    const from = lines[0].dataset.at, to = lines[lines.length - 1].dataset.at;
-    const sameDay = new Date(from).toDateString() === new Date(to).toDateString();
-    const span = from === to ? stamp(to) : `${stamp(from)} – ${sameDay
-      ? new Date(to).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : stamp(to)}`;
+    const span = spanOf(lines[0].dataset.at, lines[lines.length - 1].dataset.at);
     run.querySelector('summary').innerHTML = `${going.length ? '⚙' : failed ? '✗' : '✓'} ${lines.length} redeploys: `
       + Object.entries(times).map(([sv, n]) => `<b>${esc(sv || 'a server')}</b>${n > 1 ? ` ×${n}` : ''}`).join(', ')
       + (failed ? ` · ${failed} failed` : '')
       + (going.length ? ` · ${going.map(esc).join(', ')} redeploying…` : '')
       + ` · ${esc(span)}`;
+  }
+  // When a folded line's first and last happened: "Dec 17, 01:55 AM – 04:01 AM".
+  function spanOf(from, to) {
+    const sameDay = new Date(from).toDateString() === new Date(to).toDateString();
+    return from === to ? stamp(to) : `${stamp(from)} – ${sameDay
+      ? new Date(to).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : stamp(to)}`;
   }
   const DEPLOY_PATIENCE_MS = 90 * 60 * 1000;
   // Who deployed, by their PickiPedia name and linked to their page: a deploy script
@@ -6266,8 +6288,8 @@
     if (container._held) delete container._held[q.sender];
     const stepsEl = unsaid;
     const stepWords = stepsEl ? [...stepsEl.querySelectorAll('.trow')].reduce((n, r) => n + (Number(r.dataset.words) || 0), 0) : 0;
-    let row = lastOf(container);
-    if (!row || !row.classList.contains('quiet')) {
+    let row = calmOf(container, x => x.classList.contains('quiet'));
+    if (!row) {
       row = document.createElement('div'); row.className = 'quiet';
       container.appendChild(row);
     }
@@ -6381,6 +6403,20 @@
     if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
     if (n >= 1000) return (n < 10000 && n % 1000 ? (n / 1000).toFixed(1) : Math.round(n / 1000)) + 'k';
     return String(n);
+  }
+  // Since the last thing said here: the lines that aren't anyone's words (a change on the wiki, a redeploy, any
+  // event's line, an emergent's quiet dots), newest first, back to the last message. In such a run, each kind
+  // keeps one line, where it first came, and what comes later of that kind joins it, whatever came between
+  // (Justin, 17 Dec 2026: "all of the pickipedia edits, redeploys, and emergent thoughts ... collapse tightly with
+  // each other, regardless of their order"). A finished wait is passed over, as lastOf does.
+  function calmOf(container, kind) {
+    let first = null;
+    for (let el = container.lastElementChild; el; el = el.previousElementSibling) {
+      if (el.classList.contains('waited')) continue;
+      if (!el.classList.contains('event') && !el.classList.contains('quiet')) break;
+      if (kind(el)) first = el;
+    }
+    return first;
   }
   // The newest thing here, not counting a finished wait: that sits just below what it waited for.
   function lastOf(container) {
