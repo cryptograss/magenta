@@ -1,0 +1,22 @@
+{% extends "whirly/_base.html" %}
+{% block title %}A delivery{% endblock %}
+{% block style %}
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: var(--panel); border: 1px solid var(--line);
+        border-radius: 8px; padding: 10px 12px; max-height: 70vh; overflow: auto; }
+  table.h { border-collapse: collapse; font-size: 12.5px; }
+  .h td { padding: 2px 10px 2px 0; vertical-align: top; }
+  .h td:first-child { color: var(--muted); white-space: nowrap; }
+  .h td:last-child { word-break: break-all; }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:inboxes' %}">← Inboxes</a></p>
+<h1>{{ item.method }} to {{ item.inbox|default:"a gone inbox" }}</h1>
+<p class="lede">{{ item.received_at|date:"l j F Y, H:i:s e" }} · answered {{ item.answered }} · {{ item.size }} bytes{% if item.cut %}, of which the first {{ item.body|length }} are kept{% endif %}
+  · <a href="?raw=1">the body, byte for byte</a></p>
+{% if item.query %}<p>Query: <code>{{ item.query }}</code></p>{% endif %}
+<h2>Headers</h2>
+<table class="h">{% for k, v in item.headers.items %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</table>
+<h2>Body</h2>
+<pre>{{ text }}</pre>
+{% if more %}<p class="muted">Only the first 200 KB is shown here; the whole of it is at <a href="?raw=1">the body, byte for byte</a>.</p>{% endif %}
+{% endblock %}
