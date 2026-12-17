@@ -13,8 +13,10 @@ from functools import wraps
 from django.db import OperationalError
 from django.db.models import Count, F, Q
 from django.db.models.functions import Coalesce
-from django.http import HttpResponseBadRequest, JsonResponse
+from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseNotFound, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from conversations.services import mood_auth
@@ -23,7 +25,7 @@ from . import calendar as cal
 from . import eml
 from . import wiki
 from .importing import import_contacts
-from .models import EPK, Access, Appointment, Cell, Column, Contact, Note, Pitch, Scene, Show, Venue
+from .models import EPK, Access, Appointment, Cell, Column, Contact, Delivery, Inbox, Note, Pitch, Scene, Show, Venue
 from .routers import has_own
 
 OPEN = [Show.WANTED, Show.PITCHED, Show.HELD, Show.CONFIRMED]
@@ -532,3 +534,98 @@ def cell(request):
     if request.headers.get('Accept', '').startswith('application/json'):
         return JsonResponse({'text': text})
     return redirect('whirly:calendar')
+
+
+# --- inboxes: mail posted to a URL (Justin, 17 Dec 2026) ---
+
+KEEP_BYTES = 25 * 1024 * 1024       # a body longer than this keeps its start, and says it was cut
+KEEP_DELIVERIES = 200               # per inbox; older ones go
+LEFT_OUT = {'HTTP_COOKIE', 'HTTP_AUTHORIZATION', 'HTTP_PROXY_AUTHORIZATION'}
+
+
+def _headers(request):
+    """The request's headers as they'd be written, but those a mail forwarder has no business sending."""
+    out = {}
+    for key, value in request.META.items():
+        if key in LEFT_OUT:
+            continue
+        if key.startswith('HTTP_'):
+            out[key[5:].replace('_', '-').title()] = value
+        elif key in ('CONTENT_TYPE', 'CONTENT_LENGTH') and value:
+            out[key.replace('_', '-').title()] = value
+    out['Remote-Addr'] = request.META.get('REMOTE_ADDR', '')
+    return out
+
+
+@csrf_exempt
+@own_database
+def inbound(request, token):
+    """Where an address's mail is posted. Anyone may post who has the URL; the token is the secret. An unknown token
+    is a 404 and nothing is kept; an inbox switched off is kept and answered 503, to see whether the sender tries again."""
+    inbox = Inbox.objects.filter(token=token).first()
+    if inbox is None:
+        return HttpResponseNotFound('No such inbox.')
+    body = request.read(KEEP_BYTES + 1)
+    size = len(body)
+    while True:                                   # count what's left, without keeping it
+        more = request.read(1024 * 1024)
+        if not more:
+            break
+        size += len(more)
+    answered = 200 if inbox.on else 503
+    Delivery.objects.create(inbox=inbox, answered=answered, method=request.method[:10],
+                            query=request.META.get('QUERY_STRING', ''), headers=_headers(request),
+                            body=body[:KEEP_BYTES], size=size, cut=size > KEEP_BYTES)
+    old = list(inbox.deliveries.order_by('-received_at', '-id').values_list('pk', flat=True)[KEEP_DELIVERIES:])
+    if old:
+        Delivery.objects.filter(pk__in=old).delete()
+    if not inbox.on:
+        response = HttpResponse('This inbox is switched off for now; try again later.', status=503,
+                                content_type='text/plain', headers={'Retry-After': '600'})
+        response._has_been_logged = True          # on purpose, not an error: and the log line would carry the token
+        return response
+    return HttpResponse('Kept.', content_type='text/plain')
+
+
+@private
+def inboxes(request):
+    """The inboxes, their URLs, and what's been posted to them."""
+    error = ''
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        if form == 'make':
+            name = (request.POST.get('name') or '').strip()[:100]
+            if not name:
+                error = 'Name it for the address that will point here.'
+            elif Inbox.objects.filter(name=name).exists():
+                error = f'There is an inbox called {name} already.'
+            else:
+                Inbox.make(name, made_by=request.whirly_reader)
+        else:
+            inbox = get_object_or_404(Inbox, pk=request.POST.get('pk'))
+            if form == 'switch':
+                inbox.on = request.POST.get('on') == 'yes'
+                inbox.save(update_fields=['on'])
+        if not error:
+            return redirect('whirly:inboxes')
+    return render(request, 'whirly/inboxes.html', {
+        'here': 'inboxes',
+        'inboxes': [(i, request.build_absolute_uri(reverse('whirly:inbound', args=[i.token]))) for i in Inbox.objects.all()],
+        'deliveries': Delivery.objects.select_related('inbox').defer('body')[:100],
+        'error': error,
+        'reader': request.whirly_reader,
+    })
+
+
+@require_GET
+@private
+def delivery(request, pk):
+    item = get_object_or_404(Delivery.objects.select_related('inbox'), pk=pk)
+    if request.GET.get('raw'):
+        response = HttpResponse(bytes(item.body), content_type='application/octet-stream')
+        response['Content-Disposition'] = f'attachment; filename="delivery-{item.pk}.bin"'
+        return response
+    shown = 200 * 1024
+    return render(request, 'whirly/delivery.html', {
+        'here': 'inboxes', 'item': item, 'text': item.text(shown), 'more': len(item.body) > shown,
+        'reader': request.whirly_reader})

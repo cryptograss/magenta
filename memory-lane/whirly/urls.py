@@ -19,4 +19,7 @@ urlpatterns = [
     path('scenes/', views.scenes, name='scenes'),
     path('epks/', views.epks, name='epks'),
     path('public/', views.public, name='public'),
+    path('inboxes/', views.inboxes, name='inboxes'),
+    path('inboxes/<int:pk>/', views.delivery, name='delivery'),
+    path('in/<str:token>/', views.inbound, name='inbound'),
 ]

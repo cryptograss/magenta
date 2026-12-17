@@ -460,3 +460,62 @@ class Cell(models.Model):
 
     def __str__(self):
         return f'{self.column}, {self.day}: {self.text}'
+
+
+class Inbox(models.Model):
+    """An address that mail can be posted to: NearlyFreeSpeech's "forward email to a URL" (Justin, #interfaces.other-web,
+    17 Dec 2026). Its token is the secret part of the URL; it's made here when someone who may open Whirly asks for one,
+    and shown only to them. Switched off, it answers 503, so we can see whether the sender tries again."""
+
+    name = models.CharField(max_length=100, unique=True, help_text="Which address points here, e.g. 'nfsn-test@justinholmes.com'.")
+    token = models.CharField(max_length=64, unique=True)
+    on = models.BooleanField(default=True)
+    made_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+        verbose_name_plural = 'inboxes'
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def make(cls, name, made_by=''):
+        import secrets
+        return cls.objects.create(name=name, token=secrets.token_urlsafe(32), made_by=made_by)
+
+
+class Delivery(models.Model):
+    """One POST to an inbox, kept exactly as it came: its headers and its body, byte for byte. What a forwarded email
+    looks like on the way in is what we're finding out, so nothing here is parsed or thrown away (but cookies and
+    authorization headers, which a mail forwarder has no business sending)."""
+
+    inbox = models.ForeignKey(Inbox, null=True, on_delete=models.SET_NULL, related_name='deliveries')
+    answered = models.PositiveSmallIntegerField(help_text='The status we answered with: 200 kept, 503 inbox off.')
+    method = models.CharField(max_length=10)
+    query = models.TextField(blank=True)
+    headers = models.JSONField(default=dict)
+    body = models.BinaryField()
+    size = models.PositiveIntegerField(help_text='Bytes of body received (more than kept, if it was cut).')
+    cut = models.BooleanField(default=False, help_text='Longer than we keep; the body is its start.')
+    received_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-received_at', '-id']
+        verbose_name_plural = 'deliveries'
+
+    def __str__(self):
+        return f'{self.inbox or "a gone inbox"}, {self.received_at:%Y-%m-%d %H:%M:%S}, {self.size} bytes'
+
+    @property
+    def content_type(self):
+        return self.headers.get('Content-Type', '')
+
+    def text(self, limit=None):
+        """The body as text, for reading: UTF-8 where it can be, else Latin-1, which reads any byte."""
+        raw = bytes(self.body)[:limit] if limit else bytes(self.body)
+        try:
+            return raw.decode('utf-8')
+        except UnicodeDecodeError:
+            return raw.decode('latin-1')

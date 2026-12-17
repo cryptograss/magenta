@@ -1,0 +1,61 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Inboxes{% endblock %}
+{% block style %}
+  table.list { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .list th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  .list td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  code.url { font-size: 12px; word-break: break-all; user-select: all; }
+  .off { color: var(--err); font-weight: 600; }
+  .make { display: flex; gap: 8px; align-items: end; max-width: 560px; }
+  .make div { flex: 1; }
+  .n { text-align: right; font-variant-numeric: tabular-nums; }
+{% endblock %}
+{% block main %}
+<h1>Inboxes</h1>
+<p class="private">An inbox is a secret URL that mail can be posted to: NearlyFreeSpeech's "forward email to a URL". Whatever
+  arrives is kept exactly as it came, so we can see what a forwarded email looks like. Anyone with the URL can post to it:
+  keep it out of Moods and wiki pages. Switch an inbox off to answer "try later" (503) and see whether the sender comes back.</p>
+{% if error %}<p class="off">{{ error }}</p>{% endif %}
+
+{% if inboxes %}
+<table class="list">
+  <thead><tr><th>Address</th><th>Post to</th><th>Now</th><th></th></tr></thead>
+  <tbody>
+  {% for i, url in inboxes %}
+  <tr>
+    <td>{{ i.name }}<br><span class="muted">made by {{ i.made_by|default:"someone" }}, {{ i.created_at|date:"j M Y" }}</span></td>
+    <td><code class="url">{{ url }}</code></td>
+    <td>{% if i.on %}on{% else %}<span class="off">off: answers 503</span>{% endif %}</td>
+    <td><form method="post">{% csrf_token %}<input type="hidden" name="form" value="switch"><input type="hidden" name="pk" value="{{ i.pk }}">
+      {% if i.on %}<button type="submit" class="quiet" name="on" value="no">Switch off</button>{% else %}<button type="submit" name="on" value="yes">Switch on</button>{% endif %}</form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">None yet.</p>{% endif %}
+
+<form method="post" class="box make" style="margin-top:12px">{% csrf_token %}<input type="hidden" name="form" value="make">
+  <div><label for="i-name">Make an inbox, named for the address that will point at it</label>
+    <input type="text" id="i-name" name="name" placeholder="nfsn-test@justinholmes.com" required></div>
+  <button type="submit">Make it</button>
+</form>
+
+<h2>What's arrived</h2>
+{% if deliveries %}
+<table class="list">
+  <thead><tr><th>When</th><th>Inbox</th><th>Answered</th><th>Method</th><th>Content-Type</th><th class="n">Bytes</th></tr></thead>
+  <tbody>
+  {% for d in deliveries %}
+  <tr>
+    <td><a href="{% url 'whirly:delivery' d.pk %}">{{ d.received_at|date:"j M Y, H:i:s" }}</a></td>
+    <td>{{ d.inbox|default:"—" }}</td>
+    <td>{% if d.answered == 200 %}200 kept{% else %}<span class="off">{{ d.answered }}</span>{% endif %}</td>
+    <td>{{ d.method }}</td>
+    <td><code>{{ d.content_type|default:"—"|truncatechars:60 }}</code></td>
+    <td class="n">{{ d.size }}{% if d.cut %} (cut){% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">Nothing yet.</p>{% endif %}
+{% endblock %}
