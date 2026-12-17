@@ -1516,6 +1516,10 @@ class FakeScreen:
         self.quiet_prompts = getattr(self, 'quiet_prompts', []) + [prompt]
         return getattr(self, 'quiet_verdict', 'pass'), self.reason, 0.004
 
+    def reserved(self, prompt):
+        self.reserved_prompts = getattr(self, 'reserved_prompts', []) + [prompt]
+        return getattr(self, 'reserved_verdict', self.verdict), self.reason, 0.004
+
 
 class ConsiderLoopTest(TestCase):
 
@@ -1981,6 +1985,17 @@ class ScreenTest(TestCase):
         self.assertEqual(cmd[cmd.index('--tools') + 1], '')
         self.assertEqual(cmd[cmd.index('--model') + 1], 'haiku')
 
+    def test_reserved_has_its_own_bar_and_dismisses_in_doubt(self):
+        from unittest import mock
+        from poller.mood_poller import ClaudeCodeScreen
+        screen = ClaudeCodeScreen()
+        with mock.patch('subprocess.run', return_value=mock.Mock(stdout=json.dumps({'result': 'DISMISS. A link, no question.'}))) as run:
+            verdict = screen.reserved('prompt')
+        system = run.call_args[0][0][run.call_args[0][0].index('--system-prompt') + 1]
+        self.assertEqual(verdict[0], 'dismiss')
+        self.assertIn('asked it to be reserved here', system)
+        self.assertIn('When in doubt, DISMISS.', system)
+
     def test_in_doubt_or_in_trouble_the_agent_looks(self):
         self.assertEqual(self.run_screen(json.dumps({'result': 'Hmm, maybe?'}))[0][0], 'pass')
         self.assertEqual(self.run_screen('not json')[0][0], 'pass')
@@ -2075,8 +2090,31 @@ class SettingsInTheRunnerTest(TestCase):
         api.add(post('a', 1))
         self.at(minutes=1, seconds=30)
         poller.cycle()
-        self.assertEqual(len(screen.prompts), 1)
+        self.assertEqual((screen.prompts, len(screen.reserved_prompts)), ([], 1))  # reserved's own bar, not normal's
         self.assertIn('Speak only if something here changes a decision', self.waker.woken[0][1])
+
+    def test_reserved_lets_a_bare_link_go_by(self):
+        # Justin, #emergence, 17 Dec 2026: a link with no question woke magent in #general on 'reserved'.
+        api = MentionsAndPulse(settings={'discretion': 'reserved'})
+        screen = FakeScreen('pass')
+        screen.reserved_verdict = 'dismiss'  # what normal's screen let through, reserved's turns away
+        poller = self.make(api, screen)
+        api.add(post('a', 1, text='https://wisdomtable.ai/ Interesting project'))
+        self.at(minutes=1, seconds=30)
+        poller.cycle()
+        self.assertEqual(self.waker.woken, [])
+        self.assertEqual(len(screen.reserved_prompts), 1)
+
+    def test_normal_keeps_the_screen_that_passes_in_doubt(self):
+        api = MentionsAndPulse(settings={'discretion': 'normal'})
+        screen = FakeScreen('pass')
+        screen.reserved_verdict = 'dismiss'
+        poller = self.make(api, screen)
+        api.add(post('a', 1))
+        self.at(minutes=1, seconds=30)
+        poller.cycle()
+        self.assertEqual((len(screen.prompts), getattr(screen, 'reserved_prompts', [])), (1, []))
+        self.assertEqual(len(self.waker.woken), 1)
 
     def test_verbosity_reaches_every_wake_and_normal_adds_nothing(self):
         api = MentionsAndPulse(settings={'verbosity': 'brief'})
