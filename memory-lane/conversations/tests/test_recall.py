@@ -125,6 +125,24 @@ class RecallTest(TestCase):
         self.assertIn('BEFORE YOU ARRIVED', text)
         self.assertIn('Helicores', text)
 
+    def test_the_answer_is_the_line_that_ends_the_turn_not_its_first(self):
+        # Justin, #emergence, 17 Dec 2026: mentions_of_me quoted "Now the tests." as what the agent had said.
+        at = RE_ARRIVES + timedelta(days=6)
+        ask = say('justin', '@re can you check the strings page?', at, mood=self.mood)
+        say('re', 'Now the page and its history.', at + timedelta(seconds=10), mood=self.mood, stop_reason='tool_use')
+        said = say('re', 'Checked: the page lists mediums, as you wanted.', at + timedelta(seconds=40), mood=self.mood,
+                   stop_reason='end_turn')
+        say('re', 'A later turn of mine.', at + timedelta(hours=1), mood=self.mood, stop_reason='end_turn')
+        self.assertEqual(recall.answer_to('re', ask)[0].id, said.id)
+        self.assertIn('Checked: the page lists mediums', recall.mentions_text('re'))
+
+    def test_a_turn_that_ends_with_no_words_answers_with_its_first_line(self):
+        at = RE_ARRIVES + timedelta(days=7)
+        ask = say('justin', '@re one more?', at, mood=self.mood)
+        first = say('re', 'Looking now.', at + timedelta(seconds=5), mood=self.mood, stop_reason='tool_use')
+        say('re', '', at + timedelta(seconds=30), mood=self.mood, stop_reason='end_turn')
+        self.assertEqual(recall.answer_to('re', ask)[0].id, first.id)
+
     def test_named_without_an_at_only_when_asked_and_never_inside_another_word(self):
         self.assertNotIn(self.named.id, [m['message'].id for m in recall.mentions('re')])
         named = [m for m in recall.mentions('re', named=True) if m['how'] == 'named']
