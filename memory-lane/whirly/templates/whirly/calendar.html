@@ -103,7 +103,7 @@
   <tbody>
   {% for r in rows %}
     {% if forloop.first or r.month_ends %}<tr class="month"><td colspan="{{ columns|length|add:7 }}">{{ r.day|date:"F Y" }}</td></tr>{% endif %}
-    <tr class="{% if r.today %}today{% elif r.past %}past{% endif %}{% if r.weekend %} weekend{% endif %}"{% if r.today %} id="today"{% endif %}{% if r.lands %} data-lands{% endif %}>
+    <tr class="{% if r.today %}today{% elif r.past %}past{% endif %}{% if r.weekend %} weekend{% endif %}"{% if r.today %} id="today"{% endif %}>
       <td class="n">{% if r.offset > 0 %}+{% endif %}{{ r.offset }}</td>
       <td class="dow">{{ r.day|date:"D" }}</td>
       <td class="date">{{ r.day|date:"j M" }}</td>
@@ -130,11 +130,24 @@
       headers: {'X-CSRFToken': token, 'Accept': 'application/json'}, credentials: 'same-origin'});
     if (r.ok) td.textContent = (await r.json()).text; else alert('Not saved: ' + r.status);
   }));
-  // Open the calendar's box (not the page) with the row LANDS_AT days ahead at its top, under the heads.
+  // Open the calendar's box (not the page) with today a little below its middle, and the five days
+  // before it showing under it if the box is tall enough (Justin, 17 Dec 2026). The page stays at its top.
   const box = document.querySelector('.wrap');
-  const lands = document.querySelector('tr[data-lands]') || document.getElementById('today');
-  if (box && lands) {
-    box.scrollTop += lands.getBoundingClientRect().top - box.getBoundingClientRect().top - box.querySelector('thead').offsetHeight;
+  const today = document.getElementById('today');
+  if (box && today) {
+    const heads = box.querySelector('thead').offsetHeight;
+    const top = box.getBoundingClientRect().top + heads;
+    const seen = box.clientHeight - heads;
+    const at = today.getBoundingClientRect().top - top;
+    let by = at - seen * 0.55;
+    let past = today, n = 0;
+    while (n < 5 && past.nextElementSibling) {
+      past = past.nextElementSibling;
+      if (!past.classList.contains('month')) n++;
+    }
+    const over = past.getBoundingClientRect().bottom - top - by - seen;
+    if (over > 0) by += Math.min(over, at - by);   // up, to show them, but never past today
+    box.scrollTop += by;
   }
 })();
 </script>

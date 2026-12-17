@@ -137,15 +137,14 @@ class CalendarPageTest(TestCase):
             self.assertIn(n, page)
         self.assertNotIn('+5<', page)
 
-    def test_the_future_on_top_and_the_page_opens_twenty_days_ahead(self):
+    def test_the_future_on_top_and_today_is_where_the_box_opens(self):
         page = self.client.get('/whirly/?before=3&after=40').content.decode()
         self.assertLess(page.index('>+40<'), page.index('>+20<'))
         self.assertLess(page.index('>+20<'), page.index('id="today"'))
         self.assertLess(page.index('id="today"'), page.index('>-3<'))
-        self.assertEqual(page.count('data-lands>'), 1)
-        self.assertIn('data-lands>\n      <td class="n">+20<', page)
-        short = self.client.get('/whirly/?before=3&after=4').content.decode()
-        self.assertIn('data-lands>\n      <td class="n">+4<', short)    # nearer than 20: the furthest day
+        self.assertEqual(page.count('id="today"'), 1)
+        self.assertNotIn('data-lands', page)
+        self.assertIn("document.getElementById('today')", page)    # the box opens at today, not twenty days on
 
     def test_appointments(self):
         start = self.today + timedelta(3)
