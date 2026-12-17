@@ -54,6 +54,24 @@ class ContactsTest(TestCase):
         self.client.post(f'/whirly/contacts/{jo.pk}/', {'form': 'details', 'name': 'Jo Sample', 'tags': ['podcast-host']})
         self.assertEqual(list(jo.tags.values_list('name', flat=True)), ['podcast-host'])
 
+    def test_venues_and_scenes_typed_in(self):
+        from whirly.tests import places
+        from whirly.models import Scene, Venue
+        with places():
+            self.client.post('/whirly/contacts/', {'form': 'add', 'name': 'Dee Sample', 'tags': ['talent-buyer'],
+                                                   'venue_names': "Dee's Country Cocktail Lounge, dee's country cocktail lounge",
+                                                   'scene_names': 'Nashville'})
+            dee = Contact.objects.get()
+            self.assertEqual(dee.venue_names, "Dee's Country Cocktail Lounge")
+            self.assertEqual(dee.scene_names, 'Nashville')
+            self.assertEqual(Venue.objects.get().scene, Scene.objects.get(name='Nashville'))
+            page = self.client.get(f'/whirly/contacts/{dee.pk}/').content.decode()
+            self.assertIn('value="Dee&#x27;s Country Cocktail Lounge"', page)
+            # edit: emptied, they're gone; a form without the fields leaves them be
+            self.client.post(f'/whirly/contacts/{dee.pk}/', {'form': 'details', 'name': 'Dee Sample',
+                                                              'venue_names': '', 'scene_names': ''})
+            self.assertEqual((dee.venue_names, dee.scene_names), ('', ''))
+
     def test_bad_email_refused_and_kept_in_the_form(self):
         r = self.client.post('/whirly/contacts/', {'form': 'add', 'name': 'Jo Sample', 'email': 'not an email',
                                                    'tags': ['radio-dj']})

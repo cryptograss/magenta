@@ -183,6 +183,15 @@ class Contact(models.Model):
         return f'{self.name}, {self.organization}' if self.organization else self.name
 
     @property
+    def venue_names(self):
+        """The venues, as the form shows them: comma-separated."""
+        return ', '.join(v.name for v in self.venues.all())
+
+    @property
+    def scene_names(self):
+        return ', '.join(s.name for s in self.scenes.all())
+
+    @property
     def instagram_url(self):
         return f'https://www.instagram.com/{self.instagram}/' if self.instagram else ''
 
