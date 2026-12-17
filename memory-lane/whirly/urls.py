@@ -26,7 +26,4 @@ urlpatterns = [
     path('public/', views.public, name='public'),
     path('mail/', views.mailbox, name='mail'),
     path('mail/<int:pk>/', views.mail_item, name='mail_item'),
-    path('inboxes/', views.inboxes, name='inboxes'),
-    path('inboxes/<int:pk>/', views.delivery, name='delivery'),
-    path('in/<str:token>/', views.inbound, name='inbound'),
 ]

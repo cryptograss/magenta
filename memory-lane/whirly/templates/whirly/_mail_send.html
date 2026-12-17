@@ -1,7 +1,7 @@
 {# The fields of an email to send. `f` holds what's filled in: sender, to, subject, text. #}
 <datalist id="senders">{% for s in senders %}<option value="{{ s }}">{% endfor %}</datalist>
 <div class="row">
-  <div><label for="m-from">From</label><input type="text" id="m-from" name="sender" list="senders" value="{{ f.sender|default:'' }}" placeholder="booking@justinholmes.com" required></div>
+  <div><label for="m-from">From <span class="muted">(which of our addresses it comes from, and where the answer lands)</span></label><input type="text" id="m-from" name="sender" list="senders" value="{{ f.sender|default:'' }}" placeholder="booking@justinholmes.com" required></div>
   <div><label for="m-to">To</label><input type="text" id="m-to" name="to" list="contact-emails" value="{{ f.to|default:'' }}" required></div>
 </div>
 <label for="m-subject">Subject</label><input type="text" id="m-subject" name="subject" value="{{ f.subject|default:'' }}">
