@@ -564,6 +564,10 @@ def event_line(content):
         return f"💬 {by or 'someone'} commented on {c.get('title', 'Tidings')}" + (f": {said}" if said else '')
     if kind == 'merged':
         return f"✓ {c.get('pull') or c.get('title', 'a pull request')}{commit} merged{by_}: {c.get('title', '')}".rstrip(': ')
+    if kind == 'closed':  # the merge sheet's Close (merge_orders.announce_merged)
+        owner, _, topic = str(c.get('branch') or '').partition('/')
+        named = f"{owner}'s {topic}" if topic else (c.get('branch') or 'a branch')
+        return f"✕ Closed{by_}: {named}, in {c.get('repo', '')}{commit}: {c.get('reason', '')}".rstrip(': ')
     if kind == 'release':
         return f"💿 a new release: {c.get('title') or c.get('cid', '')}{by_}"
     if kind == 'release-draft':

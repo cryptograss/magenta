@@ -29,6 +29,12 @@ NAMESPACE = 'magenta-merge'          # githouse.MERGE_NAMESPACE
 HEADER = 'githouse merge order v1'   # githouse.ORDER_HEADER
 FIELDS = ('repo', 'branch', 'commit', 'into', 'by', 'nonce', 'expires')
 LIFE_MAX = 2 * 3600                  # githouse.ORDER_LIFE_MAX: an order lasts at most this
+# A close order (Justin, #ramp, 18 Dec 2026: "yes please do build that Close button"): a candidate branch closed
+# without merging, from the merge sheet, with the presser's reason. githouse.CLOSE_HEADER and CLOSE_FIELDS: checked
+# there by the same authority as a merge, its name moved to refs/closed/ and its branch deleted on GitHub.
+CLOSE_HEADER = 'githouse close order v1'
+CLOSE_FIELDS = ('repo', 'branch', 'commit', 'by', 'nonce', 'expires', 'reason')
+REASON_MAX = 300                     # githouse.REASON_MAX
 AT_ONCE = 20                         # orders githouse is handed in one look
 # The merge button (Plan, section 10, 8 Nov): a phone has no key, so memory-lane signs with its own, naming
 # whose press it was in a 'for' line (githouse.DEVICE_SIGNER, FOR_FIELD). githouse merges it only for a person
@@ -45,7 +51,7 @@ PROMOTES = {'production': 'main'}
 _BRANCH = re.compile(r'[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*')
 _FORMS = {'repo': r'[a-z0-9._-]{1,64}', 'branch': r'[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*', 'commit': r'[0-9a-f]{40}',
           'into': r'[A-Za-z0-9._/-]{1,100}', 'by': r'[a-z][a-z0-9-]{0,31}', 'nonce': r'[0-9a-f]{32,64}',
-          'expires': r'\d{1,12}'}
+          'expires': r'\d{1,12}', 'reason': r'[^\x00-\x1f\x7f-\x9f]{1,%d}' % REASON_MAX}
 
 
 class Invalid(Exception):
@@ -57,25 +63,36 @@ class Limited(Exception):
 
 
 def parse(text):
-    """{field: value} of an order's text, as githouse reads it; Invalid if it isn't one."""
+    """{field: value} of an order's text, as githouse reads it, and 'kind': 'merge' or 'close' (by its header);
+    Invalid if it isn't one."""
     lines = text.split('\n')
-    if lines[0] != HEADER:
+    kinds = {HEADER: ('merge', FIELDS), CLOSE_HEADER: ('close', CLOSE_FIELDS)}
+    if lines[0] not in kinds:
         raise Invalid('not a merge order')
+    kind, fields = kinds[lines[0]]
     found = {}
     for line in lines[1:]:
         if not line:
             continue
         key, sep, value = line.partition(': ')
-        form = _FORMS['by'] if key == FOR_FIELD else _FORMS.get(key)
+        form = _FORMS['by'] if key == FOR_FIELD else _FORMS.get(key) if key in fields else None
         if not sep or form is None or key in found or not re.fullmatch(form, value):
-            raise Invalid(f'an order has one line for each of {", ".join(FIELDS)}, each well formed, and nothing else')
+            raise Invalid(f'an order has one line for each of {", ".join(fields)}, each well formed, and nothing else')
         found[key] = value
-    if not set(FIELDS) <= set(found):
-        raise Invalid(f'missing: {", ".join(sorted(set(FIELDS) - set(found)))}')
+    if not set(fields) <= set(found):
+        raise Invalid(f'missing: {", ".join(sorted(set(fields) - set(found)))}')
     if (found['by'] == DEVICE_SIGNER) != (FOR_FIELD in found):
         raise Invalid(f"only an order by {DEVICE_SIGNER} says whose press it was")
+    if kind == 'close' and not found['reason'].strip():
+        raise Invalid('a close says why')
     found['expires'] = int(found['expires'])
+    found['kind'] = kind
     return found
+
+
+def is_close(order):
+    """Whether a MergeOrder is a close order (the merge sheet's Close), not a merge."""
+    return order.order.split('\n', 1)[0] == CLOSE_HEADER
 
 
 def signed_by(order, signature, by):
@@ -294,6 +311,24 @@ def promotions():
 def press(person, repo, branch, commit, into, mood='', now=None):
     """The merge button, pressed: an order signed with memory-lane's key for this person, in the mailbox.
     The MergeOrder. githouse checks it all again: the signature, that the person may merge, the brakes."""
+    return _pressed(person, HEADER, FIELDS, {'repo': repo, 'branch': branch, 'commit': commit, 'into': into},
+                    mood, now)
+
+
+def press_close(person, repo, branch, commit, reason, mood='', now=None):
+    """The merge sheet's Close, pressed: a close order signed with memory-lane's key for this person, with their
+    reason, in the mailbox. The MergeOrder. githouse checks it as it checks a merge, by the same authority, then
+    closes the branch without merging it."""
+    reason = ' '.join(str(reason or '').split())
+    if not reason:
+        raise Invalid('say why it closes')
+    if len(reason) > REASON_MAX:
+        raise Invalid(f'the reason is {REASON_MAX} characters at most')
+    return _pressed(person, CLOSE_HEADER, CLOSE_FIELDS, {'repo': repo, 'branch': branch, 'commit': commit,
+                                                         'reason': reason}, mood, now)
+
+
+def _pressed(person, header, keys, given, mood, now):
     from conversations.models import MergeOrder
     from . import settings as knobs
     now = int(time.time() if now is None else now)
@@ -304,10 +339,11 @@ def press(person, repo, branch, commit, into, mood='', now=None):
     key = _key()
     if not key:
         raise Invalid('memory-lane has no merge key here')
-    fields = {'repo': repo, 'branch': branch, 'commit': commit, 'into': into, 'by': DEVICE_SIGNER,
-              'nonce': os.urandom(16).hex(), 'expires': str(now + 3600), FOR_FIELD: person}
-    text = HEADER + '\n' + ''.join(f'{k}: {fields[k]}\n' for k in FIELDS + (FOR_FIELD,))
+    fields = {**given, 'by': DEVICE_SIGNER, 'nonce': os.urandom(16).hex(), 'expires': str(now + 3600),
+              FOR_FIELD: person}
+    text = header + '\n' + ''.join(f'{k}: {fields[k]}\n' for k in keys + (FOR_FIELD,))
     parsed = parse(text)
+    repo, branch = given['repo'], given['branch']
     with tempfile.TemporaryDirectory() as d:
         key_file, order_file = os.path.join(d, 'key'), os.path.join(d, 'order')
         with open(os.open(key_file, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
@@ -342,7 +378,7 @@ def outcome(order):
     if kept is not None:
         if kept.get('order') == order.order and kept.get('signature') == order.signature:
             return {'status': kept.get('outcome'), 'why': kept.get('why'), 'merge': kept.get('merge'),
-                    'at': kept.get('at')}
+                    'closed': kept.get('closed'), 'at': kept.get('at')}
         return {'status': 'refused', 'why': 'another order with the same nonce was carried out first'}
     seen = hashlib.sha256(f'{order.order}\0{order.signature}'.encode()).hexdigest()
     mailed = _record(merges / 'mailed' / f'{seen}.json')
@@ -381,7 +417,9 @@ def announce_merged(now=None):
     """A line in the Mood each merge was pressed or ordered from, once githouse says it merged: "✓
     magenta:re/foo · 1a2b3c4d merged by justin" (todo.MERGED_SOURCE, the line GitHub's webhook writes for a
     pull request on a Mood's list). Asked every time githouse looks at the mailbox, so it lands within seconds,
-    whether or not anyone kept the sheet open. Each order said once. The number of lines written."""
+    whether or not anyone kept the sheet open. Each order said once. The number of lines written.
+    A close (the merge sheet's Close) is said the same way, once githouse says it closed: "Closed by justin:
+    re's foo, in magenta: superseded by re/bar" (Justin, #ramp, 18 Dec 2026)."""
     import uuid
     from django.utils import timezone
     from conversations.models import ConversationParticipant, Message, MergeOrder, Mood
@@ -393,7 +431,7 @@ def announce_merged(now=None):
         found = outcome(order)
         if not found:
             continue
-        if found.get('status') != 'merged':
+        if found.get('status') not in ('merged', 'closed'):
             if cache.add(f'ticker:settled:{order.id}:{found.get("status")}', 1, LIFE_MAX):
                 settled_any = True
             continue
@@ -410,6 +448,15 @@ def announce_merged(now=None):
             continue
         system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
         fields = parse(order.order)
+        if is_close(order):
+            Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, source_file=MERGED_SOURCE,
+                                   timestamp=int(time.time() * 1000),
+                                   content={'type': 'closed', 'pull': f'{order.repo}:{order.branch}',
+                                            'repo': order.repo, 'branch': order.branch,
+                                            'commit': str(found.get('closed') or fields['commit'])[:40],
+                                            'by': order.pressed or order.by, 'reason': fields['reason']})
+            said += 1
+            continue
         merge = str(found.get('merge') or '')
         Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, source_file=MERGED_SOURCE,
                                timestamp=int(time.time() * 1000),

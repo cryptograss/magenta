@@ -61,7 +61,7 @@ def api_merge_order(request, order_id):
     # ✓ and reloads the ramp behind a Mood; announce_merged would tell the ramp too, but only at githouse's next look
     # (5 s), and a reload before that drew the old board, the branch still open, until the ramp was left and
     # opened again (Justin, 10 Nov, #ramp: magent/mood-list-candidates, pressed in #interfaces).
-    if now.get('status') == 'merged':
+    if now.get('status') in ('merged', 'closed'):
         from django.core.cache import cache
         from .services import ramp
         if cache.add(f'ramp-told:{order.id}', 1, 3 * 3600):  # once, however often it's asked after
@@ -191,6 +191,44 @@ def api_merge_press(request):
         kept = merge_orders.press(person, repo, branch, commit, into, body.get('mood', ''))
     except (ValueError, KeyError, TypeError, AttributeError):
         return JsonResponse({'error': 'expected {"repo", "branch", "commit", "into"}'}, status=400)
+    except merge_orders.Invalid as e:
+        return JsonResponse({'error': str(e)}, status=400)
+    return JsonResponse({'id': str(kept.id), **merge_orders.status(kept)}, status=201)
+
+
+@require_POST
+def api_close_press(request):
+    """POST {"repo", "branch", "commit", "number"?, "reason", "mood"?}: close that work without merging it, as this
+    device's person, saying why (Justin, #ramp, 18 Dec 2026: "we don't really have a UI way to close things without
+    a merge"). memory-lane signs a close order with its own key, for them; githouse checks it by the same authority
+    as a merge, and that the branch is still the commit the sheet showed, then closes it."""
+    from .services import thumbs
+    from .views_admin import locked_response
+    from .views_auth import _under_limit
+    if locked_response():
+        return locked_response()
+    person, refused = _presser(request, 'close')
+    if refused:
+        return refused
+    if not _under_limit(f'merge-press:{person}', 10):
+        return JsonResponse({'error': 'ten presses a minute is plenty; wait a minute'}, status=429)
+    try:
+        body = json.loads(request.body)
+        repo, branch, commit, reason = (body[k] for k in ('repo', 'branch', 'commit', 'reason'))
+        if not all(isinstance(v, str) for v in (repo, branch, commit, reason)):
+            raise TypeError
+        number = int(body['number']) if body.get('number') else None
+        # The close is of what the sheet showed: the commit must still be the head githouse has.
+        head = thumbs.head_of(repo, branch, number)
+        if head != commit:
+            return JsonResponse({'error': f'{repo}:{branch} moved since you looked; look again'}, status=409)
+        if branch in merge_orders.PROMOTES or branch in ('main', 'master', 'production'):
+            return JsonResponse({'error': f"{branch} is a deploy branch; it doesn't close"}, status=400)
+        kept = merge_orders.press_close(person, repo, branch, commit, reason, body.get('mood', ''))
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        if isinstance(e, thumbs.Invalid):
+            return JsonResponse({'error': str(e)}, status=400)
+        return JsonResponse({'error': 'expected {"repo", "branch", "commit", "reason"}'}, status=400)
     except merge_orders.Invalid as e:
         return JsonResponse({'error': str(e)}, status=400)
     return JsonResponse({'id': str(kept.id), **merge_orders.status(kept)}, status=201)

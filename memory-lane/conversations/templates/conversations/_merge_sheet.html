@@ -7,7 +7,12 @@
      One sheet a Mood. On the one page it covers only that Mood's pane, and goes and comes with it: press Merge,
      go to another Mood, come back to see how it went (Justin, 9 Nov). magentaMerge.within(() => element) says
      what pane it covers; magentaMerge.show(slug) which Mood is on screen (null: none). Without them, the sheet
-     covers the page, as on the ramp and a work's page. -->
+     covers the page, as on the ramp and a work's page.
+
+     Close without merging (Justin, #ramp, 18 Dec 2026: "we don't really have a UI way to close things without a
+     merge"): beside Merge now, for the same people, with a line for why, which is required. memory-lane signs a
+     close order for the presser (/api/merge-orders/close/), and githouse closes the branch, its name used, as a
+     merged one's is, and deletes it on GitHub, which closes its pull request. The Mood is told who closed it, and why. -->
 {% include "conversations/_ticker.html" %}
 <template id="mergeSheetTpl">
   <div class="mergeSheet" hidden role="dialog">
@@ -18,7 +23,8 @@
       <pre class="stat" hidden></pre>
       <a class="full" href="#" hidden title="The candidate's page: its commits, every file's diff, what's been said about it">More details →</a>
       <div class="say"></div>
-      <div class="row"><button type="button" class="no">Close</button><button type="button" class="go" hidden>Merge now</button></div>
+      <div class="why" hidden><input type="text" class="reason" maxlength="300" placeholder="Why close it without merging? (required)" aria-label="Why close it without merging"><button type="button" class="dropGo" disabled>Close it</button></div>
+      <div class="row"><button type="button" class="no">Cancel</button><button type="button" class="drop" hidden title="Close this branch without merging it, saying why. Its name stays used, as a merged one's does.">Close without merging…</button><button type="button" class="go" hidden>Merge now</button></div>
     </div>
   </div>
 </template>
@@ -54,6 +60,16 @@ window.magentaMerge = (() => {
     s.$('.no').addEventListener('click', s.shut);
     el.addEventListener('click', e => { if (e.target === el) s.shut(); });
     s.$('.go').addEventListener('click', () => press(s));
+    // Close without merging: the line for why first, then Close it, which waits for words.
+    const reason = s.$('.reason');
+    s.$('.drop').addEventListener('click', () => {
+      s.$('.why').hidden = false; s.$('.drop').hidden = true; s.$('.go').hidden = true;
+      s.say(`Closes ${s.seen ? s.seen.repo + ':' + s.seen.branch : 'it'} without merging. Its name stays used, and its pull request on GitHub, if it has one, closes with it. The Mood is told who closed it, and why.`);
+      reason.focus();
+    });
+    reason.addEventListener('input', () => { s.$('.dropGo').disabled = !reason.value.trim(); });
+    reason.addEventListener('keydown', e => { if (e.key === 'Enter' && reason.value.trim()) { e.preventDefault(); pressClose(s); } });
+    s.$('.dropGo').addEventListener('click', () => pressClose(s));
     // ± See the full diff: the candidate's page, in the ramp, at #diff (made there if it has none). In the one
     // page (a Mood's sheet) its click handler opens it in the ramp, and Back comes here; in a frame (the ramp,
     // a candidate's page), the one page is asked to. Already on that very page: its diffs open under the sheet.
@@ -129,6 +145,8 @@ window.magentaMerge = (() => {
     const full = s.$('.full');
     if (body.branch) full.href = `/ramp/${encodeURIComponent(body.repo)}/${body.branch.split('/').map(encodeURIComponent).join('/')}/#diff`;
     full.hidden = !body.branch || !!body.promote;  // production has no candidate's page
+    // Close without merging: for whoever may merge, a branch's, conflicting or not; never a promotion's.
+    s.$('.drop').hidden = !(body.can && !body.promote && body.branch) || !s.$('.why').hidden;
     if (body.can && body.promote) {
       s.$('.go').hidden = false;
       s.say(`Signed by memory-lane on your press; githouse checks it again and promotes, never forcing: main ends at exactly this production.`);
@@ -161,6 +179,7 @@ window.magentaMerge = (() => {
     s.$('.who').innerHTML = '';
     s.$('.about').hidden = s.$('.stat').hidden = s.$('.full').hidden = true;
     s.$('.go').hidden = true; s.$('.go').disabled = false;
+    s.$('.drop').hidden = s.$('.why').hidden = true; s.$('.reason').value = ''; s.$('.dropGo').disabled = true;
     // Pressed already: nothing to press twice. githouse would only refuse it ("in main already").
     if (namesOf(work).some(n => going.has(n))) { s.say('Already on its way to githouse: the bar at the top says how it’s going.'); reveal(s); return; }
     if (isMerged(work)) { s.say('Merged just now, from here.', 'ok'); reveal(s); return; }
@@ -246,6 +265,55 @@ window.magentaMerge = (() => {
       noteMerged(merged);
       window.dispatchEvent(new CustomEvent('magentaMerged', { detail: merged }));
       if (window.parent !== window) parent.postMessage({ magentaMerged: merged }, location.origin);
+    } else {
+      line.end('err', `${name}: ${words.length > 90 ? words.slice(0, 90) + '…' : words} Click for the whole of it.`, words);
+    }
+  }
+
+  // Close it: as a press, the sheet goes at once and the bar says how it's going; githouse answers closed or refused.
+  async function pressClose(s) {
+    const seen = s.seen, why = s.$('.reason').value.trim();
+    if (!seen || !why) return;
+    const mood = s.mood, sub = s.$('.sub').textContent;
+    s.shut();
+    const names = namesOf(seen);
+    names.forEach(n => going.add(n));
+    const name = `${seen.repo}:${seen.branch}`;
+    const line = (topBar() || { barLine }).barLine({ what: `Close ${name}?`, sub });
+    line.say(`Closing ${name}…`);
+    let ok = false, words = '';
+    try {
+      const r = await fetch('/api/merge-orders/close/', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+        body: JSON.stringify({ repo: seen.repo, branch: seen.branch, number: seen.number, commit: seen.commit,
+                               reason: why, mood }) });
+      let status = await r.json();
+      if (!r.ok) {
+        words = status.error || ('memory-lane said ' + r.status);
+      } else {
+        if (status.id && line.claim) line.claim('merge:' + status.id);
+        for (let waited = 0; status.status === 'waiting' && waited < 120; waited += 3) {
+          line.say(`Closing ${name}… ${waited ? waited + ' s' : ''}`);
+          await new Promise(go => setTimeout(go, 3000));
+          status = await (await fetch(`/api/merge-orders/${status.id}/`, { credentials: 'same-origin' })).json();
+        }
+        if (status.status === 'closed') { ok = true; words = `Closed without merging: ${why}`; }
+        else if (status.status === 'waiting') words = 'githouse hasn’t answered in two minutes; the order is good for an hour.';
+        else words = `${status.status === 'expired' ? 'Expired' : 'Refused'}: ${status.why || ''}`;
+      }
+    } catch (e) {
+      words = 'Lost touch with memory-lane: ' + e.message;
+    } finally {
+      names.forEach(n => going.delete(n));
+    }
+    if (ok) {
+      line.end('ok', `${name} closed`, words);
+      // Gone from the ramp and the Mood's pills as a merged one is, without a reload.
+      const closed = { repo: seen.repo, branch: seen.branch, number: seen.number || null, closed: true };
+      noteMerged(closed);
+      window.dispatchEvent(new CustomEvent('magentaMerged', { detail: closed }));
+      if (window.parent !== window) parent.postMessage({ magentaMerged: closed }, location.origin);
     } else {
       line.end('err', `${name}: ${words.length > 90 ? words.slice(0, 90) + '…' : words} Click for the whole of it.`, words);
     }

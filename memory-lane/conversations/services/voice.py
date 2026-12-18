@@ -548,20 +548,24 @@ def narrate_deploy(row, mood, by, http=requests):
 def merge_words(order):
     """What the narrator says of a merge githouse carried out (a MergeOrder): who pressed it, whose branch and its
     name, read whole, and the repository -- "Merged by Justin: magent's road chimes, in magenta." No Mood: "I guess
-    that might be TMI" (Justin, #ramp, 12 Dec 2026, 02:19Z, asking for merges said aloud in voice mode)."""
+    that might be TMI" (Justin, #ramp, 12 Dec 2026, 02:19Z, asking for merges said aloud in voice mode). A close
+    is said the same way, with its reason: "Closed by Justin: magent's road chimes, in magenta: superseded."."""
     from conversations.services.wiki_auth import local_name_for
     from . import merge_orders
     raw = order.pressed or order.by or ''
     who = f' by {spoken_name(local_name_for(raw))}' if raw else ''
     try:
-        into = merge_orders.parse(order.order)['into']
+        fields = merge_orders.parse(order.order)
     except merge_orders.Invalid:
-        into = merge_orders.DEPLOYS_FROM.get(order.repo, 'main')
-    if merge_orders.PROMOTES.get(order.branch) == into:
+        fields = {'kind': 'merge', 'into': merge_orders.DEPLOYS_FROM.get(order.repo, 'main')}
+    if fields['kind'] == 'merge' and merge_orders.PROMOTES.get(order.branch) == fields['into']:
         return f'Promoted{who}: {order.repo}, main up to production.'
     owner, _, topic = order.branch.partition('/')
     named = (f"{spoken_name(owner)}'s {topic.replace('/', ' slash ').replace('-', ' ')}" if topic
              else order.branch.replace('-', ' '))
+    if fields['kind'] == 'close':  # the merge sheet's Close (Justin, #ramp, 18 Dec 2026): who, whose, and why
+        reason = fields['reason'].strip().rstrip('.')
+        return f'Closed{who}: {named}, in {order.repo}: {reason}.'
     return f'Merged{who}: {named}, in {order.repo}.'
 
 

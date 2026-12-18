@@ -220,19 +220,21 @@ def merge_items(now=None):
     for order in MergeOrder.objects.filter(received_at__gte=cutoff).order_by('-received_at'):
         try:
             fields = merge_orders.parse(order.order)
-            into = fields['into']
+            into = fields.get('into', '')
             commit = fields['commit']
+            reason = fields.get('reason', '')
         except merge_orders.Invalid:
             into = merge_orders.DEPLOYS_FROM.get(order.repo, 'main')
-            commit = ''
-        promote = merge_orders.PROMOTES.get(order.branch) == into
+            commit = reason = ''
+        close = merge_orders.is_close(order)  # the merge sheet's Close: closed without merging, with a reason
+        promote = not close and merge_orders.PROMOTES.get(order.branch) == into
         who = shown_who(order.pressed or order.by)
         by_suffix = f' ({who})' if who else ''
         by_words = f' by {who}' if who else ''
         name = f'{order.repo}: main up to production' if promote else f'{order.repo}:{order.branch}'
-        what = f'Promote {name}?' if promote else f'Merge {name}?'
+        what = f'Promote {name}?' if promote else f'Close {name}?' if close else f'Merge {name}?'
         sub = (f'{order.repo}:{order.branch}' + (f' at {commit[:12]}' if commit else '')
-               + f' → {into}' + (f' · by {who}' if who else ''))
+               + (f' · closed without merging: {reason}' if close else f' → {into}') + (f' · by {who}' if who else ''))
         link = ('' if promote else f"/ramp/{urllib.parse.quote(order.repo)}/"
                 f"{'/'.join(urllib.parse.quote(p, safe='') for p in order.branch.split('/'))}/")
         link_label = '' if promote else 'Candidate branch →'
@@ -244,8 +246,8 @@ def merge_items(now=None):
         if state_name == 'waiting':
             age = now - received_ts
             if age <= GOING_FOR:
-                doing = 'Promoting' if promote else 'Merging'
-                words = f"{doing} {name}{'' if promote else ' into ' + into}{by_suffix}…"
+                doing = 'Promoting' if promote else 'Closing' if close else 'Merging'
+                words = f"{doing} {name}{'' if promote or close else ' into ' + into}{by_suffix}…"
                 out.append({
                     'id': f'merge:{order.id}', 'kind': 'merge', 'state': 'going',
                     'words': words, 'what': what, 'sub': sub, 'full': words,
@@ -273,6 +275,17 @@ def merge_items(now=None):
                 'words': words, 'what': what, 'sub': sub, 'full': full,
                 'link': link, 'link_label': link_label, 'by': who, 'at': done_at,
                 'merged': {'repo': order.repo, 'branch': order.branch},
+            })
+        elif state_name == 'closed':
+            done_at = float(st.get('at') or (order.announced_at.timestamp() if order.announced_at else received_ts))
+            if now - done_at > OK_FOR:
+                continue
+            out.append({
+                'id': f'merge:{order.id}', 'kind': 'merge', 'state': 'ok',
+                'words': f'{name} closed{by_words}: {reason}', 'what': what, 'sub': sub,
+                'full': f'Closed without merging{by_suffix}: {reason}',
+                'link': link, 'link_label': link_label, 'by': who, 'at': done_at,
+                'merged': {'repo': order.repo, 'branch': order.branch, 'closed': True},
             })
         elif state_name in ('refused', 'expired'):
             done_at = float(st.get('at') or received_ts)

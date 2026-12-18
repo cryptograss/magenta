@@ -33,6 +33,12 @@
                        border: 1px solid var(--line, #e6e1d8); background: none; color: inherit; }
   .mergeSheet button.go { background: var(--accent, #b8106b); border-color: var(--accent, #b8106b); color: #fff; font-weight: 600; }
   .mergeSheet button:disabled { opacity: .5; cursor: default; }
+  .mergeSheet .row button.drop { margin-right: auto; order: -1; }
+  .mergeSheet .why { display: flex; gap: 8px; padding: 0 14px 8px; }
+  .mergeSheet .why[hidden] { display: none; }
+  .mergeSheet .why input { flex: 1; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line, #e6e1d8);
+                           background: var(--panel, #fff); color: inherit; min-width: 0; }
+  .mergeSheet button.dropGo { background: var(--err, #c0392b); border-color: var(--err, #c0392b); color: #fff; font-weight: 600; }
   .mergeSheet a.full { display: block; width: fit-content; margin: 0 14px 10px; font-size: 13px;
     padding: 2px 10px; border-radius: 4px; border: 1px solid var(--accent, #b8106b); color: var(--accent, #b8106b);
     text-decoration: none; }

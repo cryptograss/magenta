@@ -135,6 +135,7 @@ urlpatterns = [
     path('api/merge-orders/whose/', views_merge.api_merge_whose, name='api_merge_whose'),
     path('api/merge-orders/preview/', views_merge.api_merge_preview, name='api_merge_preview'),
     path('api/merge-orders/press/', views_merge.api_merge_press, name='api_merge_press'),
+    path('api/merge-orders/close/', views_merge.api_close_press, name='api_close_press'),
     path('api/ramp/thumb/', views_merge.api_ramp_thumb, name='api_ramp_thumb'),  # the 👍 (Plan, section 8)
     path('api/ramp/work/', views_merge.api_ramp_work, name='api_ramp_work'),  # a work's page (Plan, section 9)
     path('api/ramp/diff/', views_merge.api_ramp_diff, name='api_ramp_diff'),
