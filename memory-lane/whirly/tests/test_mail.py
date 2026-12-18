@@ -207,3 +207,17 @@ class MailTest(TestCase):
             self.assertTrue(jmap.Client().wait(300))
         url = get.call_args_list[1].args[0]
         self.assertEqual(url, 'https://jmap.example/event/?types=Email&closeafter=state&ping=60')
+
+    def test_from_is_a_choice_of_our_addresses(self):
+        fm = Fastmail([email('e1'), email('e2', to='news@elsewhere.example')])
+        fm.identities.append({'id': 'id-media', 'email': 'media@justinholmes.com', 'name': 'Media'})
+        with self.fastmail(fm):
+            mail.read()
+            self.assertEqual(mail.senders(), ['booking@justinholmes.com', 'media@justinholmes.com',
+                                              'galax@booking.justinholmes.com'])
+            got = Mail.objects.get(jmap_id='e1')
+            page = self.client.get(f'/whirly/mail/{got.pk}/').content.decode()
+        self.assertIn('<select id="m-from" name="sender" required>', page)
+        self.assertIn('<option value="galax@booking.justinholmes.com" selected>', page)
+        self.assertIn('<option value="media@justinholmes.com">', page)
+        self.assertNotIn('<option value="news@elsewhere.example"', page)

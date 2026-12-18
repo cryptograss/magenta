@@ -161,3 +161,20 @@ def send(sender, to, subject, text, written_by, answering=None, client=None):
         references=(list(answering.references) + [answering.message_id]) if answering and answering.message_id else [],
         text=text, received_at=datetime.now(timezone.utc), seen=True, sent_by=written_by,
         contact=contact or (answering.contact if answering else None), show=answering.show if answering else None)
+
+
+def senders(also=''):
+    """The From choices: Fastmail's own sending addresses, then every address of ours Whirly has seen that a
+    '*@domain' one covers (galax@booking.…, once mail came to it), and `also` if Fastmail lets us send as it."""
+    found = identities()
+    exact = [email.lower() for _, email, _ in found if '*' not in email]
+    wild = {email.lower()[2:] for _, email, _ in found if email.startswith('*@')}
+    seen = sorted({a for a in Mail.objects.exclude(ours='').values_list('ours', flat=True).distinct()
+                   if a.rpartition('@')[2] in wild})
+    if also and identity_for(also, found):
+        seen.append(also.lower())
+    out = []
+    for a in exact + seen:
+        if a not in out:
+            out.append(a)
+    return out

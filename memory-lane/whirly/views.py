@@ -776,11 +776,6 @@ def _send_from(request, answering=None):
         return None, f"Fastmail didn't send it: {e}"
 
 
-def _senders():
-    """The From choices: Fastmail's sending addresses, a '*@domain' one shown as its domain."""
-    return [email for _, email, _ in mail.identities()]
-
-
 @private
 def mailbox(request):
     """What's come in to booking@, media@ and the rest, newest first; and a new email."""
@@ -799,7 +794,7 @@ def mailbox(request):
     return render(request, 'whirly/mail.html', {
         'here': 'mail', 'items': items[:300], 'which': which, 'dir': request.GET.get('dir', ''),
         'addresses': Mail.objects.exclude(ours='').values('ours').annotate(n=Count('id')).order_by('ours'),
-        'on': mail.on(), 'state': state, 'senders': _senders(), 'error': error,
+        'on': mail.on(), 'state': state, 'senders': mail.senders(), 'error': error,
         'form': request.POST if error else {'sender': 'booking@justinholmes.com', 'to': request.GET.get('write', '')},
         'contacts': Contact.objects.exclude(email='').order_by('name'),
     }, status=400 if error else 200)
@@ -837,7 +832,7 @@ def mail_item(request, pk):
     if not text and item.direction == Mail.IN:
         text = f'\n\n{item.sender} wrote:\n{quoted}'
     return render(request, 'whirly/mail_item.html', {
-        'here': 'mail', 'item': item, 'thread': thread, 'error': error, 'senders': _senders(),
+        'here': 'mail', 'item': item, 'thread': thread, 'error': error, 'senders': mail.senders(item.ours),
         'reply': {'sender': item.ours if mail.ours(item.ours) else '', 'to': item.answer_to, 'subject': subject,
                   'text': text},
         'contacts': Contact.objects.order_by('name'),
