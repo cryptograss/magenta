@@ -1,6 +1,6 @@
 """A Mood's to-do list: what its people have to do, kept on PickiPedia.
 
-Each Mood may have a page, Cryptograss:Moods/<slug>/todo, whose list is
+Each Mood may have a page, VersionControl:Todo/<slug>, whose list is
 YAML between <todo> tags -- on the wiki so anyone can edit it and see who
 changed what, and plain enough to write by hand. PickiPedia shows it as a
 checklist with real links (PickiPediaContent's <todo> tag); a list inside
@@ -32,7 +32,10 @@ The page shows it beside the Mood
 point them to it (Cryptograss:Moods/Instructions) -- adding what they leave someone to do,
 and ticking off what's been done.
 
-A renamed Mood's list is found under its old name too, until it's moved.
+A renamed Mood's list is found under its old name too, until it's moved. So is a list still at its old title,
+Cryptograss:Moods/<slug>/todo: the lists moved into VersionControl beside the contemplations they serve (Justin,
+#ramp, 14-18 Dec 2026), one page at a time, and a list not moved yet is read where it is. A moved one's old title
+is a redirect, and a redirect is never read as the list.
 
 **Merges tick themselves.** An open item whose link is a candidate branch's page in the ramp,
 /ramp/<repo>/<branch>/, shows as done once githouse has merged that branch ('merged': true), or closed it
@@ -49,7 +52,9 @@ from django.core.cache import cache
 
 from .repos import same
 
-PAGE = 'Cryptograss:Moods/{slug}/todo'
+PAGE = 'VersionControl:Todo/{slug}'
+OLD_PAGE = 'Cryptograss:Moods/{slug}/todo'   # where every list was until 18 Dec 2026: read while one is still there
+_REDIRECT = re.compile(r'^\s*#REDIRECT\b', re.I)
 FOR = 60          # seconds a list is kept before PickiPedia is asked again
 MAX_ITEMS = 200   # of a long page: everything open, and what's done up to this many in all (parse)
 FIELDS = ('task', 'who', 'kind', 'link', 'note', 'said', 'done')
@@ -62,6 +67,11 @@ class Unreadable(Exception):
 
 def page_title(slug):
     return PAGE.format(slug=slug)
+
+
+def titles(slug):
+    """Where a Mood's list may be, in the order asked: its page now, then its old one."""
+    return [PAGE.format(slug=slug), OLD_PAGE.format(slug=slug)]
 
 
 def parse(text):
@@ -142,10 +152,12 @@ def for_mood(mood, http=None, by='', previous_items=None):
     names = [mood.slug] + list(mood.aliases.values_list('slug', flat=True))
     title, text, error = page_title(mood.slug), None, ''
     try:
-        for slug in names:
-            text = _raw(page_title(slug), http)
+        for candidate in [t for slug in names for t in titles(slug)]:
+            text = _raw(candidate, http)
+            if text is not None and _REDIRECT.match(text):
+                text = None  # a moved list's old title: the list is where it points, asked for in its turn
             if text is not None:
-                title = page_title(slug)
+                title = candidate
                 break
     except Exception as e:  # noqa: BLE001 -- PickiPedia unreachable: say so, and ask again soon
         error = str(e) if isinstance(e, Unreadable) else "PickiPedia couldn't be reached"
