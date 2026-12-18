@@ -1263,7 +1263,7 @@ def api_recent(request):
     for row in MergeOrder.objects.filter(announced_at__gt=since).order_by(order.replace('created_at', 'announced_at'))[:limit]:
         events.append({'kind': 'deploy', 'state': 'merged', 'merge': str(row.id), 'id': f'merge-{row.id}',
                        'at': row.announced_at.isoformat(), 'mood': None, 'who': row.pressed or row.by,
-                       'text': f'{row.repo}:{row.branch} merged'})
+                       'text': f"{row.repo}:{row.branch} {'closed' if merge_orders.is_close(row) else 'merged'}"})
 
     for mood in Mood.objects.filter(created_at__gt=since).order_by(order)[:limit]:
         events.append({'kind': 'opened', 'at': mood.created_at.isoformat(), 'mood': mood.slug, 'who': '',

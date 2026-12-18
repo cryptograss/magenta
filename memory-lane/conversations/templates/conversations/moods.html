@@ -5644,6 +5644,20 @@
       prev = null;
       return;
     }
+    if (e.type === 'closed') {  // closed without merging, from the merge sheet (merge_orders.announce_merged; Justin, 18 Dec 2026)
+      el.className = 'event';
+      // "Closed by justin: re's foo, in magenta: superseded by re/bar". Its page in the ramp keeps its commits and talk.
+      const [owner, ...rest] = String(e.branch || '').split('/');
+      const named = rest.length ? `${esc(shown(owner))}'s ${esc(rest.join('/'))}` : esc(e.branch || 'a branch');
+      const page = e.repo && e.branch
+        ? `/ramp/${encodeURIComponent(e.repo)}/${String(e.branch).split('/').map(encodeURIComponent).join('/')}/` : '/ramp/';
+      el.innerHTML = `✕ Closed${e.by ? ` by <b>${esc(shown(e.by))}</b>` : ''}: <a href="${esc(page)}" title="${esc(e.pull || '')}`
+        + `${e.commit ? ' at ' + esc(e.commit.slice(0, 12)) : ''}, closed without merging">${named}</a>, in ${esc(e.repo || '')}`
+        + (e.reason ? `: ${esc(e.reason)}` : '') + ` · ${esc(stamp(e.created_at))}`;
+      container.appendChild(el);
+      prev = null;
+      return;
+    }
     if (e.type === 'release-draft') {  // a video sent to delivery-kid, with its draft page (services/delivery_kid.py)
       el.className = 'event';
       if (e.draft && videoWaiting) videoWaiting.paged(e.draft, e.page, e.title);  // its page is made: the panel moves on a step
