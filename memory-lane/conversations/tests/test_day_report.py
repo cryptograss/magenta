@@ -53,6 +53,16 @@ class DayReportTest(TestCase):
             self.assertIn('| [[User:AnnOnWiki|ann]] || 2 || 6 || 1 || 2:33', day_report.wikitext(n))
         self.assertTrue(answer)
 
+    def test_a_wake_nobody_asked_for_is_a_self_awakening(self):
+        """A look the poller took on its own (no "answers") is a self-awakening, not "unknown" (Justin, 18 Dec);
+        answers whose post is gone stay "unknown"."""
+        self.say(self.system, self.ramp, {'type': 'turn-result', 'agent': 'botty'})
+        self.say(self.system, self.ramp, {'type': 'turn-result', 'agent': 'botty', 'answers': [str(uuid.uuid4())]})
+        n = day_report.numbers('2026-12-11')
+        self.assertEqual(n['wakes']['by_prompter'], {'self-awakening': 1, 'unknown': 1})
+        self.assertEqual((n['wakes']['prompted_by_people'], n['wakes']['prompted_by_emergents']), (0, 0))
+        self.assertIn('0 by emergents, 1 self-awakenings.', day_report.wikitext(n))
+
     def test_the_endpoint(self):
         self.say(self.ann, self.ramp, 'hi')
         got = self.client.get('/api/day/2026-12-11/').json()

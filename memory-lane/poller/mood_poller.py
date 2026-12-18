@@ -2382,11 +2382,12 @@ class MoodPoller:
         if full and self.knob(slug, 'ultracode'):
             options['ultracode'] = True
         options['new_session'] = flight
+        # What it answers: memory-lane puts the answer on Tidings too, under whatever there asked
+        # (a comment, or a reply in a link's discussion) -- routed, not left to the agent to remember. A command's
+        # turn answers its post too, so the day's report names who typed it, not a self-awakening.
+        options['answers'] = [t['id'] for t in owed]
         if not commands:
             options['flight'] = flight
-            # What it answers: memory-lane puts the answer on Tidings too, under whatever there asked
-            # (a comment, or a reply in a link's discussion) -- routed, not left to the agent to remember.
-            options['answers'] = [t['id'] for t in owed]
 
         def settled_turn(_outcome):
             self.land(flight)
