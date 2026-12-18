@@ -106,7 +106,7 @@ class TickTest(TestCase):
             todo.for_mood(Mood.objects.get())
             todo.forget(Mood.objects.get())
             todo.for_mood(Mood.objects.get())
-        title = 'Cryptograss:Moods/magenta-interface/todo'
+        title = 'VersionControl:Todo/magenta-interface'  # where the list was found: asked for first
         self.assertEqual(ticks, [(title,)])  # one edit's worth, for that page
         self.assertEqual(todo_ticks._waiting.pop(title), {LINK})
 

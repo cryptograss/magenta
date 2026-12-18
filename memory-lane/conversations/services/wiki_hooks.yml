@@ -62,7 +62,7 @@
   run: mood_doc
 
 - name: todo
-  pages: ["Cryptograss:Moods/*/todo"]
+  pages: ["VersionControl:Todo/*", "Cryptograss:Moods/*/todo"]
   about: A Mood's to-do list, forgotten so open pages ask for it now
   run: todo
 

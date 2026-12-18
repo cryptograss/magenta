@@ -7,7 +7,7 @@ event line -- "✎ SkymanJenkins edited [[Page]] (+120) · 'why'" -- never a
 turn, so it wakes no agent and makes no Mood look busy. Bots' edits are
 left out. The first look takes only the latest few, not the wiki's history.
 
-A Mood's own to-do list (Cryptograss:Moods/<slug>/todo, services/todo.py)
+A Mood's own to-do list (VersionControl:Todo/<slug>, or Cryptograss:Moods/<slug>/todo before it moved; services/todo.py)
 is that Mood's business: an edit to it is shown there, under the name the
 Mood has now or one it had, and not in the feed Moods. On PickiPedia's own
 Special:RecentChanges it shows as any edit does.
@@ -37,7 +37,7 @@ EVERY = 60          # seconds between looks at the wiki
 FIRST_LOOK = 3      # changes taken the first time, before there's anything to go on from
 LIMIT = 25          # changes asked for per look
 THUMB = 120         # px: an uploaded picture's thumbnail, as the wiki makes it
-_TODO = re.compile(r'^Cryptograss:Moods/([^/]+)/todo$', re.I)
+_TODO = re.compile(r'^(?:VersionControl:Todo/([^/]+)|Cryptograss:Moods/([^/]+)/todo)$', re.I)
 
 
 def feed_moods():
@@ -50,7 +50,7 @@ def home_of(title):
     if not found:
         return None
     from .links import mood_names
-    return mood_names().get(found.group(1).lower(), '')
+    return mood_names().get((found.group(1) or found.group(2)).lower(), '')
 
 
 def where(change, feeds):

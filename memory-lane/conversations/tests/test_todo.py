@@ -119,7 +119,28 @@ class ForMoodTest(TestCase):
         self.assertEqual(len(found['items']), 3)
         self.assertEqual(found['page'], 'https://pickipedia.xyz/wiki/Cryptograss%3AMoods/magenta-interface/todo')
         todo.for_mood(self.mood, http=wiki)
-        self.assertEqual(len(wiki.asked), 1)
+        # Its page now first, then the one it had before the lists moved; the second read is kept.
+        self.assertEqual(wiki.asked, ['VersionControl:Todo/magenta-interface', 'Cryptograss:Moods/magenta-interface/todo'])
+
+    def test_a_moved_list_is_read_where_it_is_now(self):
+        # Justin, #ramp, 18 Dec 2026: the lists move into VersionControl. A moved one's old title is a redirect.
+        wiki = FakeWiki({'VersionControl:Todo/magenta-interface': PAGE,
+                         'Cryptograss:Moods/magenta-interface/todo': '#REDIRECT [[VersionControl:Todo/magenta-interface]]'})
+        found = todo.for_mood(self.mood, http=wiki)
+        self.assertEqual((found['exists'], len(found['items'])), (True, 3))
+        self.assertEqual(found['page'], 'https://pickipedia.xyz/wiki/VersionControl%3ATodo/magenta-interface')
+        self.assertEqual(wiki.asked, ['VersionControl:Todo/magenta-interface'])
+
+    def test_a_redirect_alone_is_never_read_as_the_list(self):
+        wiki = FakeWiki({'Cryptograss:Moods/magenta-interface/todo': '#redirect [[Somewhere else]]'})
+        found = todo.for_mood(self.mood, http=wiki)
+        self.assertEqual((found['exists'], found['items'], found.get('error')), (False, [], None))
+        self.assertEqual(found['page'], 'https://pickipedia.xyz/wiki/VersionControl%3ATodo/magenta-interface')
+
+    def test_a_mood_with_no_list_is_pointed_at_its_new_page(self):
+        found = todo.for_mood(self.mood, http=FakeWiki({}))
+        self.assertFalse(found['exists'])
+        self.assertEqual(found['edit'], 'https://pickipedia.xyz/wiki/VersionControl%3ATodo/magenta-interface?action=edit')
 
     def test_a_renamed_moods_list_is_found_under_its_old_name(self):
         MoodAlias.objects.create(mood=self.mood, slug='motions')
