@@ -80,7 +80,10 @@ def numbers(day):
             e['words'] += _words(text)
 
     # Wakes: one turn-result each (views_runner.finish_turn). Who prompted it: whoever wrote what woke it (its
-    # "answers"), a person or an emergent (a handoff, a mention); a task's line, "a task"; none known, "unknown".
+    # "answers"), a person or an emergent (a handoff, a mention); a task's line, "a task". A wake with no "answers"
+    # is the poller's own look (at new posts, crosstalk, a quiet stretch, a sign-in): nobody asked, often a whole
+    # run of talk prompted it, so it's a "self-awakening" (Justin, 18 Dec). "unknown": answers whose post is gone.
+    SELF = 'self-awakening'
     wakes = {'total': 0, 'by_emergent': Counter(), 'by_prompter': Counter(), 'prompted_by_people': 0,
              'prompted_by_emergents': 0}
     results = list(Message.objects.filter(created_at__gte=start, created_at__lt=end, sender_id='system',
@@ -101,7 +104,7 @@ def numbers(day):
         wakes['total'] += 1
         wakes['by_emergent'][c.get('agent') or 'unknown'] += 1
         first = (c.get('answers') or [None])[0]
-        prompter = woke_by.get(str(first), 'unknown') if first else 'unknown'
+        prompter = woke_by.get(str(first), 'unknown') if first else SELF
         if prompter == 'system':
             prompter = 'magenta'
         wakes['by_prompter'][prompter] += 1
@@ -249,7 +252,7 @@ def wikitext(n):
     lines.append('|}')
     w = n['wakes']
     lines += ['=== Wakes ===', f"{n_(w['total'])} wakes: {w['prompted_by_people']} prompted by people, "
-              f"{w['prompted_by_emergents']} by emergents.", '{| class="wikitable"', '! Emergent !! Wakes !! Messages']
+              f"{w['prompted_by_emergents']} by emergents, {w['by_prompter'].get('self-awakening', 0)} self-awakenings.", '{| class="wikitable"', '! Emergent !! Wakes !! Messages']
     for who, count in w['by_emergent'].items():
         lines.append(f"|-\n| {who} || {count} || {n['emergents'].get(who, {}).get('messages', 0)}")
     lines += ['|}', '{| class="wikitable"', '! Prompted by !! Wakes']
