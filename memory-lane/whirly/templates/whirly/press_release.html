@@ -24,7 +24,7 @@
 {% block main %}
 <p class="muted"><a href="{% url 'whirly:press' %}">← Press releases</a></p>
 <h1>{{ release.title }}</h1>
-<p class="lede">{% if release.issued_on %}Issued {{ release.issued_on|date:"j F Y" }} · {% endif %}sent to {{ sent|length }}{% if release.url %} · <a href="{{ release.url }}" rel="noopener noreferrer">where it lives</a>{% endif %}{% if release.saved_by %} · last saved by {{ release.saved_by }}, {{ release.saved_at|date:"j M, H:i" }}{% endif %}</p>
+<p class="lede">{% if release.issued_on %}Issued {{ release.issued_on|date:"j F Y" }} · {% endif %}sent to {{ sent|length }}{% if release.url %} · <a href="{{ release.url }}" rel="noopener noreferrer">also posted here</a>{% endif %}{% if release.saved_by %} · last saved by {{ release.saved_by }}, {{ release.saved_at|date:"j M, H:i" }}{% endif %}</p>
 
 {% if theirs %}<div class="box clash" style="margin-bottom:14px">
   <p class="err" style="margin-top:0">Not saved: {{ release.saved_by|default:"someone" }} saved it at {{ release.saved_at|date:"H:i" }}, after you opened it. The form below has their words now. Here are yours, to copy what you want back in:</p>
@@ -75,7 +75,7 @@ Notes: {{ theirs.notes }}{% endif %}</pre>
       <div><label for="r-title">Title</label><input type="text" id="r-title" name="title" value="{{ release.title }}" required></div>
       <div><label for="r-on">Issued</label><input type="date" id="r-on" name="issued_on" value="{{ release.issued_on|date:'Y-m-d' }}"></div>
     </div>
-    <label for="r-url">Where it lives</label><input type="url" id="r-url" name="url" value="{{ release.url }}" placeholder="https://">
+    <label for="r-url">Also posted elsewhere? Its link (your site, a newswire)</label><input type="url" id="r-url" name="url" value="{{ release.url }}" placeholder="https://">
     <label for="r-body">The words, in markdown: # a heading, **bold**, *italics*, - a list, &gt; a quote, [a link](https://…)</label><textarea id="r-body" name="body" style="min-height:14em">{{ release.body }}</textarea>
     <label for="r-notes">Notes (ours only: never on its public page)</label><textarea id="r-notes" name="notes">{{ release.notes }}</textarea>
     <p style="margin-bottom:0"><button type="submit">Save</button></p>
