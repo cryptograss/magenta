@@ -23,7 +23,8 @@
   {% else %}<span class="err">It wasn't read in public: {{ item.note }}.</span> What you pasted is kept below; paste it again once that's put right, or read it in private.{% endif %}</p>
 
 <details class="box" style="max-width:860px"{% if not proposals %} open{% endif %}><summary>What was pasted</summary><div class="pasted">{{ item.text }}</div></details>
-{% if item.note and item.state == 'answered' %}<div class="note"><span class="muted">{{ item.how }} says:</span> {{ item.note }}</div>{% endif %}
+{% if item.note and item.state == 'answered' %}<div class="note"><span class="muted">{{ item.how }} says:</span> {{ item.note }}</div>
+{% elif item.note and item.state == 'read' %}<p class="err">{{ item.note }}</p>{% endif %}
 
 {% for n, p in proposals %}
   {% if p.saved %}
