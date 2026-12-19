@@ -11,11 +11,46 @@
   .who { max-height: 22em; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: var(--bg); }
   .who label { display: flex; gap: 6px; align-items: baseline; color: var(--ink); font-size: 13px; margin: 3px 0; }
   .t { font-size: 11px; color: var(--accent); }
+  .shown { max-width: 720px; font-size: 14.5px; line-height: 1.6; }
+  .shown h2 { font-size: 17px; } .shown h3 { font-size: 15px; } .shown h4 { font-size: 14px; }
+  .shown blockquote { margin: 10px 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
+  .shown code { background: var(--code); padding: 0 4px; border-radius: 4px; }
+  .publish { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .publish input[type=text] { flex: 1; min-width: 16em; font-family: ui-monospace, monospace; font-size: 12.5px; }
+  .clash { border-color: var(--err); }
+  .clash pre { white-space: pre-wrap; font-size: 12.5px; max-height: 18em; overflow: auto; background: var(--bg); padding: 8px; border-radius: 6px; }
+  textarea.wikitext { font-family: ui-monospace, monospace; font-size: 12px; min-height: 10em; }
 {% endblock %}
 {% block main %}
 <p class="muted"><a href="{% url 'whirly:press' %}">← Press releases</a></p>
 <h1>{{ release.title }}</h1>
-<p class="lede">{% if release.issued_on %}Issued {{ release.issued_on|date:"j F Y" }} · {% endif %}sent to {{ sent|length }}{% if release.url %} · <a href="{{ release.url }}" rel="noopener noreferrer">where it lives</a>{% endif %}</p>
+<p class="lede">{% if release.issued_on %}Issued {{ release.issued_on|date:"j F Y" }} · {% endif %}sent to {{ sent|length }}{% if release.url %} · <a href="{{ release.url }}" rel="noopener noreferrer">where it lives</a>{% endif %}{% if release.saved_by %} · last saved by {{ release.saved_by }}, {{ release.saved_at|date:"j M, H:i" }}{% endif %}</p>
+
+{% if theirs %}<div class="box clash" style="margin-bottom:14px">
+  <p class="err" style="margin-top:0">Not saved: {{ release.saved_by|default:"someone" }} saved it at {{ release.saved_at|date:"H:i" }}, after you opened it. The form below has their words now. Here are yours, to copy what you want back in:</p>
+  <pre>{{ theirs.title }}
+
+{{ theirs.body }}{% if theirs.notes %}
+
+Notes: {{ theirs.notes }}{% endif %}</pre>
+</div>{% endif %}
+
+<div class="box" style="margin-bottom:14px">
+  <h2 style="margin-top:0">Its public page</h2>
+  {% if release.token %}
+  <form method="post" class="publish">{% csrf_token %}<input type="hidden" name="form" value="unpublish">
+    <input type="text" readonly value="{{ public_url }}" onclick="this.select()" aria-label="Its public address">
+    <a href="{{ public_url }}" target="_blank" rel="noopener">open ↗</a>
+    <button type="submit" class="quiet" onclick="return confirm('Take it down? This address stops working for good; publishing again makes a new one.')">Unpublish</button>
+  </form>
+  <p class="muted" style="font-size:12px; margin-bottom:0">Published {{ release.published_at|date:"j M Y, H:i" }}. Anyone with this link can read it: its title, date and words, never the notes or who it went to. It isn't listed anywhere, and search engines are asked to leave it alone. What you save shows there at once.</p>
+  {% else %}
+  <form method="post" class="publish">{% csrf_token %}<input type="hidden" name="form" value="publish">
+    <button type="submit">Publish</button>
+    <span class="muted" style="font-size:12.5px">Gives it a page at an address nobody can guess, to share with whoever you choose. Unpublish takes that address away for good.</span>
+  </form>
+  {% endif %}
+</div>
 <div class="grid">
   <section>
     <h2 style="margin-top:0">Sent to</h2>
@@ -34,15 +69,23 @@
       <p style="margin-bottom:0"><button type="submit">Record it as sent</button></p>
     </form>
   </section>
-  <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="details">
+  <div>
+  <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="details"><input type="hidden" name="version" value="{{ release.version }}">
     <div class="row">
       <div><label for="r-title">Title</label><input type="text" id="r-title" name="title" value="{{ release.title }}" required></div>
       <div><label for="r-on">Issued</label><input type="date" id="r-on" name="issued_on" value="{{ release.issued_on|date:'Y-m-d' }}"></div>
     </div>
     <label for="r-url">Where it lives</label><input type="url" id="r-url" name="url" value="{{ release.url }}" placeholder="https://">
-    <label for="r-body">The words</label><textarea id="r-body" name="body" style="min-height:14em">{{ release.body }}</textarea>
-    <label for="r-notes">Notes</label><textarea id="r-notes" name="notes">{{ release.notes }}</textarea>
+    <label for="r-body">The words, in markdown: # a heading, **bold**, *italics*, - a list, &gt; a quote, [a link](https://…)</label><textarea id="r-body" name="body" style="min-height:14em">{{ release.body }}</textarea>
+    <label for="r-notes">Notes (ours only: never on its public page)</label><textarea id="r-notes" name="notes">{{ release.notes }}</textarea>
     <p style="margin-bottom:0"><button type="submit">Save</button></p>
   </form>
+  {% if release.body %}
+  <h2>As it reads</h2>
+  <div class="box shown"><h1 style="margin-top:0">{{ release.title }}</h1>{{ shown|safe }}</div>
+  <details style="margin-top:10px"><summary class="muted">As wikitext, for PickiPedia</summary>
+    <textarea class="wikitext" readonly onclick="this.select()">{{ wikitext }}</textarea></details>
+  {% endif %}
+  </div>
 </div>
 {% endblock %}

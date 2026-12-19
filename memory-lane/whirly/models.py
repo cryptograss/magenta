@@ -583,14 +583,26 @@ class Cell(models.Model):
 
 
 class PressRelease(models.Model):
-    """A press release: what we said, and when. Who it went to is the media items pitched with it."""
+    """A press release: what we said, and when. Who it went to is the media items pitched with it.
+
+    Written together in Whirly, in markdown (whirly/marks.py), by whoever is let in (Justin, #interfaces.other-web,
+    19 Dec 2026: "It makes sense for it to be collaborative"). Each save says who and when, and a save made from an
+    older copy than the one now kept is refused, with both texts shown. Published, it has a page anyone with its
+    link can read, at an address nobody can guess (`token`); unpublished, that address is gone for good, and
+    publishing again makes a new one."""
 
     title = models.CharField(max_length=200)
     issued_on = models.DateField(null=True, blank=True)
     url = models.URLField(blank=True, help_text='Where it lives, if anywhere.')
-    body = models.TextField(blank=True)
+    body = models.TextField(blank=True, help_text='Markdown.')
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    version = models.PositiveIntegerField(default=0, help_text='How many times it has been saved.')
+    saved_by = models.CharField(max_length=100, blank=True)
+    saved_at = models.DateTimeField(null=True, blank=True)
+    token = models.CharField(max_length=40, blank=True, db_index=True,
+                             help_text='Its public address, /whirly/pr/<token>/; blank while unpublished.')
+    published_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['-issued_on', '-created_at']

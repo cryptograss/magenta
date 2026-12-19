@@ -22,6 +22,7 @@ urlpatterns = [
     path('media/<int:pk>/', views.media_item, name='media_item'),
     path('press/', views.press, name='press'),
     path('press/<int:pk>/', views.press_release, name='press_release'),
+    path('pr/<str:token>/', views.press_public, name='press_public'),
     path('import/', views.import_sheet, name='import'),
     path('people/', views.people, name='people'),
     path('scenes/', views.scenes, name='scenes'),
