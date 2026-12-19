@@ -22,10 +22,11 @@ from conversations.services import mood_auth
 
 from . import calendar as cal
 from . import eml
-from . import jmap, mail
+from . import intake as intakes
+from . import jmap, mail, prefs, showpage
 from . import wiki
 from .importing import import_contacts
-from .models import (EPK, Access, Appointment, Cell, Column, Contact, Mail, MailState, MediaItem,
+from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailState, MediaItem,
                      Note, Pitch, PressRelease, Scene, Show, Tag, Venue, instagram_handle)
 from . import reading
 from .routers import has_own
@@ -177,11 +178,28 @@ def show(request, pk):
                 epk=EPK.objects.filter(pk=request.POST.get('epk') or None).first(),
                 sent_on=_date(request.POST.get('sent_on')) or date.today(),
                 notes=(request.POST.get('notes') or '').strip())
-        elif form == 'details':
+        elif form == 'wiki_page':
             try:
-                show.maybe_dates = [d.isoformat() for d in cal.parse_dates(request.POST.get('maybe_dates'))]
-            except ValueError as e:
-                return HttpResponseBadRequest(f'Possible dates: {e}.')
+                outcome, title = showpage.write(show, who)
+            except showpage.ShowPageError as e:
+                return _show_page(request, show, error=f"Its Show page wasn't written: {e}.")
+            if outcome != 'same':
+                Note.objects.create(show=show, kind=Note.NOTE, written_by=who,
+                                    body=f'Show page {outcome} on PickiPedia: {title}')
+            return redirect('whirly:show', pk=show.pk)
+        elif form == 'details':
+            # Once it's confirmed its date is settled, and the form no longer asks for possible dates (Justin, 19
+            # Dec 2026): what was typed before is kept, not wiped by a form that didn't send it.
+            if 'maybe_dates' in request.POST:
+                try:
+                    show.maybe_dates = [d.isoformat() for d in cal.parse_dates(request.POST.get('maybe_dates'))]
+                except ValueError as e:
+                    return HttpResponseBadRequest(f'Possible dates: {e}.')
+            wrong = show.set_times_from(request.POST)
+            if wrong:
+                return HttpResponseBadRequest(f'{wrong}.')
+            show.ticket_stubs = request.POST.get('ticket_stubs') == 'on'
+            show.set_stones = request.POST.get('set_stones') == 'on'
             show.date = _date(request.POST.get('date'))
             show.date_note = (request.POST.get('date_note') or '').strip()[:200]
             show.contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
@@ -197,9 +215,14 @@ def show(request, pk):
         else:
             return HttpResponseBadRequest('Which form?')
         return redirect('whirly:show', pk=show.pk)
+    return _show_page(request, show)
+
+
+def _show_page(request, show, error=''):
     return render(request, 'whirly/show.html', {
         'here': 'board',
         'show': show,
+        'error': error,
         'statuses': Show.STATUSES,
         'types': Show.TYPES, 'runs': Show.RUNS,
         'onward': show.ONWARD.get(show.status, []),
@@ -209,8 +232,10 @@ def show(request, pk):
         'epks': EPK.objects.all(),
         'kinds': [k for k in Note.KINDS if k[0] != Note.STATUS],
         'wiki_venues': wiki.titles('venue'),
+        'band_zone': cal.zone().key,
+        'can_write_page': showpage.enabled(),
         'reader': request.whirly_reader,
-    })
+    }, status=400 if error else 200)
 
 
 CONTACT_FIELDS = {'name': 200, 'role': 100, 'organization': 200, 'email': 254, 'phone': 50, 'website': 200}
@@ -264,7 +289,7 @@ def _names(typed):
     return out
 
 
-def _contacts_page(request, read=None, how='', pasted='', error=''):
+def _contacts_page(request, read=None, error=''):
     tag = request.GET.get('tag', '')
     people = Contact.objects.prefetch_related('venues', 'scenes', 'tags').order_by('name')
     if tag:
@@ -274,24 +299,16 @@ def _contacts_page(request, read=None, how='', pasted='', error=''):
         'contacts': people,
         'tags': Tag.objects.annotate(n=Count('contacts')).order_by('name'),
         'tag': tag,
-        'read': read, 'how': how, 'pasted': pasted, 'error': error,
-        'can_read': bool(reading.key()),
+        'read': read, 'error': error,
         'reader': request.whirly_reader,
     }, status=400 if error else 200)
 
 
 @private
 def contacts(request):
-    """Everyone we work with, by tag; add one by hand, or paste what you have about them and let a small model
-    fill in the form (Justin, 17 Dec 2026)."""
+    """Everyone we work with, by tag; add one by hand. Pasting what you have about someone is on the front page
+    now (Justin, 19 Dec 2026), where it reads more than contacts."""
     if request.method == 'POST':
-        form = request.POST.get('form')
-        if form == 'read':
-            pasted = (request.POST.get('pasted') or '').strip()
-            if not pasted:
-                return redirect('whirly:contacts')
-            found, how = reading.read(pasted, list(Tag.objects.values_list('name', flat=True)))
-            return _contacts_page(request, read=found, how=how, pasted=pasted)
         contact, error = _save_contact(request.POST)
         if error:
             return _contacts_page(request, read={**request.POST.dict(), 'tags': request.POST.getlist('tags')},
@@ -479,18 +496,9 @@ def _int(value, default, lo, hi):
         return default
 
 
-@require_GET
-@private
-def calendar(request):
-    """A row a day: days from now, weekday, date, shows by status, appointments, the moon, the block
-    at noon, then the band's own columns. Shows not yet settled appear on every day they might be.
-    The future is on top (Justin, 16 Dec 2026): the newest day first. The calendar's box opens with
-    today a little below its middle and the five days before it showing (Justin, 17 Dec 2026: opening
-    at +20 was disorienting); what's further out is scrolled up to."""
-    today = cal.today()
-    before = _int(request.GET.get('before'), DEFAULT_BEFORE, 0, MOST_DAYS)
-    after = _int(request.GET.get('after'), DEFAULT_AFTER, 0, MOST_DAYS)
-    first, last = today - timedelta(before), today + timedelta(after)
+def _day_rows(first, last, today):
+    """(a row for each day from first to last, the open shows with no day at all, the band's columns): what the
+    calendar shows of a day, and the front page of the next few."""
     days = [first + timedelta(n) for n in range((last - first).days + 1)]
 
     by_day = {d: [] for d in days}
@@ -527,6 +535,21 @@ def calendar(request):
             'block': (f'{blocks[d][0]:,}', blocks[d][1]) if d in blocks else None,
             'cells': [(c, cells.get((c.pk, d), '')) for c in columns],
         })
+    return rows, undated, columns
+
+
+@require_GET
+@private
+def calendar(request):
+    """A row a day: days from now, weekday, date, shows by status, appointments, the moon, the block
+    at noon, then the band's own columns. Shows not yet settled appear on every day they might be.
+    The future is on top (Justin, 16 Dec 2026): the newest day first. The calendar's box opens with
+    today a little below its middle and the five days before it showing (Justin, 17 Dec 2026: opening
+    at +20 was disorienting); what's further out is scrolled up to."""
+    today = cal.today()
+    before = _int(request.GET.get('before'), DEFAULT_BEFORE, 0, MOST_DAYS)
+    after = _int(request.GET.get('after'), DEFAULT_AFTER, 0, MOST_DAYS)
+    rows, undated, columns = _day_rows(today - timedelta(before), today + timedelta(after), today)
     rows.reverse()
     return render(request, 'whirly/calendar.html', {
         'here': 'calendar',
@@ -837,4 +860,156 @@ def mail_item(request, pk):
                   'text': text},
         'contacts': Contact.objects.order_by('name'),
         'shows': Show.objects.select_related('venue').order_by('-date')[:300],
+    }, status=400 if error else 200)
+
+
+# --- the front page: paste anything, and what's coming (Justin, 19 Dec 2026) ---
+
+FRONT_DAYS = 5
+MAX_PASTE = 20_000
+
+
+def _shown(text):
+    return (text or '').strip()[:MAX_PASTE]
+
+
+@private
+def front(request):
+    """The landing page: a box to paste anything into, read in private (a small model, from Whirly's own server)
+    or in public (an emergent, in a Mood, on the record); the next five days; what's come in and gone out by
+    mail; our next shows; and what waits for someone."""
+    error, pasted, public = '', '', False
+    if request.method == 'POST':
+        pasted, public = _shown(request.POST.get('pasted')), request.POST.get('how') == 'public'
+        if not pasted:
+            return redirect('whirly:front')
+        if public and len(pasted) > intakes.MAX_PUBLIC:
+            error = (f"That's {len(pasted):,} characters; a public reading takes {intakes.MAX_PUBLIC:,} at most. "
+                     "Cut it down, or read it in private.")
+        else:
+            item = Intake.objects.create(text=pasted, public=public, by=request.whirly_reader)
+            if public:
+                device = mood_auth.device_for(request)
+                intakes.ask(item, request.whirly_reader, key_holder=getattr(device, 'tier', '') == 'key')
+            else:
+                item.proposals, item.how = reading.read(pasted, list(Tag.objects.values_list('name', flat=True)))
+                item.save()
+            return redirect('whirly:intake', pk=item.pk)
+    today = cal.today()
+    rows, _, _ = _day_rows(today, today + timedelta(FRONT_DAYS - 1), today)
+    rows.reverse()                                   # the future on top, as the calendar has it
+    shows = Show.objects.select_related('venue', 'scene')
+    coming = [s for s in shows.filter(status__in=[Show.CONFIRMED, Show.HELD], date__gte=today).order_by('date')[:3]]
+    counts = {status: 0 for status in OPEN}
+    for status in shows.filter(status__in=OPEN).values_list('status', flat=True):
+        counts[status] += 1
+    letters = Mail.objects.select_related('contact')
+    waiting = [i for i in Intake.objects.all()[:40] if i.state == Intake.ASKED or i.open_proposals][:8]
+    return render(request, 'whirly/front.html', {
+        'here': 'front', 'error': error, 'pasted': pasted, 'public': public,
+        'can_read': bool(reading.key()),
+        'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),
+        'rows': rows, 'coming': coming,
+        'counts': [(label, counts[status]) for status, label in Show.STATUSES if status in OPEN],
+        'mail_on': mail.on(),
+        'mail_in': letters.filter(direction=Mail.IN)[:6], 'mail_out': letters.filter(direction=Mail.OUT)[:4],
+        'unseen': Mail.objects.filter(direction=Mail.IN, seen=False).count(),
+        'waiting': waiting,
+        'pitched_media': MediaItem.objects.filter(status=MediaItem.PITCHED).count(),
+        'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@private
+def intake(request, pk):
+    """One thing pasted, and what was read out of it: each proposal a form, saved (or dropped) one at a time."""
+    item = get_object_or_404(Intake, pk=pk)
+    error, at = '', None
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        if form == 'forget':
+            item.delete()
+            return redirect('whirly:front')
+        try:
+            at = int(request.POST.get('n'))
+            proposal = item.proposals[at]
+        except (TypeError, ValueError, IndexError):
+            return HttpResponseBadRequest('Which proposal?')
+        if proposal.get('saved') or proposal.get('dropped'):
+            return redirect('whirly:intake', pk=item.pk)
+        if form == 'drop':
+            proposal['dropped'] = True
+        elif form == 'contact' and proposal.get('kind') == 'contact':
+            contact, error = _save_contact(request.POST)
+            if not error:
+                proposal['saved'] = {'kind': 'contact', 'pk': contact.pk, 'name': contact.name}
+            else:                                     # keep what was typed, for another go
+                proposal.update({**{k: v for k, v in request.POST.dict().items() if k in reading.FIELDS + ['new_tags']},
+                                 'tags': request.POST.getlist('tags')})
+        elif form == 'show' and proposal.get('kind') == 'show':
+            scene = _scene(request.POST.get('scene'))
+            venue = _venue(request.POST.get('venue'), scene)
+            if not (scene or venue):
+                error = 'A show needs a scene or a venue.'
+            else:
+                show = Show(scene=scene or venue.scene, venue=venue, status=Show.WANTED,
+                            date=_date(request.POST.get('date')),
+                            date_note=(request.POST.get('date_note') or '').strip()[:200],
+                            notes=(request.POST.get('notes') or '').strip())
+                show.set_kind_from(request.POST)
+                show.save()
+                Note.objects.create(show=show, kind=Note.STATUS, written_by=request.whirly_reader,
+                                    body='wanted: added from what was pasted')
+                proposal['saved'] = {'kind': 'show', 'pk': show.pk, 'name': show.place}
+        else:
+            return HttpResponseBadRequest('Which form?')
+        item.save(update_fields=['proposals'])
+        if not error:
+            return redirect('whirly:intake', pk=item.pk)
+    return render(request, 'whirly/intake.html', {
+        'here': 'front', 'item': item, 'error': error, 'error_at': at,
+        'proposals': list(enumerate(item.proposals or [])),
+        'tags': Tag.objects.all(), 'types': Show.TYPES,
+        'waiting': item.state == Intake.ASKED,
+        'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@private
+def settings_page(request):
+    """Whirly's own settings: who reads what's pasted in public, with which model and whose instructions; and
+    the name and title a Show page made from here carries."""
+    from conversations.models import Mood, ThinkingEntity
+    from conversations.services import settings as knobs
+    error = ''
+    if request.method == 'POST':
+        values = {key: (request.POST.get(key) or '').strip()[:300] for key in prefs.PREFS}
+        try:
+            if values['reader_model']:
+                knobs.clean('model', values['reader_model'])
+            if values['reader_effort']:
+                knobs.clean('mention_effort', values['reader_effort'].lower())
+            if values['reader_cap']:
+                float(values['reader_cap'])
+            who, where = values['reader'] or prefs.PREFS['reader'][0], values['reader_mood'].lstrip('#')
+            values['reader_mood'] = where
+            if not ThinkingEntity.objects.filter(name=who.lower(), is_biological_human=False).exists():
+                raise knobs.Invalid(f"'{who}' isn't an emergent here.")
+            values['reader'] = values['reader'].lower()
+            if where and Mood.by_slug(where) is None:
+                raise knobs.Invalid(f"There's no Mood '{where}'.")
+        except knobs.Invalid as e:
+            error = str(e)
+        except ValueError:
+            error = f"The cap, '{values['reader_cap']}', isn't a number of dollars."
+        if not error:
+            for key, value in values.items():
+                prefs.put(key, value, by=request.whirly_reader)
+            return redirect('whirly:settings')
+    shown = prefs.everything()
+    if error:                                         # what was typed, to put right
+        shown = [(key, values[key], label, word, default) for key, _, label, word, default in shown]
+    return render(request, 'whirly/settings.html', {
+        'here': 'settings', 'error': error, 'prefs': shown,
+        'reader': request.whirly_reader,
     }, status=400 if error else 200)

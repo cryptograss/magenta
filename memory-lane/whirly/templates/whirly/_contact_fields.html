@@ -13,6 +13,6 @@
 <label for="{{ p }}socials">Other socials</label><textarea id="{{ p }}socials" name="socials" rows="2" placeholder="TikTok, Facebook, Bluesky, YouTube… one link a line">{{ c.socials|default:'' }}</textarea>
 <label>Tags</label>
 <div class="tags">{% for t in tags %}<label class="tag"><input type="checkbox" name="tags" value="{{ t.name }}"{% if t.name in chosen %} checked{% endif %}> {{ t.name }}</label>{% endfor %}
-  <input type="text" name="new_tags" placeholder="new tags, comma-separated" style="width:auto; flex:1; min-width:12em"></div>
+  <input type="text" name="new_tags" value="{{ c.new_tags|default:'' }}" placeholder="new tags, comma-separated" style="width:auto; flex:1; min-width:12em"></div>
 <label for="{{ p }}how">How we know them</label><input type="text" id="{{ p }}how" name="how_we_know_them" value="{{ c.how_we_know_them|default:'' }}">
 <label for="{{ p }}notes">Notes</label><textarea id="{{ p }}notes" name="notes">{{ c.notes|default:'' }}</textarea>

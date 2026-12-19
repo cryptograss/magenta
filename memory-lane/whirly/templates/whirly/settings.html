@@ -1,0 +1,21 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Settings{% endblock %}
+{% block style %}
+  form.box { max-width: 720px; }
+  .word { font-size: 12px; color: var(--muted); margin: 2px 0 8px; }
+  .err { color: var(--err); font-weight: 600; }
+{% endblock %}
+{% block main %}
+<h1>Settings</h1>
+<p class="lede">Whirly's own. Anyone who may open Whirly may change them.</p>
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
+<form class="box" method="post">{% csrf_token %}
+  {% for key, value, label, word, default in prefs %}
+    {% if key == 'reader' %}<h2 style="margin-top:0">Reading in public</h2>{% elif key == 'artists' %}<h2>Show pages</h2>{% endif %}
+    <label for="s-{{ key }}">{{ label }}</label>
+    <input type="text" id="s-{{ key }}" name="{{ key }}" value="{{ value }}" placeholder="{{ default|default:'(blank)' }}">
+    <p class="word">{{ word }}</p>
+  {% endfor %}
+  <p style="margin-bottom:0"><button type="submit">Save</button></p>
+</form>
+{% endblock %}

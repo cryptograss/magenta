@@ -84,7 +84,7 @@ class ContactsTest(TestCase):
 
     def test_read_plainly_without_a_key(self):
         with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': ''}):
-            r = self.client.post('/whirly/contacts/', {'form': 'read', 'pasted': PASTED})
+            r = self.client.post('/whirly/', {'pasted': PASTED}, follow=True)
         page = r.content.decode()
         self.assertIn('Read plainly', page)
         self.assertIn('value="jo@example.org"', page)
@@ -93,35 +93,38 @@ class ContactsTest(TestCase):
         self.assertFalse(Contact.objects.exists())          # nothing saved until a person saves it
 
     def test_a_refusal_falls_back(self):
-        patch, _ = answer({'name': 'Jo Sample'}, stop='refusal')
+        patch, _ = answer({'contacts': [{'name': 'Someone Else'}], 'shows': []}, stop='refusal')
         with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'sample-key'}), patch:
-            fields, how = reading.read(PASTED, [])
-        self.assertEqual((fields['name'], how), ('Jo Sample', 'plain'))
+            found, how = reading.read(PASTED, [])
+        self.assertEqual((found[0]['kind'], found[0]['name'], how), ('contact', 'Jo Sample', 'plain'))
 
     def test_read_by_the_model(self):
-        found = {'name': 'Jo Sample', 'role': 'DJ', 'organization': 'WSMP 88.1 FM', 'email': 'jo@example.org',
-                 'phone': '(555) 010-0199', 'website': 'wsmp.example.org/sunday', 'tags': ['radio-dj', 'admin'],
-                 'notes': 'Sunday Sample Hour', 'extra': 'ignored'}
+        found = {'contacts': [{'name': 'Jo Sample', 'role': 'DJ', 'organization': 'WSMP 88.1 FM',
+                               'email': 'jo@example.org', 'phone': '(555) 010-0199', 'website': 'wsmp.example.org/sunday',
+                               'tags': ['radio-dj', 'admin'], 'notes': 'Sunday Sample Hour', 'extra': 'ignored'}],
+                 'shows': []}
         patch, client = answer(found)
         with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'sample-key'}), patch:
-            r = self.client.post('/whirly/contacts/', {'form': 'read', 'pasted': PASTED})
+            r = self.client.post('/whirly/', {'pasted': PASTED, 'how': 'private'}, follow=True)
         sent = client.messages.create.call_args.kwargs
         self.assertEqual(sent['model'], 'claude-haiku-5-5')
         self.assertIn('radio-dj', sent['system'])
         self.assertEqual(sent['messages'], [{'role': 'user', 'content': PASTED}])
-        self.assertEqual(sent['output_config']['format']['schema']['required'], reading.FIELDS)
+        schema = sent['output_config']['format']['schema']
+        self.assertEqual(schema['properties']['contacts']['items']['required'], reading.FIELDS)
+        self.assertEqual(schema['properties']['shows']['items']['required'], reading.SHOW_FIELDS)
         page = r.content.decode()
-        self.assertIn('Read by the model', page)
+        self.assertIn('by the small model', page)
         self.assertIn('value="radio-dj" checked', page)
-        self.assertNotIn('admin', page.split('id="add"')[1].split('</form>')[0])   # only known tags
+        self.assertNotIn('admin', page.split('id="p-0"')[1].split('</form>')[0])   # only known tags
         self.assertIn('value="https://wsmp.example.org/sunday"', page)
         self.assertFalse(Contact.objects.exists())
 
     def test_model_failure_falls_back(self):
         with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'sample-key'}), \
                 mock.patch('whirly.reading._client', side_effect=reading.anthropic.APIConnectionError(request=mock.Mock())):
-            fields, how = reading.read(PASTED, ['radio-dj'])
-        self.assertEqual((how, fields['email']), ('plain', 'jo@example.org'))
+            found, how = reading.read(PASTED, ['radio-dj'])
+        self.assertEqual((how, found[0]['email']), ('plain', 'jo@example.org'))
 
 
 class SocialsTest(TestCase):
@@ -167,10 +170,10 @@ class SocialsTest(TestCase):
         self.assertEqual(reading.plainly('Jo Sample\nfind her on instagram as jo')['instagram'], '')
 
     def test_read_by_the_model(self):
-        found = {'name': 'Jo Sample', 'website': 'https://instagram.com/jo.sample',
-                 'socials': 'https://tiktok.com/@josample\nnot a link'}
+        found = {'contacts': [{'name': 'Jo Sample', 'website': 'https://instagram.com/jo.sample',
+                               'socials': 'https://tiktok.com/@josample\nnot a link'}], 'shows': []}
         with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'sample-key'}), answer(found)[0]:
-            fields, how = reading.read('Jo Sample', [])
+            (fields,), how = reading.read('Jo Sample', [])
         self.assertEqual((fields['instagram'], fields['website'], fields['socials']),
                          ('jo.sample', '', 'https://tiktok.com/@josample'))
 
@@ -203,7 +206,7 @@ class MediaTest(TestCase):
         self.assertIn('WSMP: Sunday Sample Hour', self.client.get('/whirly/media/?kind=radio').content.decode())
         self.assertNotIn('WSMP: Sunday Sample Hour', self.client.get('/whirly/media/?kind=podcast').content.decode())
         # on the calendar, the day it airs
-        cal_page = self.client.get('/whirly/').content.decode()
+        cal_page = self.client.get('/whirly/calendar/').content.decode()
         self.assertIn('WSMP: Sunday Sample Hour', cal_page)
         self.assertIn('radio play, booked', cal_page)
         # and on the contact's page
@@ -224,7 +227,7 @@ class MediaTest(TestCase):
         self.assertIn('sent to 2', page)
         self.assertNotIn('name="to" value="%d"' % self.jo.pk, page)     # not offered again
         # a pitch isn't on the calendar
-        self.assertNotIn('Sample Record Out Now', self.client.get('/whirly/').content.decode())
+        self.assertNotIn('Sample Record Out Now', self.client.get('/whirly/calendar/').content.decode())
 
     def test_private(self):
         anyone = Client()

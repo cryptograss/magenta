@@ -28,7 +28,7 @@
   a:hover { text-decoration: underline; }
   .box { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 10px 12px; }
   label { display: block; font-size: 12px; color: var(--muted); margin: 6px 0 2px; }
-  input[type=text], input[type=url], input[type=date], input[type=search], select, textarea {
+  input[type=text], input[type=url], input[type=date], input[type=time], input[type=search], select, textarea {
     font: inherit; font-size: 13px; padding: 5px 8px; width: 100%; border: 1px solid var(--line);
     border-radius: 6px; background: var(--bg); color: var(--ink); }
   textarea { min-height: 4.5em; resize: vertical; }
@@ -46,11 +46,12 @@
   .private { font-size: 12px; color: var(--muted); border-left: 3px solid var(--accent); padding-left: 8px; margin: 0 0 14px; }
   {% block style %}{% endblock %}
 </style>
+{% block head %}{% endblock %}
 </head>
 <body>
 <header>
 {% block header %}
-  <a class="brand" href="{% url 'whirly:calendar' %}">🌀 Whirly</a>
+  <a class="brand" href="{% url 'whirly:front' %}">🌀 Whirly</a>
   <nav>
     <a href="{% url 'whirly:calendar' %}"{% if here == 'calendar' %} aria-current="page"{% endif %}>Calendar</a>
     <a href="{% url 'whirly:board' %}"{% if here == 'board' %} aria-current="page"{% endif %}>Shows</a>
@@ -61,6 +62,7 @@
     <a href="{% url 'whirly:epks' %}"{% if here == 'epks' %} aria-current="page"{% endif %}>EPKs</a>
     <a href="{% url 'whirly:mail' %}"{% if here == 'mail' %} aria-current="page"{% endif %}>Mail</a>
     <a href="{% url 'whirly:people' %}"{% if here == 'people' %} aria-current="page"{% endif %}>Who's in</a>
+    <a href="{% url 'whirly:settings' %}"{% if here == 'settings' %} aria-current="page"{% endif %}>Settings</a>
     <a href="{% url 'whirly:public' %}">Public page ↗</a>
   </nav>
   {% if reader %}<span class="who">{{ reader }}</span>{% endif %}

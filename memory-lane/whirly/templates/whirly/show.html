@@ -13,7 +13,7 @@
 {% block main %}
 <p class="muted"><a href="{% url 'whirly:calendar' %}">← Calendar</a> · <a href="{% url 'whirly:board' %}">Shows</a></p>
 <h1>{% if show.venue %}{{ show.venue.name }}{% else %}{{ show.scene.name }}{% endif %}
-  <span class="pill {{ show.status }}">{{ show.get_status_display }}</span>{% if show.show_type %} <span class="pill">{{ show.get_show_type_display|lower }}</span>{% endif %}{% if show.production %} <span class="pill">{{ show.production }}</span>{% endif %}</h1>
+  <span class="pill {{ show.status }}">{{ show.get_status_display }}</span>{% if show.show_type %} <span class="pill">{{ show.get_show_type_display|lower }}</span>{% endif %}{% if show.production %} <span class="pill">{{ show.production }}</span>{% endif %}{% for m in show.merch %} <span class="pill">{{ m }}</span>{% endfor %}</h1>
 <p class="lede">
   {% if show.scene %}{{ show.scene.name }}{% if show.scene.wiki_title %} (<a href="https://pickipedia.xyz/wiki/{{ show.scene.wiki_title|urlencode }}">PickiPedia</a>){% endif %}{% endif %}
   {% if show.venue.where %} · {{ show.venue.where }}{% endif %}
@@ -22,6 +22,16 @@
   {% if show.wiki_show_title %} · <a href="https://pickipedia.xyz/wiki/{{ show.wiki_show_title|urlencode }}">its Show page</a>{% endif %}
 </p>
 
+{% if error %}<p style="color:var(--err); font-weight:600">{{ error }}</p>{% endif %}
+{% if show.confirmed %}
+<form class="box moves" method="post" style="margin-bottom:10px">
+  {% csrf_token %}<input type="hidden" name="form" value="wiki_page">
+  <span class="muted">Its Show page on PickiPedia:</span>
+  {% if show.wiki_show_title %}<a href="{{ show.show_url }}">{{ show.wiki_show_title }}</a>{% else %}none yet{% endif %}
+  <button type="submit"{% if not can_write_page or not show.date or not show.venue %} disabled{% endif %}>{% if show.wiki_show_title %}Bring it up to date{% else %}Make its Show page{% endif %}</button>
+  <span class="muted" style="font-size:12px">{% if not can_write_page %}magenta's wiki bot isn't set up here.{% elif not show.date %}It needs its date first.{% elif not show.venue %}It needs a venue first.{% else %}The venue, date, doors and show time go up, and the block it starts at. Nothing private does.{% endif %}</span>
+</form>
+{% endif %}
 <form class="box moves" method="post">
   {% csrf_token %}<input type="hidden" name="form" value="move">
   <span class="muted">Move it:</span>
@@ -69,8 +79,19 @@
         <div><label for="d-window">or a window, in words</label><input type="text" id="d-window" name="date_note" value="{{ show.date_note }}"></div>
       </div>
       {% include "whirly/_show_kind.html" with p="d-" %}
-      <label for="d-maybe">Possible dates, until it's settled: a range or several (they show on the calendar)</label>
-      <input type="text" id="d-maybe" name="maybe_dates" value="{{ show.maybe_text }}" placeholder="2027-03-12 to 2027-03-14, 2027-03-20">
+      <div class="row3">
+        <div><label for="d-doors">Doors</label><input type="time" id="d-doors" name="doors_time" value="{{ show.doors_time|time:'H:i' }}"></div>
+        <div><label for="d-start">Show time</label><input type="time" id="d-start" name="show_time" value="{{ show.show_time|time:'H:i' }}"></div>
+        <div><label for="d-zone">On whose clock</label><input type="text" id="d-zone" name="time_zone" value="{{ show.time_zone }}" placeholder="{{ band_zone }}" list="zones">
+          <datalist id="zones"><option value="America/New_York"><option value="America/Chicago"><option value="America/Denver"><option value="America/Los_Angeles"><option value="Europe/Prague"><option value="Europe/London"></datalist></div>
+      </div>
+      <label style="margin-top:8px">Merch we'll mint and sell there</label>
+      <div style="display:flex; gap:16px; font-size:13px">
+        <label style="display:inline-flex; gap:5px; align-items:center; margin:0; color:var(--ink); font-size:13px"><input type="checkbox" name="ticket_stubs"{% if show.ticket_stubs %} checked{% endif %}> ticket stubs</label>
+        <label style="display:inline-flex; gap:5px; align-items:center; margin:0; color:var(--ink); font-size:13px"><input type="checkbox" name="set_stones"{% if show.set_stones %} checked{% endif %}> set stones</label>
+      </div>
+      {% if not show.confirmed %}<label for="d-maybe">Possible dates, until it's settled: a range or several (they show on the calendar)</label>
+      <input type="text" id="d-maybe" name="maybe_dates" value="{{ show.maybe_text }}" placeholder="2027-03-12 to 2027-03-14, 2027-03-20">{% endif %}
       <label for="d-contact">With</label>
       <select id="d-contact" name="contact"><option value="">nobody yet</option>
         {% for c in contacts %}<option value="{{ c.pk }}"{% if c.pk == show.contact_id %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>

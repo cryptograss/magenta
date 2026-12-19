@@ -1,0 +1,64 @@
+{% extends "whirly/_base.html" %}
+{% block title %}What was read{% endblock %}
+{% block style %}
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  label.tag { display: inline-flex; gap: 4px; align-items: center; margin: 0; color: var(--ink); font-size: 13px; }
+  .pasted { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; max-height: 16em; overflow: auto; margin: 8px 0 0; }
+  .proposal { margin-top: 12px; max-width: 860px; }
+  .proposal h2 { margin-top: 0; }
+  .proposal.done { opacity: .7; }
+  .err { color: var(--err); font-weight: 600; }
+  .foot { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; }
+  .note { border-left: 3px solid var(--accent); padding-left: 10px; margin: 12px 0; max-width: 860px; white-space: pre-wrap; }
+{% endblock %}
+{% block head %}{% if waiting %}<meta http-equiv="refresh" content="15">{% endif %}{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:front' %}">← Whirly</a></p>
+<h1>What was read <span class="pill">{% if item.public %}public{% else %}private{% endif %}</span></h1>
+<p class="lede">Pasted by {{ item.by|default:"someone" }}, {{ item.created_at|date:"j M Y, H:i" }}.
+  {% if item.state == 'read' %}Read {% if item.how == 'model' %}by the small model{% else %}plainly: an email, a phone number, a website and the first line as a name{% endif %}.
+  {% elif item.state == 'asked' %}{{ item.how }} is reading it in <a href="/moods/{{ item.mood }}">#{{ item.mood }}</a>. This page looks again every 15 seconds.
+  {% elif item.state == 'answered' %}Read by {{ item.how }} in <a href="/moods/{{ item.mood }}{% if item.line %}#m-{{ item.line }}{% endif %}">#{{ item.mood }}</a>, {{ item.answered_at|date:"j M, H:i" }}.
+  {% else %}<span class="err">It wasn't read in public: {{ item.note }}.</span> What you pasted is kept below; paste it again once that's put right, or read it in private.{% endif %}</p>
+
+<details class="box" style="max-width:860px"{% if not proposals %} open{% endif %}><summary>What was pasted</summary><div class="pasted">{{ item.text }}</div></details>
+{% if item.note and item.state == 'answered' %}<div class="note"><span class="muted">{{ item.how }} says:</span> {{ item.note }}</div>{% endif %}
+
+{% for n, p in proposals %}
+  {% if p.saved %}
+    <div class="box proposal done">✓ Saved: {% if p.saved.kind == 'contact' %}<a href="{% url 'whirly:contact' p.saved.pk %}">{{ p.saved.name }}</a>, a contact{% else %}<a href="{% url 'whirly:show' p.saved.pk %}">{{ p.saved.name }}</a>, a wanted show{% endif %}.</div>
+  {% elif p.dropped %}
+    <div class="box proposal done muted">Dropped: {% if p.kind == 'contact' %}{{ p.name }}{% else %}{{ p.venue|default:p.scene }}{% endif %}.</div>
+  {% elif p.kind == 'contact' %}
+    <form class="box proposal" method="post" id="p-{{ n }}">{% csrf_token %}<input type="hidden" name="n" value="{{ n }}">
+      <h2>A contact: look it over, then save</h2>
+      {% if error and error_at == n %}<p class="err">{{ error }}</p>{% endif %}
+      {% with pre=n|stringformat:"s" %}{% include "whirly/_contact_fields.html" with c=p chosen=p.tags p="c"|add:pre|add:"-" %}{% endwith %}
+      <div class="foot"><button type="submit" name="form" value="contact">Save the contact</button>
+        <button type="submit" name="form" value="drop" class="quiet" formnovalidate>Drop it</button></div>
+    </form>
+  {% elif p.kind == 'show' %}
+    <form class="box proposal" method="post" id="p-{{ n }}">{% csrf_token %}<input type="hidden" name="n" value="{{ n }}">
+      <h2>A gig worth wanting: look it over, then save</h2>
+      {% if error and error_at == n %}<p class="err">{{ error }}</p>{% endif %}
+      <div class="row">
+        <div><label for="s{{ n }}-venue">Venue, festival or event</label><input type="text" id="s{{ n }}-venue" name="venue" value="{{ p.venue }}"></div>
+        <div><label for="s{{ n }}-scene">Scene</label><input type="text" id="s{{ n }}-scene" name="scene" value="{{ p.scene }}" placeholder="Nashville, Tampa Bay…"></div>
+        <div><label for="s{{ n }}-type">Type</label><select id="s{{ n }}-type" name="show_type"><option value="">not said</option>
+          {% for value, label in types %}<option value="{{ value }}"{% if p.show_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+        <div><label for="s{{ n }}-date">Date, if there is one</label><input type="date" id="s{{ n }}-date" name="date" value="{{ p.date }}"></div>
+      </div>
+      <label for="s{{ n }}-window">or a window, in words</label><input type="text" id="s{{ n }}-window" name="date_note" value="{{ p.date_note }}">
+      <label for="s{{ n }}-notes">Notes</label><textarea id="s{{ n }}-notes" name="notes">{{ p.notes }}</textarea>
+      <div class="foot"><button type="submit" name="form" value="show">Save it as wanted</button>
+        <button type="submit" name="form" value="drop" class="quiet" formnovalidate>Drop it</button></div>
+    </form>
+  {% endif %}
+{% empty %}
+  {% if item.state == 'read' or item.state == 'answered' %}<p class="muted" style="margin-top:12px">Nothing was read out of it: no contact, no gig.</p>{% endif %}
+{% endfor %}
+
+<form method="post" style="margin-top:22px" onsubmit="return confirm('Forget what was pasted, and what was read from it? Anything already saved stays.')">{% csrf_token %}
+  <button type="submit" name="form" value="forget" class="quiet">Forget this</button></form>
+{% endblock %}
