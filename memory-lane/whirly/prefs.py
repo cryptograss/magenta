@@ -7,7 +7,7 @@ from .models import Pref
 PREFS = {
     'reader': ('magent', 'Who reads what is pasted in public',
                'An emergent, by name. It is woken in the Mood below, as a task of its own.'),
-    'reader_mood': ('booking-and-shows', 'The Mood it reads in',
+    'reader_mood': ('jams-and-events', 'The Mood it reads in',
                     'What is pasted in public, and what the emergent makes of it, are on the record there.'),
     'reader_model': ('', 'The model it reads with',
                      "As a Mood's model setting is named: opus, sonnet, fable, haiku, or vendor/model. Blank: "

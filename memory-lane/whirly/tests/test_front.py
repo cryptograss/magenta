@@ -147,7 +147,7 @@ class PublicReadingTest(Base):
         super().setUp()
         self.magent = ThinkingEntity.objects.get_or_create(name='magent', defaults={'is_biological_human': False})[0]
         self.blu = ThinkingEntity.objects.get_or_create(name='blu', defaults={'is_biological_human': False})[0]
-        self.mood = Mood.objects.create(slug='booking-and-shows', title='Booking and Shows')
+        self.mood = Mood.objects.create(slug='jams-and-events', title='jams-and-events')
         self.pages = {'Instructions:Whirly': [(90, 'Magent', 'a proposed change'), (88, 'JMyles', INSTRUCTIONS)]}
 
     def paste(self, **settings):
@@ -163,7 +163,7 @@ class PublicReadingTest(Base):
     def test_it_is_asked_of_the_emergent_in_the_mood_as_a_task(self):
         page = self.paste(reader_model='fable', reader_effort='high').content.decode()
         item = Intake.objects.get()
-        self.assertEqual((item.public, item.state, item.how, item.mood), (True, Intake.ASKED, 'magent', 'booking-and-shows'))
+        self.assertEqual((item.public, item.state, item.how, item.mood), (True, Intake.ASKED, 'magent', 'jams-and-events'))
         self.assertIn('magent is reading it', page)
         self.assertIn('http-equiv="refresh"', page)
         line = Message.objects.get(source_file=tasks.SOURCE)
@@ -176,7 +176,7 @@ class PublicReadingTest(Base):
         self.assertIn(f'"intake": {item.pk}', c['text'])
         woken = self.client.get('/api/mentions/magent/').json()['mentions']
         self.assertEqual((woken[0]['mood'], woken[0]['turn']['via'], woken[0]['turn']['full_tools'], woken[0]['turn']['model']),
-                         ('booking-and-shows', 'task', True, 'fable'))
+                         ('jams-and-events', 'task', True, 'fable'))
 
     def test_a_wiki_sign_in_wakes_it_look_only(self):
         _, token = mood_auth.enrol_device(self.justin, 'phone', tier='wiki')
@@ -228,7 +228,7 @@ class PublicReadingTest(Base):
         for wrong in ({'reader': 'justin'}, {'reader': 'nobody'}, {'reader_mood': 'no-such-mood'}, {'reader_cap': 'lots'}):
             self.assertEqual(self.client.post('/whirly/settings/', wrong).status_code, 400, wrong)
         self.client.post('/whirly/settings/', {'reader': 'blu', 'reader_model': 'haiku', 'artists': 'The Sample Band',
-                                               'reader_mood': '#booking-and-shows'})
+                                               'reader_mood': '#jams-and-events'})
         self.assertEqual((prefs.get('reader'), prefs.get('reader_model'), prefs.get('artists')), ('blu', 'haiku', 'The Sample Band'))
         self.assertEqual(prefs.get('reader_instructions'), 'Instructions:Whirly')     # left blank: as it is unset
         self.assertIn('value="haiku"', self.client.get('/whirly/settings/').content.decode())
