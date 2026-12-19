@@ -278,6 +278,9 @@ class FakeBot:
             return None
         return {'revid': 7, 'timestamp': '2026-12-19T00:00:00Z', 'slots': {'main': {'content': self.pages[title]}}}
 
+    def starting_with(self, prefix):
+        return sorted(t for t, text in self.pages.items() if t.startswith(prefix) and not text.startswith('#REDIRECT'))
+
     def edit(self, title, text, summary, revision=None, minor=False):
         self.edits.append((title, summary, revision is not None))
         self.pages[title] = text
@@ -341,6 +344,64 @@ class ShowPageTest(Base):
         self.assertIn('{{Ensemble\n|Jo Sample\n|title=The Sample Band\n}}\n\nA fine night.', text)
         self.assertEqual(showpage.write(self.show, 'justin', bot=bot)[0], 'same')
         self.assertEqual(len(bot.edits), 1)
+
+    def page(self, off=0, venue='The Sample Hall'):
+        """A Show page of ours for that night, made by someone else: (its title, its text), its block `off` from Whirly's."""
+        params, _ = showpage.facts(self.show)
+        block = int(params['blockheight']) + off
+        return (f'Show:JustinHolmes-{block}',
+                f'{{{{Show\n|artists=Justin Myles Holmes\n|venue={venue}\n|blockheight={block}\n|date=Sometime\n'
+                '|status=proposed\n|by=Magent\n}}\n\nBooked by voice.\n\n[[Category:Shows]]\n')
+
+    def test_a_page_the_show_has_already_is_found_not_made_twice(self):
+        # Show:JustinHolmes-26985417 (Dee's, 1 Feb 2027) was made a week before Whirly had the show, 140 blocks off.
+        title, text = self.page(off=140)
+        bot = FakeBot({title: text, 'Show:JustinHolmes-25000000': '==Set 0==\n* Shady Grove\n'})
+        self.assertEqual(showpage.write(self.show, 'justin', bot=bot), ('updated', title))
+        self.assertEqual(sorted(bot.pages), ['Show:JustinHolmes-25000000', title])          # no second page
+        self.assertIn(f'|blockheight={title.rsplit("-", 1)[1]}\n', bot.pages[title])         # its block stays
+        self.assertIn('|doors_time=7:00 PM\n|status=proposed\n|by=Magent\n}}\n\nBooked by voice.', bot.pages[title])
+        self.show.refresh_from_db()
+        self.assertEqual(self.show.wiki_show_title, title)
+
+    def test_a_page_that_night_at_another_place_is_a_persons_to_settle(self):
+        title, text = self.page(off=-900, venue="[[The Other Room]]")
+        bot = FakeBot({title: text})
+        with self.assertRaises(showpage.ShowPageError) as raised:
+            showpage.write(self.show, 'justin', bot=bot)
+        self.assertIn(f'{title} is that night already, at [[The Other Room]]', str(raised.exception))
+        self.assertEqual(bot.edits, [])
+        other, more = self.page(off=600)
+        bot = FakeBot({title: text.replace('[[The Other Room]]', 'the_sample  hall'), other: more})
+        with self.assertRaises(showpage.ShowPageError) as raised:
+            showpage.write(self.show, 'justin', bot=bot)
+        self.assertIn('there are 2 Show pages that night already', str(raised.exception))
+        self.assertEqual(bot.edits, [])
+        self.show.wiki_show_title = other                                       # a person said which
+        self.assertEqual(showpage.write(self.show, 'justin', bot=bot), ('updated', other))
+        self.assertEqual([e[0] for e in bot.edits], [other])
+
+    def test_a_venue_named_as_a_link_is_the_same_place(self):
+        title, text = self.page(venue='[[The_Sample Hall|the Hall]]')
+        bot = FakeBot({title: text})
+        self.assertEqual(showpage.write(self.show, 'justin', bot=bot), ('updated', title))
+
+    def test_a_page_a_day_off_is_another_night(self):
+        title, text = self.page(off=7200)
+        bot = FakeBot({title: text})
+        outcome, made = showpage.write(self.show, 'justin', bot=bot)
+        self.assertEqual(outcome, 'made')
+        self.assertNotEqual(made, title)
+
+    def test_a_redirect_is_followed_not_written_over(self):
+        # Show:JustinHolmes-25247741 redirects to -25254342: the page moved to the block the show began at.
+        title, text = self.page(off=7000)
+        bot = FakeBot({'Show:JustinHolmes-1': f'#REDIRECT [[{title}]]', title: text})
+        self.show.wiki_show_title = 'Show:JustinHolmes-1'
+        self.assertEqual(showpage.write(self.show, 'justin', bot=bot), ('updated', title))
+        self.assertEqual(bot.pages['Show:JustinHolmes-1'], f'#REDIRECT [[{title}]]')
+        self.show.refresh_from_db()
+        self.assertEqual(self.show.wiki_show_title, title)
 
     def test_the_block_stays_unless_the_show_moved(self):
         params, _ = showpage.facts(self.show)

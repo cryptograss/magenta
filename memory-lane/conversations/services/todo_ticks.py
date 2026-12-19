@@ -128,6 +128,14 @@ class Bot:
                              timeout=10).json()['query']['pages'][0]
         return None if page.get('missing') else page['revisions'][0]
 
+    def starting_with(self, prefix):
+        """The titles of the pages (main namespace) whose titles begin with `prefix`, redirects left out; the
+        first 500."""
+        found = self.http.get(self.api, params={'action': 'query', 'list': 'allpages', 'apprefix': prefix,
+                                                'apnamespace': 0, 'apfilterredir': 'nonredirects', 'aplimit': 500,
+                                                'formatversion': 2, 'format': 'json'}, timeout=10).json()
+        return [page['title'] for page in found['query']['allpages']]
+
     def edit(self, title, text, summary, revision=None, minor=False):
         """Save `text` as the page, flagged a bot's: the API's answer. `revision` (as read()
         gave it) makes a change since then a conflict; without one, the page must be new."""
