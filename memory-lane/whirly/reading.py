@@ -173,23 +173,60 @@ def proposals(found, tags, new_tags=False):
     return out
 
 
+CARD_EDGE = 1600            # pixels on the long side: enough for a card's small print, well under the API's limit
+MAX_PHOTO = 30 * 1024 * 1024
+CARD_WORDS = ("This is a photo of a business card, a flyer, a poster or a sign that the musician took on their phone. "
+              "Read what is printed on it, and make the cards from that.")
+
+
+def card_jpeg(data):
+    """A photo, as the model is sent it: upright, CARD_EDGE at most, JPEG, with nothing of the photo's own (where
+    it was taken, the phone, the time) carried over. HEIC from an iPhone too. None if it isn't a picture."""
+    import io
+
+    from PIL import Image, ImageOps
+    try:
+        import pillow_heif
+        pillow_heif.register_heif_opener()
+    except ImportError:
+        pass
+    try:
+        with Image.open(io.BytesIO(data)) as opened:
+            picture = ImageOps.exif_transpose(opened)
+            if picture.mode not in ('RGB', 'L'):
+                picture = picture.convert('RGB')
+            picture.thumbnail((CARD_EDGE, CARD_EDGE))
+            out = io.BytesIO()
+            picture.save(out, 'JPEG', quality=85)
+            return out.getvalue()
+    except Exception:  # noqa: BLE001 -- not a picture, or one Pillow can't open
+        return None
+
+
 def _plain_proposals(text):
     card = plainly(text)
     return [{'kind': 'contact', **card}] if (card['name'] or card['email']) else []
 
 
-def read(text, tags):
+def read(text, tags, photo=None):
     """(proposals, how): the contacts and wanted shows read from the text ([{'kind', ...fields}]), and 'model' or
-    'plain' for how they were read. `tags` are the tag names the model may choose from."""
+    'plain' for how they were read. `tags` are the tag names the model may choose from. `photo`: JPEG bytes
+    (card_jpeg) of a business card or a flyer, read with the text; only the model can read one."""
+    import base64
     text = (text or '')[:MAX_CHARS]
     if not key():
         return _plain_proposals(text), 'plain'
+    content = text
+    if photo:
+        content = [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg',
+                                                'data': base64.b64encode(photo).decode()}},
+                   {'type': 'text', 'text': CARD_WORDS + (('\n\nWhat the musician typed with it:\n' + text) if text.strip() else '')}]
     try:
         response = _client().messages.create(
             model=MODEL,
             max_tokens=8000,
             system=SYSTEM.format(tags=', '.join(tags) or '(none)'),
-            messages=[{'role': 'user', 'content': text}],
+            messages=[{'role': 'user', 'content': content}],
             output_config={'effort': 'low', 'format': {'type': 'json_schema', 'schema': SCHEMA}},
         )
         if response.stop_reason != 'end_turn':

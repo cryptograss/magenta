@@ -881,9 +881,27 @@ def front(request):
     error, pasted, public = '', '', False
     if request.method == 'POST':
         pasted, public = _shown(request.POST.get('pasted')), request.POST.get('how') == 'public'
-        if not pasted:
+        card = request.FILES.get('card')
+        if card is not None:
+            # A business card, scanned on a phone (Justin, 19 Dec 2026): read in private, always, since a card is
+            # a person's details handed over in person. The photo is read and let go: it isn't kept.
+            photo = reading.card_jpeg(card.read(reading.MAX_PHOTO + 1)) if card.size <= reading.MAX_PHOTO else None
+            if photo is None:
+                error = "That photo couldn't be read: is it a picture, under 30 MB?"
+            elif not reading.key():
+                error = "Reading a photo needs the model, and Whirly has no model key yet."
+            else:
+                item = Intake.objects.create(text=pasted or '(a photo of a card)', public=False,
+                                             by=request.whirly_reader)
+                item.proposals, item.how = reading.read(pasted, list(Tag.objects.values_list('name', flat=True)), photo)
+                if item.how == 'plain':
+                    item.note = "The model couldn't read the photo just now; try again, or type what's on it."
+                item.save()
+                return redirect('whirly:intake', pk=item.pk)
+            public = False
+        elif not pasted:
             return redirect('whirly:front')
-        if public and len(pasted) > intakes.MAX_PUBLIC:
+        elif public and len(pasted) > intakes.MAX_PUBLIC:
             error = (f"That's {len(pasted):,} characters; a public reading takes {intakes.MAX_PUBLIC:,} at most. "
                      "Cut it down, or read it in private.")
         else:
