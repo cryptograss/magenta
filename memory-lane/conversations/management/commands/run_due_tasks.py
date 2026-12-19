@@ -3,7 +3,7 @@
 from django.core.management.base import BaseCommand
 
 from conversations.models import ThinkingEntity
-from conversations.services import alarms, ramp_conflicts, tasks
+from conversations.services import alarms, ramp_conflicts, scene_tips, tasks
 
 
 class Command(BaseCommand):
@@ -22,3 +22,7 @@ class Command(BaseCommand):
         for ref, what in ramp_conflicts.due():
             said = what if isinstance(what, str) else f"{what.content['state']} in {what.mood_slug}"
             self.stdout.write(f"conflict {ref}: {said}")
+        # A tip left on a scene's page wakes blu to read it, once a day per tip (services/scene_tips.py).
+        for tips, what in scene_tips.due():
+            said = what if isinstance(what, str) else f"{what.content['state']} in {what.mood_slug}"
+            self.stdout.write(f"scene tips {', '.join(tips) or '-'}: {said}")
