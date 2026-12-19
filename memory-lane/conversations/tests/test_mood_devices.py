@@ -516,6 +516,38 @@ class WikiFeedTest(TestCase):
         self.assertNotIn('<video', events[1]['html'])  # not in the release list yet: a link until it is
         self.assertEqual(self.client.get('/api/moods/').json()['moods'][0]['message_count'], 0)  # lines, not words
 
+    def test_a_record_is_one_line_not_one_for_each_of_its_pages(self):
+        # Justin, 19 Dec 2026: Vowel Sounds made 21 lines in #general, the record, its ten tracks and each track's
+        # /Metadata page ("we don't want that"). The record's line stays; its tracks and every page under a release
+        # say nothing; a track delivered on its own still has its line.
+        from datetime import datetime, timezone
+        from conversations.services import wiki_feed
+        record, lone = 'Qm' + 'r' * 44, 'Qm' + 's' * 44
+        tracks = ['Qm' + chr(ord('a') + n) * 44 for n in range(10)]
+        yaml_of = {f'Release:{record}': "title: Vowel Sounds\nrelease_type: record\n",
+                   f'Release:{lone}': "title: A single\nrelease_type: track\n"}
+        titles = [f'Release:{record}']
+        for n, cid in enumerate(tracks):
+            yaml_of[f'Release:{cid}'] = f"title: Song {n}\nrelease_type: track\nparent_release: {record}\n"
+            titles += [f'Release:{cid}', f'Release:{cid}/Metadata']
+        titles += ['Release:Archive.org/SGP2025-05-18.flac16/t-11', f'Release:{lone}']
+        now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        listed = [{'type': 'new', 'ns': 3004, 'title': t, 'rcid': 100 + n, 'user': 'Blue Railroad Imports',
+                   'timestamp': now} for n, t in enumerate(titles)][::-1]
+        asked = []
+
+        def get(url, params=None, **kwargs):
+            if url.endswith('/index.php'):
+                asked.append(params['title'])
+                return mock.Mock(text=yaml_of[params['title']])
+            self.assertEqual(params['rclimit'], wiki_feed.RELEASE_LIMIT)  # the record's page is in the look
+            return mock.Mock(json=lambda: {'query': {'recentchanges': listed}})
+
+        self.assertEqual(wiki_feed.refresh_releases(mock.Mock(get=mock.Mock(side_effect=get))), 2)
+        events = self.client.get('/api/moods/general/turns/').json()['events']
+        self.assertEqual([(e['title'], e['cid']) for e in events], [('Vowel Sounds', record), ('A single', lone)])
+        self.assertFalse([t for t in asked if '/' in t.partition(':')[2]])  # what's under a release isn't even read
+
     def test_a_redeploy_line_links_its_server(self):
         from conversations.services import servers
         servers.record_deploy('delivery-kid', 'finished', by='jmyles')

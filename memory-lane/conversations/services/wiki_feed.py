@@ -17,6 +17,16 @@ Release: page is made by a bot (Blue Railroad Imports) once delivery-kid has
 pinned it, and each one is news -- "until such time as it gets too loud"
 (Justin, 2026-10-09). It gets a line of its own, with its player.
 
+It got too loud on 19 Dec: Vowel Sounds, archived from Bandcamp, made 21 lines in
+#general -- the record, its ten tracks, and each track's /Metadata page (Justin:
+"Every time we discover a new record, it seems like it's going to scroll 2.5ish
+pages of #general. So we don't want that."). A record is one line now. A track
+of a record (its page names a parent_release) says nothing of its own, and
+neither does a page whose title has a '/' after Release: -- a release's
+/Metadata, or an archive.org recording's page, which names no cid to play
+(blu's ask), as Tidings' release_scan already leaves them out. A track
+delivered on its own still has its line.
+
 A picture uploaded to the wiki is a change too, though the wiki logs it rather than editing a page (Justin,
 27 Oct: Aunt Rhonda's upload never showed): its line has a small thumbnail of it.
 """
@@ -36,6 +46,10 @@ RELEASE_FRESH = 3 * 3600  # seconds: on the first look, a release this new is st
 EVERY = 60          # seconds between looks at the wiki
 FIRST_LOOK = 3      # changes taken the first time, before there's anything to go on from
 LIMIT = 25          # changes asked for per look
+# New Release: pages asked for per look. A record comes as one page, then a page and a /Metadata page for each
+# track, about 20 a minute (Vowel Sounds: 21 in 95 seconds): the record's page, the first made and the one shown,
+# must not fall out of a look that the rest fill.
+RELEASE_LIMIT = 200
 THUMB = 120         # px: an uploaded picture's thumbnail, as the wiki makes it
 _TODO = re.compile(r'^(?:VersionControl:Todo/([^/]+)|Cryptograss:Moods/([^/]+)/todo)$', re.I)
 
@@ -161,21 +175,29 @@ def refresh(http=None):
     return added
 
 
+def a_release(title):
+    """Is this the page of a release (Release:<cid>), not one under it (its /Metadata) or an archive.org recording's
+    (Release:Archive.org/<item>/<file>)? A cid has no '/' in it."""
+    head, _, rest = (title or '').partition(':')
+    return head == 'Release' and bool(rest) and '/' not in rest
+
+
 def new_releases(http=None):
-    """Release: pages made lately (by anyone, the bot included), oldest first."""
+    """Release: pages made lately (by anyone, the bot included), oldest first: a release's own page only."""
     import requests
     from conversations.services.mood_view import pickipedia_url
     http = http or requests
     answer = http.get(f'{pickipedia_url()}/api.php', timeout=8, headers={'User-Agent': 'memory-lane (magenta)'},
                       params={'action': 'query', 'list': 'recentchanges', 'rcnamespace': RELEASE_NS, 'rctype': 'new',
-                              'rcprop': 'title|ids|user|timestamp', 'rclimit': LIMIT, 'format': 'json'})
+                              'rcprop': 'title|ids|user|timestamp', 'rclimit': RELEASE_LIMIT, 'format': 'json'})
     found = answer.json()['query']['recentchanges']
-    return [c for c in reversed(found) if (c.get('title') or '').startswith('Release:')]
+    return [c for c in reversed(found) if a_release(c.get('title'))]
 
 
 def release_card(title, http=None):
-    """{'title', 'by', 'kind'} from a Release page's YAML (its uploader's wiki name, without 'wiki:');
-    what can't be read is left out, and the line still says a release was made."""
+    """{'title', 'by', 'kind', 'part'} from a Release page's YAML (its uploader's wiki name, without 'wiki:'; part:
+    the record it's a track of, its parent_release); what can't be read is left out, and the line still says a
+    release was made."""
     import requests
     import yaml
     from conversations.services.mood_view import pickipedia_url
@@ -190,7 +212,7 @@ def release_card(title, http=None):
         return {}
     by = str(data.get('uploaded_by') or '')
     return {'title': str(data.get('title') or '').strip()[:200], 'by': by.removeprefix('wiki:')[:80],
-            'kind': str(data.get('release_type') or '')[:40]}
+            'kind': str(data.get('release_type') or '')[:40], 'part': str(data.get('parent_release') or '')[:100]}
 
 
 def refresh_releases(http=None):
@@ -227,6 +249,8 @@ def refresh_releases(http=None):
             if title not in cards:
                 cards[title] = release_card(title, http)
             card = cards[title]
+            if card.get('kind') == 'track' and card.get('part'):
+                continue  # a track of a record: the record's own line says it
             cid = title.partition(':')[2]
             Message.objects.create(
                 id=uuid.uuid4(), sender=system, mood=mood, source_file=RELEASE_SOURCE,
