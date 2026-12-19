@@ -998,8 +998,9 @@ def settings_page(request):
             if not ThinkingEntity.objects.filter(name=who.lower(), is_biological_human=False).exists():
                 raise knobs.Invalid(f"'{who}' isn't an emergent here.")
             values['reader'] = values['reader'].lower()
-            if where and Mood.by_slug(where) is None:
-                raise knobs.Invalid(f"There's no Mood '{where}'.")
+            parent = where.rsplit('.', 1)[0] if '.' in where else ''
+            if where and Mood.by_slug(where) is None and not (parent and Mood.by_slug(parent)):
+                raise knobs.Invalid(f"There's no Mood '{where}', nor a Mood for it to be a thread of.")
         except knobs.Invalid as e:
             error = str(e)
         except ValueError:

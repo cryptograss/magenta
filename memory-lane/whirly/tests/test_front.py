@@ -163,7 +163,11 @@ class PublicReadingTest(Base):
     def test_it_is_asked_of_the_emergent_in_the_mood_as_a_task(self):
         page = self.paste(reader_model='fable', reader_effort='high').content.decode()
         item = Intake.objects.get()
-        self.assertEqual((item.public, item.state, item.how, item.mood), (True, Intake.ASKED, 'magent', 'jams-and-events'))
+        self.assertEqual((item.public, item.state, item.how, item.mood), (True, Intake.ASKED, 'magent', 'jams-and-events.whirly-ingest'))
+        thread = Mood.objects.get(slug='jams-and-events.whirly-ingest')                                  # opened at the first reading, fresh
+        self.assertEqual((thread.thread_of, thread.forked_at), (self.mood, None))
+        opened = Message.objects.get(mood=self.mood, content__type='thread')
+        self.assertEqual((opened.content['by'], opened.content['to_mood'], opened.content['kind']), ('justin', 'jams-and-events.whirly-ingest', 'fresh'))
         self.assertIn('magent is reading it', page)
         self.assertIn('http-equiv="refresh"', page)
         line = Message.objects.get(source_file=tasks.SOURCE)
@@ -176,7 +180,10 @@ class PublicReadingTest(Base):
         self.assertIn(f'"intake": {item.pk}', c['text'])
         woken = self.client.get('/api/mentions/magent/').json()['mentions']
         self.assertEqual((woken[0]['mood'], woken[0]['turn']['via'], woken[0]['turn']['full_tools'], woken[0]['turn']['model']),
-                         ('jams-and-events', 'task', True, 'fable'))
+                         ('jams-and-events.whirly-ingest', 'task', True, 'fable'))
+        self.paste()                                                          # the second goes to the same thread
+        self.assertEqual(list(Intake.objects.values_list('mood', flat=True)), ['jams-and-events.whirly-ingest', 'jams-and-events.whirly-ingest'])
+        self.assertEqual(Mood.objects.filter(thread_of=self.mood).count(), 1)
 
     def test_a_wiki_sign_in_wakes_it_look_only(self):
         _, token = mood_auth.enrol_device(self.justin, 'phone', tier='wiki')
@@ -184,9 +191,15 @@ class PublicReadingTest(Base):
         self.paste()
         self.assertEqual(Message.objects.get(source_file=tasks.SOURCE).content['tools'], 'look')
 
+    def test_a_mood_named_outright_is_read_in(self):
+        self.paste(reader_mood='jams-and-events')
+        self.assertEqual(Intake.objects.get().mood, 'jams-and-events')
+        self.assertFalse(Mood.objects.filter(thread_of=self.mood).exists())
+
     def test_its_answer_becomes_proposals_once_and_only_its_own(self):
         self.paste()
         item = Intake.objects.get()
+        self.mood = Mood.objects.get(slug='jams-and-events.whirly-ingest')                               # it is asked, and answers, in the thread
         block = '```whirly\n' + json.dumps({'intake': item.pk, **FOUND, 'note': 'Their site lists no phone.'}) + '\n```'
         self.say(self.blu, block)                                             # not who was asked
         self.say(self.magent, block, mood=Mood.objects.create(slug='elsewhere', title='elsewhere'))
@@ -227,6 +240,8 @@ class PublicReadingTest(Base):
         self.assertEqual(prefs.get('reader_model'), '')
         for wrong in ({'reader': 'justin'}, {'reader': 'nobody'}, {'reader_mood': 'no-such-mood'}, {'reader_cap': 'lots'}):
             self.assertEqual(self.client.post('/whirly/settings/', wrong).status_code, 400, wrong)
+        self.assertEqual(self.client.post('/whirly/settings/', {'reader_mood': 'no-such-mood.whirly-ingest'}).status_code, 400)
+        self.assertEqual(self.client.post('/whirly/settings/', {'reader_mood': 'jams-and-events.some-thread'}).status_code, 302)
         self.client.post('/whirly/settings/', {'reader': 'blu', 'reader_model': 'haiku', 'artists': 'The Sample Band',
                                                'reader_mood': '#jams-and-events'})
         self.assertEqual((prefs.get('reader'), prefs.get('reader_model'), prefs.get('artists')), ('blu', 'haiku', 'The Sample Band'))

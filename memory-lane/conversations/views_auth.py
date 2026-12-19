@@ -1309,8 +1309,6 @@ def api_new_mood(request):
     session (a runner that starts new ones; see new_mood_opening in
     poller/mood_poller.py for what that session is told). A system row says who started it.
     """
-    from .models import ConversationParticipant
-    from .services.mood_view import NEW_MOOD_SOURCE
     from .views_admin import locked_response
     if locked_response():
         return locked_response()
@@ -1338,23 +1336,34 @@ def api_new_mood(request):
     taken = name_taken(title, thread_of=parent)
     if taken:
         return taken
+    mood = make_mood(title, description, parent, fork, device.entity)
+    kind = ('fork' if fork else 'fresh') if parent else None
+    return JsonResponse({'slug': mood.slug, 'title': mood.title, 'description': mood.description,
+                         **({'thread_of': parent.slug, 'kind': kind} if parent else {})}, status=201)
+
+
+def make_mood(title, description, parent, fork, by):
+    """Start a Mood (a thread of `parent`, if given; forked, or fresh), as `by` (a ThinkingEntity), with the lines
+    that say so: its own 'created', and the 'thread' line in its parent. A thread starts with its parent's
+    settings. Whoever calls has checked the name is free (name_taken)."""
     from django.utils import timezone as tz
+    from .models import ConversationParticipant
+    from .services.mood_view import NEW_MOOD_SOURCE
     mood = Mood.objects.create(slug=Mood.free_slug(title, thread_of=parent), title=title, description=description,
                                thread_of=parent, forked_at=tz.now() if fork else None)
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
     kind = ('fork' if fork else 'fresh') if parent else None
     Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, source_file=NEW_MOOD_SOURCE,
-                           content={'type': 'created', 'by': device.entity_id, 'title': title,
+                           content={'type': 'created', 'by': by.pk, 'title': title,
                                     **({'from_mood': parent.slug, 'kind': kind} if parent else {})},
                            timestamp=int(time.time() * 1000))
     if parent:
-        _carry_settings(parent, mood, device.entity)
+        _carry_settings(parent, mood, by)
         Message.objects.create(id=uuid.uuid4(), sender=system, mood=parent, source_file=NEW_MOOD_SOURCE,
-                               content={'type': 'thread', 'by': device.entity_id, 'title': title, 'to_mood': mood.slug,
+                               content={'type': 'thread', 'by': by.pk, 'title': title, 'to_mood': mood.slug,
                                         'kind': kind},
                                timestamp=int(time.time() * 1000))
-    return JsonResponse({'slug': mood.slug, 'title': mood.title, 'description': mood.description,
-                         **({'thread_of': parent.slug, 'kind': kind} if parent else {})}, status=201)
+    return mood
 
 
 def name_taken(title, mood=None, thread_of=Mood._UNSET):
