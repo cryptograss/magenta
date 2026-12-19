@@ -507,6 +507,16 @@ class ClaudeCodeScreen:
               '{agent}: people coordinating among themselves, thanks, small talk that needs nothing. '
               'When in doubt, PASS.')
 
+    # Where its people set discretion to reserved: the screen holds to what reserved asks of the agent itself
+    # (Justin, #emergence, 17 Dec 2026: a bare link in #general woke magent on 'reserved', and it answered;
+    # "it probably makes sense to always screen reserved wakes"). In doubt, here, it lets the post go by.
+    RESERVED = ('You screen a group conversation for {agent}, an AI who takes part in it alongside people. Its people '
+                'have asked it to be reserved here: to speak up unasked only when it matters. PASS only if a new post '
+                'asks {agent} or the emergents something, corrects or answers something {agent} said, or brings news '
+                'that changes a decision someone is making. DISMISS everything else: a link shared without a question, '
+                'news, commentary, small talk, people talking among themselves. Answer with exactly one line: PASS or '
+                'DISMISS, then a few words of reason. When in doubt, DISMISS.')
+
     # A long quiet: is anything waiting on the agent? Waking it to wonder reads its
     # whole session, nothing cached after an hour away -- $2 to $3.40 a look at
     # 400k tokens of context, mostly to say nothing.
@@ -544,6 +554,10 @@ class ClaudeCodeScreen:
     def quiet(self, prompt):
         """After a long quiet: ('pass' or 'dismiss', reason, cost in USD), as for posts."""
         return self(prompt, system=self.QUIET)
+
+    def reserved(self, prompt):
+        """New posts in a Mood set to reserved: ('pass' or 'dismiss', reason, cost in USD), held to reserved's bar."""
+        return self(prompt, system=self.RESERVED)
 
     def __call__(self, prompt, system=None):
         """('pass' or 'dismiss', reason, cost in USD)."""
@@ -3612,7 +3626,9 @@ class MoodPoller:
                                  'Recent conversation, newest last; ► marks what is new:', '',
                                  *lines[-60:], '',
                                  f'Should {self.agent} look closely at the new posts?'])
-            verdict, reason, screen_cost = self.screen(prompt)
+            # Reserved has a bar of its own, which the screen holds to; normal lets anything in doubt through.
+            ask = self.screen.reserved if discretion == 'reserved' and hasattr(self.screen, 'reserved') else self.screen
+            verdict, reason, screen_cost = ask(prompt)
             self.spend(screen_cost)
             if verdict == 'dismiss':
                 if not self.dry_run and not self.api.quiet(slug, reason or 'not for me', by='screen', cost=screen_cost):
