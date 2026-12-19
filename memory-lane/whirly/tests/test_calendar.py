@@ -105,7 +105,7 @@ class CalendarPageTest(TestCase):
         show = Show.objects.get()
         self.assertEqual((show.status, show.date), ('confirmed', d))
         self.assertEqual(Note.objects.get().body, 'confirmed: added')
-        page = self.client.get('/whirly/').content.decode()
+        page = self.client.get('/whirly/calendar/').content.decode()
         self.assertIn('class="show confirmed"', page)
         self.assertIn('The Sample Room', page)
 
@@ -115,13 +115,13 @@ class CalendarPageTest(TestCase):
                                                 'maybe_dates': f'{a} to {a + timedelta(2)}, {b}'})
         show = Show.objects.get()
         self.assertEqual(len(show.days()), 4)
-        page = self.client.get('/whirly/').content.decode()
+        page = self.client.get('/whirly/calendar/').content.decode()
         self.assertEqual(page.count('class="show held maybe"'), 4)
         self.assertEqual(show.maybe_text, f'{a} to {a + timedelta(2)}, {b}')
         # settled: one day only
         self.client.post(f'/whirly/shows/{show.pk}/', {'form': 'details', 'date': b.isoformat(),
                                                        'maybe_dates': show.maybe_text})
-        page = self.client.get('/whirly/').content.decode()
+        page = self.client.get('/whirly/calendar/').content.decode()
         self.assertEqual(page.count('class="show held" href'), 1)
         self.assertNotIn('class="show held maybe"', page)
 
@@ -132,7 +132,7 @@ class CalendarPageTest(TestCase):
         show = Show.objects.get()
         self.assertEqual((show.show_type, show.sound, show.lights), ('opener', 'theirs', 'ours'))
         self.assertEqual(show.production, 'our lights')
-        page = self.client.get('/whirly/').content.decode()
+        page = self.client.get('/whirly/calendar/').content.decode()
         self.assertIn('<span class="ty">opener</span>', page)
         self.assertIn('Confirmed; our lights', page)
         # the details form sets them, and anything not a choice is left blank
@@ -149,7 +149,7 @@ class CalendarPageTest(TestCase):
         self.assertEqual((show.show_type, show.sound), ('sit-in', 'ours'))
 
     def test_a_day_says_which_it_is_for_the_add_box(self):
-        page = self.client.get('/whirly/?before=1&after=1').content.decode()
+        page = self.client.get('/whirly/calendar/?before=1&after=1').content.decode()
         self.assertIn(f'data-day="{self.today.isoformat()}"', page)
         self.assertIn('<dialog class="add" id="add">', page)
         self.assertIn('id="to-today"', page)
@@ -160,14 +160,14 @@ class CalendarPageTest(TestCase):
         self.assertFalse(Show.objects.exists())
 
     def test_rows(self):
-        page = self.client.get('/whirly/?before=3&after=4').content.decode()
+        page = self.client.get('/whirly/calendar/?before=3&after=4').content.decode()
         self.assertIn('id="today"', page)
         for n in ['-3', '>0<', '+4']:
             self.assertIn(n, page)
         self.assertNotIn('+5<', page)
 
     def test_the_future_on_top_and_today_is_where_the_box_opens(self):
-        page = self.client.get('/whirly/?before=3&after=40').content.decode()
+        page = self.client.get('/whirly/calendar/?before=3&after=40').content.decode()
         self.assertLess(page.index('>+40<'), page.index('>+20<'))
         self.assertLess(page.index('>+20<'), page.index('id="today"'))
         self.assertLess(page.index('id="today"'), page.index('>-3<'))
@@ -182,7 +182,7 @@ class CalendarPageTest(TestCase):
                                                        'end': (start + timedelta(2)).isoformat()})
         item = Appointment.objects.get()
         self.assertEqual((item.added_by, item.end), ('justin', start + timedelta(2)))
-        page = self.client.get('/whirly/').content.decode()
+        page = self.client.get('/whirly/calendar/').content.decode()
         self.assertEqual(page.count('Sample Fest'), 3)
         self.client.post(f'/whirly/appointments/{item.pk}/', {'form': 'delete'})
         self.assertFalse(Appointment.objects.exists())
@@ -198,7 +198,7 @@ class CalendarPageTest(TestCase):
                              HTTP_ACCEPT='application/json')
         self.assertEqual(r.json(), {'text': 'Shady Grove'})
         self.assertEqual(Cell.objects.get().written_by, 'justin')
-        page = self.client.get('/whirly/').content.decode()
+        page = self.client.get('/whirly/calendar/').content.decode()
         self.assertIn('<th>Van</th><th>Practice</th>', page)
         self.assertIn('>Shady Grove</td>', page)
         self.client.post('/whirly/cell/', {'column': practice.pk, 'day': day.isoformat(), 'text': ''})

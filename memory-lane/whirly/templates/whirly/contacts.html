@@ -24,14 +24,13 @@
 <p class="private">Private: given to us privately. Never on PickiPedia, never in a Mood.</p>
 
 <div class="adds">
-  <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="read">
-    <label for="pasted" style="margin-top:0">Paste anything about someone: a signature, a bio, notes from a call</label>
-    <textarea id="pasted" name="pasted" class="paste" placeholder="Jo Sample&#10;Host, Sunday Bluegrass Hour, WSMP 88.1&#10;jo@example.org · (555) 010-0199">{{ pasted }}</textarea>
-    <p style="margin-bottom:0"><button type="submit">Read it</button>
-      <span class="read-note">{% if can_read %}A small model reads it and fills the form; nothing is saved until you save it.{% else %}No model key yet, so only the plain parts are read: email, phone, website, Instagram, the first line as the name.{% endif %}</span></p>
-  </form>
+  <div class="box">
+    <p style="margin:0"><strong>Have something to paste?</strong> A signature, a bio, notes from a call, a venue's website:
+      paste it on <a href="{% url 'whirly:front' %}">Whirly's front page</a>. It reads out the contacts, and the gigs worth wanting, and
+      nothing is saved until you save it.</p>
+  </div>
   <form class="box" method="post" id="add">{% csrf_token %}<input type="hidden" name="form" value="add">
-    <h2 style="margin-top:0">{% if read %}Read {% if how == 'model' %}by the model{% else %}plainly{% endif %}: look it over, then save{% else %}Add someone{% endif %}</h2>
+    <h2 style="margin-top:0">Add someone</h2>
     {% if error %}<p class="err">{{ error }}</p>{% endif %}
     {% include "whirly/_contact_fields.html" with c=read chosen=read.tags p="n-" %}
     <p style="margin-bottom:0"><button type="submit">Save the contact</button></p>

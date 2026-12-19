@@ -144,11 +144,18 @@ def noon_blocks(days):
     finalized anchors (eth_blocks), exact to a block or two; a noon to come is counted on from the
     newest block at the chain's pace over the last 30 days (12 s a slot, less the slots missed), and
     marked not exact. A day nothing can answer for is left out."""
-    from conversations.models import BlockAnchor, ChainHead
-    from conversations.services.eth_blocks import BlockClock
     if not days:
         return {}
-    stamps = {d: int(noon(d).timestamp()) for d in days}
+    return blocks_at({d: int(noon(d).timestamp()) for d in days})
+
+
+def blocks_at(stamps):
+    """{key: (block, exact)} for {key: a time, in seconds}: noon_blocks' count, for any moment (a show's start,
+    for its Show page). A moment nothing can answer for is left out."""
+    from conversations.models import BlockAnchor, ChainHead
+    from conversations.services.eth_blocks import BlockClock
+    if not stamps:
+        return {}
     lo, hi = min(stamps.values()), max(stamps.values())
     anchors = list(BlockAnchor.objects.filter(timestamp__gte=lo - 3600, timestamp__lte=hi + 3600)
                    .values_list('number', 'timestamp'))

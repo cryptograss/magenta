@@ -313,6 +313,15 @@ class Show(models.Model):
     lodging = models.TextField(blank=True, help_text='Where we sleep: private.')
     wiki_show_title = models.CharField(max_length=255, blank=True,
                                        help_text="Its Show page once confirmed, e.g. 'Show:JustinHolmes-26985417'.")
+    # When the doors open and the music starts, on the venue's clock: they go on the Show page, and the show time
+    # is what the page's block is counted from (whirly/showpage.py).
+    doors_time = models.TimeField(null=True, blank=True)
+    show_time = models.TimeField(null=True, blank=True)
+    time_zone = models.CharField(max_length=64, blank=True,
+                                 help_text="The venue's time zone, e.g. 'America/New_York'; blank: the band's.")
+    # What we'll be minting and selling there (Justin, 19 Dec 2026).
+    ticket_stubs = models.BooleanField(default=False)
+    set_stones = models.BooleanField(default=False)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -359,6 +368,16 @@ class Show(models.Model):
         return self.date is not None
 
     @property
+    def confirmed(self):
+        """Confirmed, or played: its date is settled and public, and it may have a Show page."""
+        return self.status in (self.CONFIRMED, self.PLAYED)
+
+    @property
+    def merch(self):
+        """What we mint and sell there, in words: ['ticket stubs', 'set stones']."""
+        return [words for words, on in (('ticket stubs', self.ticket_stubs), ('set stones', self.set_stones)) if on]
+
+    @property
     def place(self):
         return (self.venue.name if self.venue else '') or (self.scene.name if self.scene else '') or 'somewhere'
 
@@ -377,6 +396,28 @@ class Show(models.Model):
         self.show_type = data.get('show_type') if data.get('show_type') in dict(self.TYPES) else ''
         self.sound = data.get('sound') if data.get('sound') in dict(self.RUNS) else ''
         self.lights = data.get('lights') if data.get('lights') in dict(self.RUNS) else ''
+
+    def set_times_from(self, data):
+        """Set the doors and show times and the time zone from a form's values. Returns '' or what was wrong."""
+        from datetime import time
+        from zoneinfo import ZoneInfo
+        for field in ('doors_time', 'show_time'):
+            typed = (data.get(field) or '').strip()
+            if not typed:
+                setattr(self, field, None)
+                continue
+            try:
+                setattr(self, field, time.fromisoformat(typed))
+            except ValueError:
+                return f"'{typed}' isn't a time (HH:MM)"
+        zone = (data.get('time_zone') or '').strip()
+        if zone:
+            try:
+                ZoneInfo(zone)
+            except (KeyError, ValueError, OSError):
+                return f"'{zone}' isn't a time zone (like America/New_York)"
+        self.time_zone = zone[:64]
+        return ''
 
     def can_go_to(self, status):
         return status in self.ONWARD.get(self.status, [])
@@ -675,3 +716,58 @@ class MailState(models.Model):
 
     def __str__(self):
         return f'{self.name}: {self.value}'
+
+
+class Pref(models.Model):
+    """One of Whirly's own settings, set on its settings page by whoever may open Whirly: which model reads what's
+    pasted in public, whose name goes on a Show page (whirly/prefs.py lists them, with what each is when unset)."""
+
+    key = models.CharField(max_length=50, unique=True)
+    value = models.TextField(blank=True)
+    by = models.CharField(max_length=100, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.key}: {self.value}'
+
+
+class Intake(models.Model):
+    """Something pasted into the box on Whirly's front page, and what was read out of it (Justin, 19 Dec 2026).
+
+    Private (the default): a small model reads it from Whirly's own server, and it never leaves Whirly but for
+    that one call. Public: an emergent reads it in a Mood, on the record, with its tools (it can open the
+    websites named), and answers there with a ```whirly block (whirly/intake.py). Either way what was read is
+    proposals: a contact, a wanted show. Each becomes real only when a person looks it over and saves it."""
+
+    READ = 'read'            # private, read at once
+    ASKED = 'asked'          # public, the emergent has been asked
+    ANSWERED = 'answered'    # public, its answer is in
+    REFUSED = 'refused'      # public, and it couldn't be asked: `note` says why
+    STATES = [(READ, 'Read'), (ASKED, 'Asked'), (ANSWERED, 'Answered'), (REFUSED, 'Not asked')]
+
+    text = models.TextField()
+    public = models.BooleanField(default=False)
+    state = models.CharField(max_length=10, choices=STATES, default=READ)
+    how = models.CharField(max_length=100, blank=True, help_text="'model', 'plain', or the emergent that read it.")
+    proposals = models.JSONField(default=list, blank=True)
+    note = models.TextField(blank=True, help_text='What the reader said beside its proposals, or why it was not asked.')
+    mood = models.CharField(max_length=200, blank=True)
+    line = models.CharField(max_length=40, blank=True, help_text="The task line's message id, in the Mood.")
+    by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f"{'public' if self.public else 'private'}, {self.state}: {self.text[:60]}"
+
+    @property
+    def open_proposals(self):
+        """How many proposals nobody has saved or dropped yet."""
+        return sum(1 for p in self.proposals or [] if not p.get('saved') and not p.get('dropped'))
+
+    @property
+    def first_line(self):
+        return next((line.strip() for line in self.text.splitlines() if line.strip()), '')[:120]

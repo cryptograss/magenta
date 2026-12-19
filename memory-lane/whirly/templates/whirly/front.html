@@ -1,0 +1,130 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Whirly{% endblock %}
+{% block style %}
+  .magic textarea { min-height: 7.5em; font-size: 14px; }
+  .magic .foot { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 8px; }
+  .magic .says { font-size: 12.5px; color: var(--muted); flex: 1; min-width: 16em; }
+  /* The rocker: private on the left, where it rests; public on the right. */
+  .rocker { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--bg); }
+  .rocker input { position: absolute; opacity: 0; pointer-events: none; }
+  .rocker label { margin: 0; padding: 4px 14px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .rocker input:checked + label { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .rocker input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .err { color: var(--err); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 6px 20px; margin-top: 6px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  h2 a.more { font-weight: 400; font-size: 12.5px; margin-left: 6px; }
+  table.days { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .days td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .days tr:last-child td { border-bottom: 0; }
+  .days td.n, .days td.dow, .days td.date, .days td.moon { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .days td.n { text-align: right; color: var(--muted); }
+  .days tr.weekend td.dow, .days tr.weekend td.date { color: var(--accent); }
+  .days tr.today td { background: var(--accent-soft); }
+  .days tbody tr { cursor: pointer; }
+  .days tbody tr:hover td { background: var(--accent-soft); }
+  .show { display: inline-block; margin: 1px 4px 1px 0; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line);
+          font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+  .show.maybe { border-style: dashed; }
+  .show.wanted { color: var(--muted); }
+  .show.pitched { color: #3b7dd8; border-color: #3b7dd8; }
+  .show.held { color: var(--warn); border-color: var(--warn); }
+  .show.confirmed { color: #fff; background: var(--ok); border-color: var(--ok); font-weight: 600; }
+  .show.played { color: var(--ok); border-color: var(--ok); }
+  .appt { display: inline-block; margin: 1px 4px 1px 0; font-size: 12.5px; color: var(--ink); }
+  .appt .k { font-size: 11px; color: var(--muted); }
+  .item { border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
+  .item:last-child { border-bottom: 0; }
+  .item.new a { font-weight: 700; }
+  .item .gist { color: var(--muted); }
+  .item .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .counts { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12.5px; }
+  .counts a { padding: 1px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+  .next .place { font-weight: 600; }
+{% endblock %}
+{% block main %}
+<form class="box magic" method="post">{% csrf_token %}
+  <label for="pasted" style="margin-top:0; font-size:13px; color:var(--ink); font-weight:600">Paste anything: a signature, notes from a call, a festival's page, a venue's website</label>
+  <textarea id="pasted" name="pasted" required placeholder="Jo Sample, talent buyer at the Sample Room · jo@example.org&#10;or  https://samplefest.example/apply">{{ pasted }}</textarea>
+  {% if error %}<p class="err">{{ error }}</p>{% endif %}
+  <div class="foot">
+    <span class="rocker" role="radiogroup" aria-label="Who reads it">
+      <input type="radio" name="how" id="how-private" value="private"{% if not public %} checked{% endif %}><label for="how-private">private</label>
+      <input type="radio" name="how" id="how-public" value="public"{% if public %} checked{% endif %}><label for="how-public">public</label>
+    </span>
+    <button type="submit">Read it</button>
+    <span class="says" id="says-private"{% if public %} hidden{% endif %}>{% if can_read %}Private: a small model reads it from Whirly's own server. It stays out of the Moods and the record, and it can't open a link: paste the words themselves.{% else %}Private, and no model key yet: only the plain parts are read (an email, a phone number, a website, Instagram, the first line as a name).{% endif %}</span>
+    <span class="says" id="says-public"{% if not public %} hidden{% endif %}>Public: {{ reader_name }} reads it in #{{ reader_mood }}, on the record, and can open the websites it names. For what anyone may know: a venue's site, a festival's lineup. Not for what someone told us privately.</span>
+  </div>
+  <p class="muted" style="font-size:12px; margin:8px 0 0">Either way nothing is saved from it until you look each thing over and save it: contacts, and gigs worth wanting.</p>
+</form>
+<script>
+(function () {
+  const says = { private: document.getElementById('says-private'), public: document.getElementById('says-public') };
+  document.querySelectorAll('.rocker input').forEach(input => input.addEventListener('change', () => {
+    says.private.hidden = input.value !== 'private';
+    says.public.hidden = input.value !== 'public';
+  }));
+})();
+</script>
+
+{% if waiting %}
+<h2>Waiting for you</h2>
+<div class="box">
+  {% for i in waiting %}<div class="item"><a href="{% url 'whirly:intake' i.pk %}">{{ i.first_line|truncatechars:90 }}</a>
+    <span class="gist">· {% if i.state == 'asked' %}{{ i.how }} is reading it{% else %}{{ i.open_proposals }} to look over{% endif %}</span>
+    <span class="when">· {{ i.created_at|date:"j M, H:i" }}{% if i.public %} · public{% endif %}</span></div>{% endfor %}
+</div>
+{% endif %}
+
+<div class="grid">
+  <section>
+    <h2>The next five days <a class="more" href="{% url 'whirly:calendar' %}">the whole calendar →</a></h2>
+    <div class="box" style="padding:0; overflow-x:auto"><table class="days"><tbody>
+      {% for r in rows %}
+      <tr class="{% if r.today %}today{% endif %}{% if r.weekend %} weekend{% endif %}" data-href="{% url 'whirly:calendar' %}">
+        <td class="n">{% if r.offset > 0 %}+{{ r.offset }}{% else %}today{% endif %}</td>
+        <td class="dow">{{ r.day|date:"D" }}</td>
+        <td class="date">{{ r.day|date:"j M" }}</td>
+        <td>{% for s in r.shows %}<a class="show {{ s.status }}{% if not s.settled %} maybe{% endif %}" href="{% url 'whirly:show' s.pk %}" title="{{ s.get_status_display }}">{{ s.place }}{% if not s.settled %}?{% endif %}</a>{% endfor %}{% for m in r.media %}<a class="appt" href="{% url 'whirly:media_item' m.pk %}">{{ m.label }} <span class="k">{{ m.get_kind_display|lower }}</span></a>{% endfor %}{% for a in r.appointments %}<a class="appt" href="{% url 'whirly:appointment' a.pk %}">{{ a.title }} <span class="k">{{ a.get_kind_display|lower }}</span></a>{% endfor %}</td>
+        <td class="moon" title="{{ r.moon.percent }}% lit">{{ r.moon.emoji }}{% if r.moon.event %} <span class="muted">{{ r.moon.event }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+
+    <h2>Our next shows <a class="more" href="{% url 'whirly:board' %}">all of them →</a></h2>
+    <div class="box next">
+      {% for s in coming %}<div class="item"><a class="place" href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a>
+        <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span>{% if s.show_type %} <span class="pill">{{ s.get_show_type_display|lower }}</span>{% endif %}
+        <br><span class="gist">{{ s.date|date:"l j F Y" }}{% if s.show_time %}, {{ s.show_time|time:"g:i A" }}{% endif %}{% if s.venue.where %} · {{ s.venue.where }}{% endif %}{% if s.merch %} · {{ s.merch|join:", " }}{% endif %}</span></div>
+      {% empty %}<p class="muted" style="margin:4px 0">Nothing confirmed or held with a date yet.</p>{% endfor %}
+    </div>
+    <div class="counts" style="margin-top:10px">
+      {% for label, n in counts %}<a href="{% url 'whirly:board' %}">{{ label|lower }} <strong>{{ n }}</strong></a>{% endfor %}
+      {% if pitched_media %}<a href="{% url 'whirly:media' %}">media pitched <strong>{{ pitched_media }}</strong></a>{% endif %}
+    </div>
+  </section>
+
+  <section>
+    <h2>Mail in{% if unseen %} <span class="pill confirmed">{{ unseen }} new</span>{% endif %} <a class="more" href="{% url 'whirly:mail' %}">all mail →</a></h2>
+    <div class="box">
+      {% for m in mail_in %}<div class="item{% if not m.seen %} new{% endif %}"><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)"|truncatechars:60 }}</a>
+        <span class="when">· {{ m.received_at|date:"j M, H:i" }}</span><br>
+        <span class="gist">{% if m.contact %}{{ m.contact.name }}{% else %}{{ m.sender|truncatechars:44 }}{% endif %} → {{ m.ours }}</span></div>
+      {% empty %}<p class="muted" style="margin:4px 0">{% if mail_on %}Nothing has come in yet.{% else %}Mail is off here: no Fastmail token.{% endif %}</p>{% endfor %}
+    </div>
+    <h2>Mail out</h2>
+    <div class="box">
+      {% for m in mail_out %}<div class="item"><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)"|truncatechars:60 }}</a>
+        <span class="when">· {{ m.received_at|date:"j M, H:i" }}</span><br>
+        <span class="gist">to {% if m.contact %}{{ m.contact.name }}{% else %}{{ m.to|truncatechars:44 }}{% endif %}{% if m.sent_by %}, by {{ m.sent_by }}{% endif %}</span></div>
+      {% empty %}<p class="muted" style="margin:4px 0">Nothing sent yet.</p>{% endfor %}
+    </div>
+  </section>
+</div>
+<script>
+document.querySelectorAll('table.days tr[data-href]').forEach(tr => tr.addEventListener('click', e => {
+  if (!e.target.closest('a')) location.href = tr.dataset.href;
+}));
+</script>
+{% endblock %}
