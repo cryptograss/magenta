@@ -13,11 +13,20 @@ doors, show time); everything else on the page stays as people left it: the post
 the prose. The block is left alone unless the show has moved by more than six hours, so a block set by hand
 after the night, or an older projection the title is named for, is not shuffled by a block or two.
 
+One show, one page. A show Whirly has no page for may have one already, made by hand or by an emergent before
+Whirly knew of the show (Show:JustinHolmes-26985417, Dee's on 1 Feb 2027, was: its block a projection made a week
+before this one, 140 blocks off, so the title counted here would have been a second page for the same night).
+So before a page is made, the wiki is asked for ours near that night (already): one at the same venue is the
+show's page, and is brought up to date; one at another venue, or several, and nothing is written until a person
+says which, in the show's own "Its Show page" field. A title that is a redirect is followed to the page it
+points at, never written over.
+
 It goes up from magenta's wiki bot (conversations/services/todo_ticks.Bot), as a picture does
 (services/wiki_upload.py): nothing here can act as a person on the wiki. The edit's summary names who pressed.
 Deal terms, lodging, contacts and notes never go: they are Whirly's private half.
 """
 
+import re
 from datetime import datetime, time
 
 from . import calendar as cal
@@ -162,6 +171,45 @@ def title_for(show, params):
     return show.wiki_show_title.strip() or f"Show:{prefs.get('show_prefix')}-{params['blockheight']}"
 
 
+def same_place(a, b):
+    def plain(name):
+        name = (name or '').replace('[[', '').replace(']]', '').split('|')[0].replace('_', ' ')
+        return ' '.join(name.split()).casefold()
+    return plain(a) == plain(b)
+
+
+def already(bot, params):
+    """The title of the page this show has already, when Whirly wasn't told of one: ours (Show:<prefix>-<block>),
+    within six hours of its block, at its venue. None if there is none such. ShowPageError, naming them, if a
+    page of ours that night is at another venue, or there are several: which is the show's is a person's to say."""
+    prefix = f"Show:{prefs.get('show_prefix')}-"
+    near = []
+    for title in bot.starting_with(prefix):
+        try:
+            block = int(title[len(prefix):].replace(',', ''))
+        except ValueError:
+            continue
+        if abs(block - int(params['blockheight'])) <= MOVED:
+            near.append(title)
+    if not near:
+        return None
+    field = 'put its title in "Its Show page on PickiPedia", below, and press again'
+    if len(near) > 1:
+        raise ShowPageError(f"there are {len(near)} Show pages that night already ({', '.join(near)}); if one of "
+                            f'them is this show, {field}; if none is, type there the title this one is to have')
+    revision = bot.read(near[0])
+    found = find(revision['slots']['main']['content']) if revision else None
+    venue = dict(found[2]).get('venue', '') if found else ''
+    if not same_place(venue, params['venue']):
+        raise ShowPageError(f"{near[0]} is that night already, at {venue or 'no venue it names'}, and this show is "
+                            f"at {params['venue']}; if it is this show, {field}; if it is not, type there the title "
+                            'this one is to have')
+    return near[0]
+
+
+REDIRECT = re.compile(r'\s*#REDIRECT\s*:?\s*\[\[([^\]|#]+)', re.I)
+
+
 def write(show, by, bot=None):
     """Make the show's page, or bring it up to date: ('made' | 'updated' | 'same', its title). Keeps the title on
     the show. ShowPageError, with why, if it can't."""
@@ -173,11 +221,15 @@ def write(show, by, bot=None):
         bot = todo_ticks.Bot(purpose='Whirly show pages')
         if not bot.login():
             raise ShowPageError("magenta's wiki bot couldn't sign in to PickiPedia")
-    title = title_for(show, params)
     wiki_name = wiki_auth.names().get((by or '').lower(), '')
     who = f'[[User:{wiki_name}|{wiki_name}]]' if wiki_name else (by or 'someone')
     try:
+        title = show.wiki_show_title.strip() or already(bot, params) or title_for(show, params)
         revision = bot.read(title)
+        moved_to = REDIRECT.match(revision['slots']['main']['content']) if revision else None
+        if moved_to:                                  # the page moved (to the block it began at, mostly): follow it
+            title = moved_to.group(1).strip()
+            revision = bot.read(title)
         if revision is None:
             text, outcome = fresh(show, params, exact, wiki_name), 'made'
         else:
