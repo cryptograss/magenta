@@ -8,14 +8,17 @@ we want, the venues in them we're after, confirmed dates, and the EPKs marked pu
 """
 
 import re
+import secrets
 from datetime import date, timedelta
 from functools import wraps
 
 from django.db import OperationalError
 from django.db.models import Count, F, Q
 from django.db.models.functions import Coalesce
-from django.http import HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from conversations.services import mood_auth
@@ -23,7 +26,7 @@ from conversations.services import mood_auth
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
-from . import instagram, jmap, mail, prefs, showpage
+from . import instagram, jmap, mail, marks, prefs, showpage
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailState, MediaItem,
@@ -754,6 +757,14 @@ def press_release(request, pk):
                                          outlet=person.organization[:200], contact=person, press_release=release,
                                          date=on, notes=f'Sent "{release.title}"')
         elif form == 'details':
+            # Two people at it at once (Justin, 19 Dec 2026: "collaborative"): a save from an older copy than the
+            # one kept is refused, and both texts are shown, so nobody's words are lost.
+            try:
+                had = int(request.POST.get('version', ''))
+            except ValueError:
+                had = -1
+            if had != release.version:
+                return _press_release_page(request, release, status=409, theirs=request.POST)
             title = (request.POST.get('title') or '').strip()[:200]
             if title:
                 release.title = title
@@ -762,8 +773,21 @@ def press_release(request, pk):
             release.url = url[:200] if url.startswith(('https://', 'http://')) else ''
             release.body = (request.POST.get('body') or '').strip()
             release.notes = (request.POST.get('notes') or '').strip()
+            release.version += 1
+            release.saved_by, release.saved_at = request.whirly_reader, timezone.now()
             release.save()
+        elif form == 'publish':
+            if not release.token:
+                release.token, release.published_at = secrets.token_urlsafe(18), timezone.now()
+                release.save(update_fields=['token', 'published_at'])
+        elif form == 'unpublish':
+            release.token, release.published_at = '', None
+            release.save(update_fields=['token', 'published_at'])
         return redirect('whirly:press_release', pk=release.pk)
+    return _press_release_page(request, release)
+
+
+def _press_release_page(request, release, status=200, theirs=None):
     sent = release.sent.select_related('contact')
     sent_to = {i.contact_id for i in sent}
     tag = request.GET.get('tag', '')
@@ -773,7 +797,26 @@ def press_release(request, pk):
     return render(request, 'whirly/press_release.html', {
         'here': 'media', 'release': release, 'sent': sent,
         'people': [p for p in people if p.pk not in sent_to], 'tags': Tag.objects.all(), 'tag': tag,
-        'today': date.today(), 'reader': request.whirly_reader})
+        'today': date.today(), 'reader': request.whirly_reader,
+        'shown': marks.to_html(release.body), 'wikitext': marks.to_wikitext(release.body),
+        'public_url': request.build_absolute_uri(reverse('whirly:press_public', args=[release.token])) if release.token else '',
+        'theirs': theirs}, status=status)
+
+
+@require_GET
+@own_database
+def press_public(request, token):
+    """A published press release, for anyone with its link, and only them: its address can't be guessed, it isn't
+    listed anywhere, and search engines are asked to leave it be. Only its title, date and words: never its
+    notes, nor who it was sent to."""
+    release = PressRelease.objects.filter(token=token).exclude(token='').first() if len(token) >= 20 else None
+    if release is None:
+        raise Http404('No such press release.')
+    response = render(request, 'whirly/press_public.html', {
+        'release': release, 'shown': marks.to_html(release.body), 'artists': prefs.get('artists')})
+    response['X-Robots-Tag'] = 'noindex, nofollow'
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
 
 
 # --- mail: Whirly's own Fastmail mailbox (Justin, 17 Dec 2026) ---

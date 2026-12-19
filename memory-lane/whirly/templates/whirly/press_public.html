@@ -1,0 +1,24 @@
+{% extends "whirly/_base.html" %}
+{% block fulltitle %}{{ release.title }} · {{ artists }}{% endblock %}
+{% block header %}
+  <span class="brand">{{ artists }}</span>
+  <nav></nav>
+  <a class="who" href="https://pickipedia.xyz/wiki/Justin_Holmes">on PickiPedia ↗</a>
+{% endblock %}
+{% block style %}
+  main { max-width: 720px; padding-top: 28px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+  .dateline { color: var(--muted); font-size: 13px; margin: 0 0 22px; }
+  .words { font-size: 16px; line-height: 1.65; }
+  .words h2 { font-size: 19px; margin: 26px 0 8px; } .words h3 { font-size: 17px; } .words h4 { font-size: 16px; }
+  .words blockquote { margin: 14px 0; padding-left: 14px; border-left: 3px solid var(--accent); color: var(--ink); font-style: italic; }
+  .words code { background: var(--code); padding: 0 4px; border-radius: 4px; font-size: 14px; }
+  .words a { text-decoration: underline; }
+{% endblock %}
+{% block main %}
+<article>
+  <h1>{{ release.title }}</h1>
+  <p class="dateline">{% if release.issued_on %}{{ release.issued_on|date:"j F Y" }}{% else %}Press release{% endif %}</p>
+  <div class="words">{{ shown|safe }}</div>
+</article>
+{% endblock %}
