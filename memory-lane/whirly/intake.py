@@ -53,11 +53,32 @@ over in Whirly before it is saved, and sees only what is in the block.
 """
 
 
+def where(slug, by):
+    """The Mood to read in: `slug`, or, when it is a thread not opened yet of a Mood that is (as
+    jams-and-events.whirly-ingest), that thread, opened now, fresh, by whoever pasted (Justin, #interfaces.other-web,
+    19 Dec 2026: "not a great pattern to just dump straight to that mood; we probably need a thread, like
+    .whirly-ingest"). The slug as it was if neither is so: the task then says there is no such Mood."""
+    from conversations.models import Mood, ThinkingEntity
+    from conversations.views_auth import make_mood
+    if Mood.by_slug(slug) is not None or '.' not in slug:
+        return slug
+    parent_slug, name = slug.rsplit('.', 1)
+    parent, person = Mood.by_slug(parent_slug), ThinkingEntity.objects.filter(name=(by or '').lower()).first()
+    if parent is None or person is None or not name:
+        return slug
+    had = Mood.holder(name, thread_of=parent)
+    if had is not None:                          # it is there by another slug (its name taken once, and renamed)
+        return had.slug if isinstance(had, Mood) else slug
+    thread = make_mood(name, 'What is pasted into Whirly in public, and what the emergent reading it finds there.',
+                       parent, False, person)
+    return thread.slug
+
+
 def ask(intake, by, key_holder=False):
     """Ask the emergent to read a public intake: put its task line in the Mood. The intake is left 'asked', or
     'refused' with why in its note. Returns the intake."""
     from conversations.services import tasks
-    agent, mood = prefs.get('reader'), prefs.get('reader_mood')
+    agent, mood = prefs.get('reader'), where(prefs.get('reader_mood'), by)
     page = prefs.get('reader_instructions')
     intake.how, intake.mood = agent, mood
     try:
