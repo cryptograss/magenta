@@ -23,7 +23,7 @@ from conversations.services import mood_auth
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
-from . import jmap, mail, prefs, showpage
+from . import instagram, jmap, mail, prefs, showpage
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailState, MediaItem,
@@ -887,6 +887,8 @@ def front(request):
             error = (f"That's {len(pasted):,} characters; a public reading takes {intakes.MAX_PUBLIC:,} at most. "
                      "Cut it down, or read it in private.")
         else:
+            # A post linked in it is read from Instagram first, and kept under what was pasted (whirly/instagram.py).
+            pasted = instagram.with_captions(pasted, room=intakes.MAX_PUBLIC if public else reading.MAX_CHARS)
             item = Intake.objects.create(text=pasted, public=public, by=request.whirly_reader)
             if public:
                 device = mood_auth.device_for(request)
