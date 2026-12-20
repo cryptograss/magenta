@@ -413,6 +413,53 @@ class FinalUsage:
         return {'type': 'usage', 'uuids': uuids, 'usage': usage, 'session_id': event.get('session_id')}
 
 
+class HowItStopped:
+    """The agent's own assistant events, held until their response says how it stopped, and posted with it.
+
+    With --include-partial-messages, Claude Code's assistant events carry stop_reason null: a response's stop
+    comes only in its message_delta. So a line said on the way to a tool call ("Now the tests.") reached the record
+    with no stop, and the page drew it as a post, and voice mode read it aloud, instead of folding it, dimmed,
+    into the steps it led to, as a stop of 'tool_use' does (Justin, #ops, 20 Dec 2026: "it was overwhelming in
+    voice mode"). Every lead-in since partial messages went on (2 Nov) was posted so. Held only while its
+    response is under way: the tool it calls can't run before that response ends, so nothing waits on it."""
+
+    def __init__(self):
+        self.held = collections.OrderedDict()  # a response's id: its events, oldest first
+        self.current = None  # the agent's own response under way (message_start)
+
+    def hold(self, event):
+        """True if this event waits for its response's stop."""
+        message = event.get('message') or {}
+        if (event.get('type') != 'assistant' or event.get('parent_tool_use_id') or not message.get('id')
+                or message.get('stop_reason') or message['id'] != self.current):
+            return False
+        self.held.setdefault(message['id'], []).append(event)
+        return True
+
+    def see(self, event):
+        """A stream_event: the events it lets go, each marked with how its response stopped."""
+        inner = event.get('event') or {}
+        if event.get('parent_tool_use_id'):
+            return []
+        if inner.get('type') == 'message_start':
+            self.current = (inner.get('message') or {}).get('id')
+            return []
+        if inner.get('type') != 'message_delta':
+            return []
+        stop = (inner.get('delta') or {}).get('stop_reason')
+        out = self.held.pop(self.current, [])
+        for held in out:
+            if stop:
+                held['message']['stop_reason'] = stop
+        return out
+
+    def rest(self):
+        """Whatever is still held (a stream that ended without its delta): let go as it is."""
+        out = [e for events in self.held.values() for e in events]
+        self.held.clear()
+        return out
+
+
 class StreamPoster:
     """Posts a running turn's events to its Mood as they come out of it.
 
@@ -808,7 +855,14 @@ class ClaudeCodeWaker:
         # stdin to warn through, so a ceiling here only ended long turns unanswered.
         guard, killed = LoopGuard(max_calls=CLAUDE_TOOL_MAX_CALLS), None
         asked = {}  # tool_use id -> (name, input): judged when its result comes back (LoopGuard.see)
-        final = FinalUsage()
+        final, stops = FinalUsage(), HowItStopped()
+
+        def post(event):
+            if on_event:
+                try:
+                    on_event(event)
+                except Exception as e:  # never let reporting stop the turn
+                    logger.warning(f'on_event failed: {e}')
         try:
             for raw in proc.stdout:
                 heard[0] = time.monotonic()
@@ -819,7 +873,9 @@ class ClaudeCodeWaker:
                 if not isinstance(event, dict):
                     continue
                 if event.get('type') == 'stream_event':
-                    # A response's pieces as they come: not posted, only its closing usage.
+                    # A response's pieces as they come: not posted, only how it stopped, and its closing usage.
+                    for held in stops.see(event):
+                        post(held)
                     event = final.see(event)
                     if event is None:
                         continue
@@ -855,13 +911,15 @@ class ClaudeCodeWaker:
                     # with the result, so the record keeps the turn's own cost.
                     event['run_cost_usd'] = max(0.0, float(event.get('total_cost_usd') or 0.0) - spent_before)
                     result = event
-                if on_event:
-                    try:
-                        on_event(event)
-                    except Exception as e:  # never let reporting stop the turn
-                        logger.warning(f'on_event failed: {e}')
+                    for held in stops.rest():
+                        post(held)
+                if stops.hold(event):
+                    continue
+                post(event)
             proc.wait()
         finally:
+            for held in stops.rest():  # killed or broken off: what it said is still posted
+                post(held)
             done.set()
         drain.join(5)
         self.last_result = dict(result or {})
