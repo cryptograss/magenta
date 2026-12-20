@@ -105,7 +105,11 @@ class DeskLayoutTest(SimpleTestCase):
         self.assertIn("${desk ? '<div class=\"hush-slot\"></div>'", html)
         self.assertIn('gistSlot.replaceWith(hushGist);', html)
         self.assertIn('tableSlot.replaceWith(hushBox);', html)
-        # A phone, or the bar folded away: the footer, as before.
+        # Folded away on a computer, still at the top, with the footer's own line (Justin, 20 Dec).
+        self.assertIn("${desk ? '<div class=\"hush-top-slot\"></div>' : ''}<div class=\"headfold\">", html)
+        self.assertIn('topSlot.replaceWith(hushBox);', html)
+        self.assertIn("const hushInBar = () => !!hushBox.closest('.mood-head');", html)
+        # A phone with the bar folded away: the footer, as before.
         self.assertIn("if (hushBox.nextElementSibling !== home) home.before(hushBox);", html)
         self.assertIn("let headShown = !!store.get('headShown', !matchMedia(PHONE).matches);", html)
         # Pies wherever the gist is.

@@ -760,6 +760,8 @@
   .headfold .headhandle { width: 38px; height: 12px; padding: 0; border: 1px solid var(--line); border-radius: 7px;
                           background: var(--panel); color: var(--muted); font-size: 10px; line-height: 1; cursor: pointer; }
   .headfold .headhandle:hover { color: var(--accent); border-color: var(--accent); }
+  /* Folded on a computer, the settings sit above the handle, the width of the page. */
+  #moodbar > .hush { max-width: none; padding: 4px 16px 0; }
   .mood-head .mbody { padding: 4px 0 6px 1.6em; }
   .mood-head .mbody[hidden] { display: none; }
   .mood-head .desc { color: var(--muted); margin: 0 0 4px; font-size: 13.5px; }
@@ -3618,8 +3620,10 @@
     // gist, pies and all, beside the name, in place of the description; opened, the whole table under it.
     const desk = !matchMedia(PHONE).matches;
     const handle = `<button type="button" class="headhandle" aria-expanded="${headShown}" title="${headShown
-      ? 'Fold the bar away' : `#${esc(m.slug)}: its name, ${desk ? 'the emergents\' settings' : 'description'} and instructions`}" aria-label="${headShown ? 'Fold the Mood\'s bar away' : 'Show the Mood\'s bar'}">${headShown ? '⌃' : '⌄'}</button>`;
-    if (!headShown) { moodbar.innerHTML = `<div class="headfold">${handle}</div>`; placeHush(); return; }
+      ? 'Fold the bar away' : `#${esc(m.slug)}: its name, ${desk ? 'threads' : 'description'} and instructions`}" aria-label="${headShown ? 'Fold the Mood\'s bar away' : 'Show the Mood\'s bar'}">${headShown ? '⌃' : '⌄'}</button>`;
+    // Folded away on a computer, the settings stay at the top, where everyone looks for them (Justin, 20 Dec):
+    // the footer's own line, over the handle. On a phone they go to the footer, as before.
+    if (!headShown) { moodbar.innerHTML = `${desk ? '<div class="hush-top-slot"></div>' : ''}<div class="headfold">${handle}</div>`; placeHush(); return; }
     const block = m.eth_blockheight ? 'opened at block ' + m.eth_blockheight.toLocaleString() : '';
     const thread = threadLine(m);
     const opens = desk ? "The emergents' settings here, threads and people" : "The Mood's description, threads and people";
@@ -8313,13 +8317,17 @@
   // menu or a glow survives it. On a phone, or with the bar folded away, the footer, as before.
   const hushBox = document.getElementById('hush');
   const hushGist = Object.assign(document.createElement('span'), { id: 'hushGist', className: 'hush gistline' });
-  const hushInBar = () => moodbar.contains(hushBox);
+  // In the bar's table, the gist is beside the name; folded away to the top, the box keeps its own line.
+  const hushInBar = () => !!hushBox.closest('.mood-head');
   function placeHush() {
     const gistSlot = moodbar.querySelector('.mgist-slot'), tableSlot = moodbar.querySelector('.hush-slot');
+    const topSlot = moodbar.querySelector('.hush-top-slot');
     if (gistSlot && tableSlot) {
       gistSlot.replaceWith(hushGist);
       tableSlot.replaceWith(hushBox);
-    } else if (moodbar.childElementCount) {  // a phone, or the bar folded away (an empty bar: a Mood on its way)
+    } else if (topSlot) {  // a computer, the bar folded away: still at the top (Justin, 20 Dec)
+      topSlot.replaceWith(hushBox);
+    } else if (moodbar.childElementCount) {  // a phone with the bar folded away (an empty bar: a Mood on its way)
       const home = document.getElementById('licenseBar');
       if (hushBox.nextElementSibling !== home) home.before(hushBox);
     }
