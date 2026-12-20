@@ -20,12 +20,23 @@
   .clash { border-color: var(--err); }
   .clash pre { white-space: pre-wrap; font-size: 12.5px; max-height: 18em; overflow: auto; background: var(--bg); padding: 8px; border-radius: 6px; }
   textarea.wikitext { font-family: ui-monospace, monospace; font-size: 12px; min-height: 10em; }
+  .shown figure, .pics figure { margin: 12px 0; }
+  .shown img { max-width: 100%; height: auto; border-radius: 6px; }
+  .shown figcaption { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+  .credit { font-style: italic; }
+  .pic { display: grid; grid-template-columns: 120px 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .pic:last-child { border-bottom: 0; }
+  .pic img { width: 120px; height: 90px; object-fit: cover; border-radius: 6px; background: var(--bg); }
+  .pic code { user-select: all; font-size: 12px; background: var(--code); padding: 1px 6px; border-radius: 4px; }
+  .pic .two { display: grid; grid-template-columns: 1.4fr 1fr; gap: 6px; }
+  @media (max-width: 560px) { .pic { grid-template-columns: 1fr; } .pic .two { grid-template-columns: 1fr; } }
 {% endblock %}
 {% block main %}
 <p class="muted"><a href="{% url 'whirly:press' %}">← Press releases</a></p>
 <h1>{{ release.title }}</h1>
 <p class="lede">{% if release.issued_on %}Issued {{ release.issued_on|date:"j F Y" }} · {% endif %}sent to {{ sent|length }}{% if release.url %} · <a href="{{ release.url }}" rel="noopener noreferrer">also posted here</a>{% endif %}{% if release.saved_by %} · last saved by {{ release.saved_by }}, {{ release.saved_at|date:"j M, H:i" }}{% endif %}</p>
 
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
 {% if theirs %}<div class="box clash" style="margin-bottom:14px">
   <p class="err" style="margin-top:0">Not saved: {{ release.saved_by|default:"someone" }} saved it at {{ release.saved_at|date:"H:i" }}, after you opened it. The form below has their words now. Here are yours, to copy what you want back in:</p>
   <pre>{{ theirs.title }}
@@ -80,6 +91,28 @@ Notes: {{ theirs.notes }}{% endif %}</pre>
     <label for="r-notes">Notes (ours only: never on its public page)</label><textarea id="r-notes" name="notes">{{ release.notes }}</textarea>
     <p style="margin-bottom:0"><button type="submit">Save</button></p>
   </form>
+  <h2>Pictures</h2>
+  <div class="box">
+    {% for p in images %}<form class="pic" method="post">{% csrf_token %}<input type="hidden" name="form" value="image"><input type="hidden" name="n" value="{{ p.n }}">
+      <a href="{{ p.href }}" target="_blank" rel="noopener"><img src="{{ p.src }}" alt="{{ p.caption }}"></a>
+      <div>
+        <div class="muted" style="font-size:12px">Put it in the words: <code>![{{ p.caption|default:"a caption" }}](img:{{ p.n }})</code> · {{ p.full_width }} × {{ p.full_height }}</div>
+        <div class="two">
+          <div><label for="pc-{{ p.n }}">Caption</label><input type="text" id="pc-{{ p.n }}" name="caption" value="{{ p.caption }}"></div>
+          <div><label for="pr-{{ p.n }}">Photo by</label><input type="text" id="pr-{{ p.n }}" name="credit" value="{{ p.credit }}"></div>
+        </div>
+        <p style="margin:6px 0 0"><button type="submit">Save</button>
+          <button type="submit" name="drop" value="1" class="quiet" onclick="return confirm('Take this picture off the release?')">Remove</button></p>
+      </div>
+    </form>{% empty %}<p class="muted" style="margin:4px 0">None yet.</p>{% endfor %}
+    <form method="post" enctype="multipart/form-data" style="margin-top:10px">{% csrf_token %}<input type="hidden" name="form" value="images">
+      <label for="pics">Add pictures: one or several, 25 MB each at most</label>
+      <input type="file" id="pics" name="images" accept="image/*" multiple required>
+      <label for="pics-by">Photo by (for all of these; each can be changed after)</label><input type="text" id="pics-by" name="credit">
+      <p class="muted" style="font-size:12px">Kept here, as private as the release: on its public page only while it's published. Where it was taken and the camera's details are taken off; the press can download each at up to 4000 px.</p>
+      <p style="margin-bottom:0"><button type="submit">Add them</button></p>
+    </form>
+  </div>
   {% if release.body %}
   <h2>As it reads</h2>
   <div class="box shown"><h1 style="margin-top:0">{{ release.title }}</h1>{{ shown|safe }}</div>

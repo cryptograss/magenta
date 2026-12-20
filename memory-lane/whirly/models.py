@@ -613,6 +613,42 @@ class PressRelease(models.Model):
         return self.title
 
 
+class PressImage(models.Model):
+    """A picture with a press release (Justin, #interfaces.other-web, 20 Dec 2026: "we're going to want to be able to
+    attach images"). Kept in Whirly's own database, as the release is, so it is as private as its release: seen
+    by Whirly's people, and by anyone else only through a published release's address, and only while it is
+    published. Kept twice: `full`, for the press to print (upright, 4000 px at most, with no location or camera
+    metadata), and `shown`, for the page (1600 px). Placed in the words as ![its caption](img:<n>); every one is
+    also offered under the release to download."""
+
+    FULL_EDGE = 4000
+    SHOWN_EDGE = 1600
+    MAX_BYTES = 25 * 1024 * 1024        # what may be uploaded
+
+    release = models.ForeignKey(PressRelease, on_delete=models.CASCADE, related_name='images')
+    n = models.PositiveIntegerField(help_text="Its number in the release, as the words name it: img:<n>.")
+    caption = models.CharField(max_length=300, blank=True)
+    credit = models.CharField(max_length=200, blank=True, help_text='Who took it.')
+    mime = models.CharField(max_length=40, default='image/jpeg')
+    full = models.BinaryField()
+    shown = models.BinaryField()
+    width = models.PositiveIntegerField(default=0)
+    height = models.PositiveIntegerField(default=0)
+    uploaded_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['n']
+        constraints = [models.UniqueConstraint(fields=['release', 'n'], name='whirly_press_image_n')]
+
+    def __str__(self):
+        return f'img:{self.n} of {self.release}'
+
+    @property
+    def ext(self):
+        return 'png' if self.mime == 'image/png' else 'jpg'
+
+
 class MediaItem(models.Model):
     """Radio play, a podcast appearance, an article, a video: anything but a show that puts the music in front of
     people, from the moment we pitch it (Justin, 17 Dec 2026). A press release sent to someone is one of these,

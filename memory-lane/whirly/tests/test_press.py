@@ -119,3 +119,93 @@ class PressTest(Base):
         self.assertEqual(Client().post(self.url(), {'form': 'publish'}).status_code, 403)
         self.release.refresh_from_db()
         self.assertEqual(self.release.token, '')
+
+
+def picture(size=(5000, 3000), fmt='JPEG', mode='RGB', place=True):
+    import io
+
+    from PIL import Image
+    out = io.BytesIO()
+    image = Image.new(mode, size, (200, 30, 120) + ((0,) if mode == 'RGBA' else ()))
+    kwargs = {}
+    if place and fmt == 'JPEG':
+        exif = image.getexif()
+        exif[0x010F] = 'SamplePhone'
+        exif.get_ifd(0x8825)[2] = (36.0, 10.0, 0.0)              # a latitude
+        kwargs['exif'] = exif.tobytes()
+    image.save(out, fmt, **kwargs)
+    return out.getvalue()
+
+
+class PressImageTest(Base):
+
+    def setUp(self):
+        super().setUp()
+        self.release = PressRelease.objects.create(title='Sample Night', body='Intro.\n\n![](img:1)\n\nMore, ![x](img:9).')
+
+    def url(self, rest=''):
+        return f'/whirly/press/{self.release.pk}/{rest}'
+
+    def add(self, *files, credit='Sam Sample'):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return self.client.post(self.url(), {'form': 'images', 'credit': credit, 'images': [
+            SimpleUploadedFile(f'IMG_{n}.jpg', data, content_type='image/jpeg') for n, data in enumerate(files)]})
+
+    def test_added_numbered_small_and_with_nothing_of_the_camera(self):
+        import io
+
+        from PIL import Image
+        self.add(picture(), picture((800, 600), 'PNG', 'RGBA'))
+        first, second = self.release.images.all()
+        self.assertEqual((first.n, first.mime, first.width, first.height, first.credit, first.uploaded_by),
+                         (1, 'image/jpeg', 4000, 2400, 'Sam Sample', 'justin'))
+        self.assertEqual((second.n, second.mime, second.width), (2, 'image/png', 800))    # see-through stays PNG
+        full = Image.open(io.BytesIO(bytes(first.full)))
+        self.assertEqual(len(full.getexif()), 0)
+        self.assertEqual(Image.open(io.BytesIO(bytes(first.shown))).size, (1600, 960))
+        self.add(picture((300, 200)))
+        self.assertEqual(list(self.release.images.values_list('n', flat=True)), [1, 2, 3])
+
+    def test_not_a_picture_keeps_none(self):
+        r = self.add(picture((300, 200)), b'not a picture')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('IMG_1.jpg wasn&#x27;t kept', r.content.decode())
+        self.assertFalse(self.release.images.exists())
+
+    def test_placed_in_the_words_captioned_and_removed(self):
+        self.add(picture())
+        self.client.post(self.url(), {'form': 'image', 'n': 1, 'caption': 'On stage at the Sample Hall', 'credit': 'Jo'})
+        page = self.client.get(self.url()).content.decode()
+        self.assertIn('<code>![On stage at the Sample Hall](img:1)</code>', page)
+        self.assertIn(f'<figure><a href="/whirly/press/{self.release.pk}/img/1/full/"><img src="/whirly/press/{self.release.pk}/img/1/"'
+                      ' alt="On stage at the Sample Hall" width="1600" height="960" loading="lazy"></a>'
+                      '<figcaption>On stage at the Sample Hall <span class="credit">Photo: Jo</span></figcaption></figure>', page)
+        self.assertIn('<p>More, .</p>', page)                                   # img:9 isn't there
+        r = self.client.get(self.url('img/1/'))
+        self.assertEqual((r.status_code, r['Content-Type'], r['Cache-Control']), (200, 'image/jpeg', 'private, max-age=300'))
+        self.assertIn('filename="press-release-', self.client.get(self.url('img/1/full/'))['Content-Disposition'])
+        self.assertEqual(Client().get(self.url('img/1/')).status_code, 403)       # only Whirly's people
+        self.client.post(self.url(), {'form': 'image', 'n': 1, 'drop': '1'})
+        self.assertFalse(self.release.images.exists())
+        self.assertEqual(self.client.get(self.url('img/1/')).status_code, 404)
+
+    def test_public_only_while_published(self):
+        self.add(picture())
+        self.assertNotIn('img:', self.client.get(self.url()).content.decode().split('As wikitext')[1].split('</textarea>')[0])
+        self.client.post(self.url(), {'form': 'publish'})
+        self.release.refresh_from_db()
+        token = self.release.token
+        page = Client().get(f'/whirly/pr/{token}/').content.decode()
+        self.assertIn(f'<img src="/whirly/pr/{token}/img/1/"', page)
+        self.assertIn('Photos for the press', page)
+        self.assertIn('Full size, 4000 × 2400', page)
+        self.assertNotIn(f'/whirly/press/{self.release.pk}/', page)
+        r = Client().get(f'/whirly/pr/{token}/img/1/full/')
+        self.assertEqual((r.status_code, r['Cache-Control']), (200, 'public, max-age=300'))
+        self.assertIn('filename="sample-night-1.jpg"', r['Content-Disposition'])
+        wiki = self.client.get(self.url()).content.decode().split('As wikitext')[1]
+        self.assertIn(f'[http://testserver/whirly/pr/{token}/img/1/full/ picture 1]', wiki)
+        self.client.post(self.url(), {'form': 'unpublish'})
+        self.assertEqual(Client().get(f'/whirly/pr/{token}/img/1/').status_code, 404)
+        other = PressRelease.objects.create(title='Other', token='o' * 24)
+        self.assertEqual(Client().get(f'/whirly/pr/{other.token}/img/1/').status_code, 404)   # not another's picture
