@@ -2086,3 +2086,34 @@ class WakeLoan(models.Model):
         db_table = 'wake_loans'
         indexes = [models.Index(fields=['person', 'created_at'])]
 
+
+
+class DeployWatch(models.Model):
+    """
+    Someone waiting to be told when a candidate branch has merged and every server it goes to has deployed it
+    (Justin, #interfaces, 20 Dec 2026: "sometimes somebody is working on something, and then they hit a point
+    where they're waiting for someone else to merge-and-redeploy"). services/deploy_watches.py keeps them.
+
+    servers are the boxes the branch goes to, read when the watch is made; none (a repository no box runs) means
+    merged is the end of it. done_at is when it was told, and outcome what: 'deployed', 'merged' or 'closed'. A
+    watch let go of unfinished is deleted: there's nothing to keep.
+    """
+
+    person = models.CharField(max_length=64)
+    repo = models.CharField(max_length=64)
+    branch = models.CharField(max_length=200)
+    mood = models.CharField(max_length=120, blank=True, default='', help_text='Where they asked: where it is said')
+    servers = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    done_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    outcome = models.CharField(max_length=16, blank=True, default='')
+    said = models.UUIDField(null=True, blank=True, help_text='The message in the Mood that told them')
+
+    class Meta:
+        db_table = 'deploy_watches'
+        indexes = [models.Index(fields=['repo', 'branch']), models.Index(fields=['person', 'done_at'])]
+        constraints = [models.UniqueConstraint(fields=['person', 'repo', 'branch'], condition=models.Q(done_at__isnull=True),
+                                               name='deploy_watch_once')]
+
+    def __str__(self):
+        return f"{self.person} waits on {self.repo}:{self.branch}{f' ({self.outcome})' if self.outcome else ''}"

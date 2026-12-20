@@ -245,4 +245,7 @@ def record_deploy(name, state, commit='', by='', note='', commits=None):
         todo.forget_all()  # and a to-do item waiting on this deploy ticks at its next look (todo_types)
         # The standing list: every need this deploy carried is cleared, by it, now (Justin, #ramp, 10 Dec).
         deploy_needs.clear_for_deploy(name)
+        # And whoever asked to be told when their work went out, told now (services/deploy_watches.py).
+        from . import deploy_watches
+        deploy_watches.settle_quietly()
     return len(moods)

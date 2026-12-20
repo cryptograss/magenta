@@ -1402,6 +1402,10 @@
                          background: none; color: var(--accent); cursor: pointer; white-space: nowrap; overflow: hidden;
                          text-overflow: ellipsis; max-width: 32ch; }
   #toolsOpen .askmerge:hover, #toolsOpen a.askname:hover { text-decoration: underline; }
+  /* Tell me when it's deployed: dim until pressed (services/deploy_watches.py). */
+  #toolsOpen .askwatch { font: inherit; font-size: 11px; line-height: 1; padding: 0 1px; border: 0; background: none; cursor: pointer;
+                         opacity: .6; filter: grayscale(1); }
+  #toolsOpen .askwatch:hover, #toolsOpen .askwatch.on { opacity: 1; filter: none; }
   #tasks { display: none; flex-wrap: wrap; gap: 6px; padding: 2px 16px 0; font-size: 12px; color: var(--muted);
            max-width: 760px; margin: 0 auto; }
   #tasks.on { display: flex; }
@@ -2568,6 +2572,7 @@
   let current = null;       // slug
   let lastId = null;        // last turn id rendered, for ?after=
   let me = viewer || store.get('me', '') || '';
+  let watchingWork = null, watchingAsked = false;  // the merge pills' 🔔s: what this person waits to be told of (loadWatching)
   let lastSeen = store.get('lastSeen', {});   // slug -> iso
   let pathTrail = store.get('pathTrail', []);  // [{ slug, at, posted }]
   function recordPath(slug) {
@@ -5666,6 +5671,22 @@
       prev = null;
       return;
     }
+    if (e.type === 'deployed') {  // someone's watch done: merged and deployed, or closed (services/deploy_watches.py; Justin, 20 Dec 2026)
+      el.className = 'event';
+      const page = e.repo && e.branch
+        ? `/ramp/${encodeURIComponent(e.repo)}/${String(e.branch).split('/').map(encodeURIComponent).join('/')}/` : '/ramp/';
+      const boxes = (e.servers || []).map(s => `<b>${esc(s)}</b>`);
+      const what = e.outcome === 'closed' ? 'was closed without merging'
+        : e.outcome === 'merged' ? `is merged; no server runs ${esc(e.repo || 'it')}, so that's all of it`
+        : `is merged and deployed to ${boxes.length > 1 ? boxes.slice(0, -1).join(', ') + ' and ' + boxes[boxes.length - 1] : boxes.join('')}`;
+      const carried = Object.entries(e.carried || {}).map(([s, by]) => `${s}: ${by}`).join('\n');
+      el.innerHTML = `${e.outcome === 'closed' ? '✕' : '🚀'} <a href="${esc(page)}"${carried ? ` title="${esc(carried)}"` : ''}>${esc(e.repo || '')}:${esc(e.branch || '')}</a> ${what}`
+        + ((e.for || []).length ? ` · told ${(e.for || []).map(n => `<b>${esc(shown(n))}</b>`).join(', ')}, who asked` : '')
+        + ` · ${esc(stamp(e.created_at))}`;
+      container.appendChild(el);
+      prev = null;
+      return;
+    }
     if (e.type === 'release-draft') {  // a video sent to delivery-kid, with its draft page (services/delivery_kid.py)
       el.className = 'event';
       if (e.draft && videoWaiting) videoWaiting.paged(e.draft, e.page, e.title);  // its page is made: the panel moves on a step
@@ -6889,7 +6910,7 @@
     const row = (n, old) => {
       const found = moods.find(m => m.slug === n.mood);
       const where = found && !found.thread_of ? (found.title || n.mood) : n.mood;
-      const what = n.kind === 'answer' ? 'answered you' : n.kind === 'talk' ? 'on your talk page' : '';
+      const what = n.kind === 'answer' ? 'answered you' : n.kind === 'talk' ? 'on your talk page' : n.kind === 'deployed' ? 'says it\'s done' : '';
       return `<a class="note${old ? ' seen' : ''}" href="/moods/${encodeURIComponent(n.mood)}/#m-${esc(n.turn.id)}" data-mood="${esc(n.mood)}" data-id="${esc(n.turn.id)}">`
         + `<span class="who">${icon(n.turn.sender, n.from !== 'agent')}<b>${esc(shown(n.turn.sender))}</b>${what ? ' ' + what : ''}</span>`
         + ` <span class="where">#${esc(where)} · ${esc(ago(n.turn.created_at))}</span>`
@@ -7055,6 +7076,7 @@
     // Who and where in the title; the body, only what they said (Justin, 29 Oct: a phone's fill up fast).
     const where = mood ? (mood.thread_of ? '#' + mood.slug : mood.title || mood.slug) : n.mood;
     const title = n.kind === 'answer' ? `${n.turn.sender} answered you in ${where}` : n.kind === 'talk' ? `${n.turn.sender} edited your talk page`
+      : n.kind === 'deployed' ? `🚀 ${n.turn.repo}:${n.turn.branch}`
       : n.kind === 'mention' ? `${n.turn.sender} mentioned you in ${where}`
       : `${n.turn.sender} in ${where}`;
     if (heardAloud.has(n.turn.id)) return;  // read to them already
@@ -8666,7 +8688,12 @@
         + ` aria-label="${esc(shown(t.emergent))} asked"><span class="askdot" style="--who: ${agentColor(t.emergent)}"></span></a>`).join('');
       const label = esc(w.branch && repoOf[w.branch].size > 1 ? `${w.repo}:${w.branch}` : (w.branch || name));
       const page = w.branch ? `/ramp/${encodeURIComponent(w.repo)}/${String(w.branch).split('/').map(encodeURIComponent).join('/')}/` : '/ramp/';
-      pills.push({ at: by[by.length - 1].at, html: `<span class="askpill">${dots}${thumbsHtml(w.thumbs)}`
+      // A 🔔 to be told when it's merged and deployed (Justin, 20 Dec 2026; services/deploy_watches.py).
+      const ref = `${w.repo}:${w.branch}`, mine = !!(watchingWork && watchingWork.has(ref));
+      const bell = viewer && w.branch ? `<button type="button" class="askwatch${mine ? ' on' : ''}" data-repo="${esc(w.repo)}" data-branch="${esc(w.branch)}"`
+        + ` aria-pressed="${mine}" title="${mine ? `You'll be told when ${esc(ref)} is merged and deployed. Click to stop waiting`
+          : `Tell me when ${esc(ref)} is merged and deployed`}">${mine ? '🔔' : '🔕'}</button>` : '';
+      pills.push({ at: by[by.length - 1].at, html: `<span class="askpill">${dots}${thumbsHtml(w.thumbs)}${bell}`
         + (CAN_MERGE && window.magentaMerge
           ? `<button type="button" class="askmerge" data-repo="${esc(w.repo)}" data-branch="${esc(w.branch || '')}"`
             + ` data-number="${esc(w.number || '')}" title="Merge ${esc(name)}…">${label}</button>`
@@ -8676,6 +8703,7 @@
     pills.sort((a, b) => a.at < b.at ? -1 : 1);
     box.innerHTML = lines.map(l => l.html).join('<br>')
       + (pills.length ? `<div class="askpills">${pills.map(p => p.html).join('')}</div>` : '');
+    if (pills.length && viewer && watchingWork === null) loadWatching();
     // Each Merge… here, looked at before it's pressed: the sheet opens on it (Justin, 9 Nov).
     if (window.magentaMerge?.prefetch) box.querySelectorAll('button.askmerge').forEach(b =>
       magentaMerge.prefetch({ repo: b.dataset.repo, branch: b.dataset.branch, number: b.dataset.number || null }));
@@ -8709,6 +8737,45 @@
     const b = e.target.closest && e.target.closest('button.askmerge');
     if (b && window.magentaMerge?.prefetch) magentaMerge.prefetch({ repo: b.dataset.repo, branch: b.dataset.branch, number: b.dataset.number || null });
   }, { passive: true }));
+  // What this person is waiting to be told of (services/deploy_watches.py): asked once, kept as they press 🔔
+  // (watchingWork and watchingAsked are declared at the top: the asks are drawn before this line is reached).
+  async function loadWatching() {
+    if (watchingAsked) return;
+    watchingAsked = true;
+    try {
+      const r = await fetch('/api/ramp/watch/');
+      if (!r.ok) return;
+      watchingWork = new Set((await r.json()).watching.map(w => `${w.repo}:${w.branch}`));
+      renderAsksOpen();
+    } catch (e) {}
+  }
+  const andList = list => list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] : list.join('');
+  function doneWords(ref, done) {
+    const boxes = done.servers || [];
+    return done.outcome === 'closed' ? `${ref} was closed without merging.`
+      : done.outcome === 'merged' ? `${ref} is merged already, and no server runs it.`
+      : `${ref} is merged and deployed already${boxes.length ? ', to ' + andList(boxes) : ''}.`;
+  }
+  document.getElementById('toolsOpen').addEventListener('click', async e => {
+    const w = e.target.closest('button.askwatch');
+    if (!w) return;
+    e.preventDefault();
+    const { repo, branch } = w.dataset, ref = `${repo}:${branch}`, on = w.getAttribute('aria-pressed') !== 'true';
+    w.disabled = true;
+    try {
+      const r = await fetch('/api/ramp/watch/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+                                                  body: JSON.stringify({ repo, branch, on, mood: current }) });
+      const got = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(got.error || r.status);
+      watchingWork = watchingWork || new Set();
+      if (got.watching) watchingWork.add(ref); else watchingWork.delete(ref);
+      const boxes = got.servers || [];
+      showNote(!on ? `You won't be told about ${ref}.`
+        : got.watching ? `You'll be told when ${ref} is merged${boxes.length ? ' and deployed to ' + andList(boxes) : ''}: here, and by the bell.`
+        : got.done ? doneWords(ref, got.done) : `Watching ${ref}.`, 9000);
+    } catch (err) { showNote(`Not watching: ${err.message}`, 8000); }
+    renderAsksOpen();
+  });
   document.getElementById('toolsOpen').addEventListener('click', e => {
     const b = e.target.closest('button.askmerge');
     if (!b) return;

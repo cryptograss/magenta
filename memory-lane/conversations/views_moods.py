@@ -1369,7 +1369,8 @@ def notices_for(name, since, limit=NOTICES_MAX, everything=False):
         kept = [n for n in found if n['kind'] == 'mention'] + mentions
         rest = [n for n in found if n['kind'] != 'mention']
         found = kept + rest[:max(0, limit - len(kept))]
-    found += talk_page_notices(name, since) + helper_cut_notices(name, since)
+    from .services import deploy_watches
+    found += talk_page_notices(name, since) + helper_cut_notices(name, since) + deploy_watches.notices(name, since)
     found.sort(key=lambda n: n['turn']['created_at'], reverse=True)
     return found if len(found) <= limit else _mentions_first(found, limit)
 
@@ -1390,7 +1391,7 @@ def helper_cut_notices(name, since):
 
 def _mentions_first(found, limit):
     """At most `limit`, newest first, keeping every mention and talk-page note there's room for."""
-    told = [n for n in found if n['kind'] in ('mention', 'talk')][:limit]
+    told = [n for n in found if n['kind'] in ('mention', 'talk', 'deployed')][:limit]
     keep = {id(n) for n in told}
     keep |= {id(n) for n in [n for n in found if id(n) not in keep][:limit - len(told)]}
     return [n for n in found if id(n) in keep]
