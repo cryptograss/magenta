@@ -462,11 +462,13 @@ class Note(models.Model):
     MEETING = 'meeting'
     NOTE = 'note'
     STATUS = 'status'
+    APPLICATION = 'application'
     KINDS = [
         (EMAIL, 'Email'),
         (TEXT, 'Text'),
         (CALL, 'Call'),
         (MEETING, 'In person'),
+        (APPLICATION, 'Filled out an online application'),   # auntrhonda, #interfaces.other-web, 20 Dec 2026
         (NOTE, 'Note'),
         (STATUS, 'Status change'),
     ]
