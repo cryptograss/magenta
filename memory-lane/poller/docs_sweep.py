@@ -7,10 +7,11 @@ suggested change "alongside the code/resources that you are attempting to docume
 that is re's: whether a sentence and a file disagree, and which of the two is wrong. The rest is here, so
 that none of it is a model's choice (Artificial Dumb):
 
-    docs_sweep.py next  [--pages 3] [--bytes 24000]   the pages to read this run, and why each
+    docs_sweep.py next  [--pages 3] [--bytes 24000]   the pages to read this run, and why each; none at the ceiling
     docs_sweep.py queue [--top 20]                    the order, with each page's score and its reasons
     docs_sweep.py page run.json                       a run's page as wikitext, every quotation checked
-    docs_sweep.py board                               the board as wikitext: open findings, then the queue
+    docs_sweep.py recheck                             each open finding against the page and the code as they are now
+    docs_sweep.py board                               the board as wikitext: the cards waiting, then the queue
 
 State is on the wiki and nowhere else. Each run is a page, Emergent:Re/Docs sweep/<block>, holding a
 {{Docs swept}} for each page read and a {{Docs finding}} for each disagreement; this reads them back.
@@ -34,6 +35,18 @@ with a finding still open is left alone until the finding is closed: reading it 
 
 How many. Pages are taken from the top until --pages or --bytes of wikitext is reached; the first is
 always taken, whatever its size.
+
+The ceiling. A finding waits for a person only when it needs one: re fixes a page in the run that found it
+when her pick is "doc" (the code is the side we want, and only the page is wrong), and the card is written
+done. "system", "both" and "unsure" wait for a decision. Findings pile up until someone has time for them
+(Justin, 20 Dec 2026: "plan for them to build up for a bit and then be dealt with when we can get to it"),
+but no further than --ceiling (CEILING, 20, his number): with that many waiting, `next` gives no page, the
+run only rechecks what is waiting, and says so to a person, a reminder each run until the pile is under it.
+
+Rechecking (recheck). For each finding waiting for a decision: is its quotation still on the page as it is now, and are the
+lines it showed still in the file on the branch machines run? A quotation gone means someone has changed the
+page since, and the finding is closed as moot; lines gone mean the code moved, and the finding wants reading
+again. The tool says which; re writes it on the card.
 
 A run's page (page run.json). run.json is what re found:
 
@@ -88,6 +101,7 @@ REMOTE = 'hunter'
 MAX_LINES = 40     # of a file, in one finding: show the lines that matter
 PRE = '<pre style="white-space:pre; overflow-x:auto; margin:.4em 0 0 0;">'  # code as it is laid out: scrolled, not wrapped
 PICKS = ('doc', 'system', 'both', 'unsure')
+CEILING = 20       # decisions waiting, at most, before a run reads no new page (Justin, #docs-tests-qa, 20 Dec 2026)
 DAY = 86400.0
 
 
@@ -139,6 +153,15 @@ class Wiki:
                 if p.get('revisions'):
                     out[p['title']] = p['revisions'][0]['slots']['main'].get('content', '')
         return out
+
+    def now(self, title):
+        """(revision, wikitext) of a page as it is now; (None, '') if it's gone."""
+        d = self.get(action='query', titles=title, prop='revisions', rvprop='content|ids', rvslots='main')
+        pages = d.get('query', {}).get('pages', [])
+        if not pages or not pages[0].get('revisions'):
+            return None, ''
+        r = pages[0]['revisions'][0]
+        return r['revid'], r['slots']['main'].get('content', '')
 
     def at(self, rev):
         """(title, wikitext) of a revision."""
@@ -245,6 +268,17 @@ def block_of(title):
 def is_open(finding):
     """Still wanting something: a decision, or the work the decision asked for. "leave" asks for none."""
     return not finding.get('done') and finding.get('decision', '').strip().lower() != 'leave'
+
+
+def is_waiting(finding):
+    """Open and no decision yet: waiting for a person, and counted against the ceiling."""
+    return is_open(finding) and not finding.get('decision', '').strip()
+
+
+def at_ceiling(findings, ceiling=CEILING):
+    """How many wait for a person, and whether that is the ceiling or past it."""
+    n = sum(1 for f in findings if is_waiting(f))
+    return n, n >= ceiling
 
 
 def sources_of(sweep):
@@ -468,6 +502,11 @@ def run_page(run, wiki, repos, findings_so_far, now=None):
         else:
             raise Refused(f'{name}: a finding shows a file\'s lines (repo, path, lines) or an address (url)')
         fields.update(why=prose('why', f.get('why'), name), pick=f['pick'], fix=prose('fix', f.get('fix'), name))
+        if f.get('done'):
+            if f['pick'] != 'doc':
+                raise Refused(f'{name}: only a "doc" pick is fixed in the run that found it; '
+                              f'"{f["pick"]}" waits for a person')
+            fields['done'] = prose('done', f['done'], name)
         cards.append(call('Docs finding', fields))
         ids.setdefault(f['page'], []).append(fid)
 
@@ -488,25 +527,86 @@ def run_page(run, wiki, repos, findings_so_far, now=None):
     return '\n'.join(lines + ['\n\n'.join(cards)]).rstrip() + '\n'
 
 
+# --- rechecking what is open ---------------------------------------------------------------
+
+def quoted(finding):
+    """The page's words a card holds, as they were quoted."""
+    says = re.sub(r'^<nowiki>|</nowiki>$', '', finding.get('says', '').strip())
+    return re.sub(r'\s+', ' ', unescape(says)).strip()
+
+
+def shown(finding):
+    """The file's lines a card holds, as they were copied."""
+    body = unescape(finding.get('shows', ''))
+    body = body[body.find('>') + 1:] if body.startswith('<pre') else body
+    return body.rsplit('</pre>', 1)[0].strip('\n')
+
+
+def recheck(findings, wiki, repos):
+    """[(finding, state, says)] for each finding waiting for a decision: 'moot' (the page no longer says it),
+    'moved' (the lines it showed aren't in the file now) or 'stands'. One decided already is left out: its page
+    changing is the decision being carried out. Pages are read once each."""
+    out, pages = [], {}
+    for f in findings:
+        if not is_waiting(f):
+            continue
+        if f['page'] not in pages:
+            rev, text = wiki.now(f['page'])
+            pages[f['page']] = (rev, fold(text))
+        rev, text = pages[f['page']]
+        if quoted(f) not in text:
+            out.append((f, 'moot', f'the page no longer says it (revision {rev})' if rev else 'the page is gone'))
+            continue
+        if f.get('repo') and f.get('path'):
+            try:
+                now = repos.git(f['repo'], 'show', f"{repos.ref(f['repo'])}:{f['path']}")
+            except Refused as e:
+                out.append((f, 'moved', str(e)))
+                continue
+            if shown(f) not in now:
+                out.append((f, 'moved', f"its lines are no longer in {f['path']} as they were; read it again"))
+                continue
+        out.append((f, 'stands', 'both sides as they were'))
+    return out
+
+
 # --- the board ---------------------------------------------------------------------------
 
 def cell(text):
     return re.sub(r'\s+', ' ', str(text)).replace('|', '{{!}}')
 
 
-def board(ordered, swept, findings, docs, top=15, per_run=3):
-    open_ones = [f for f in findings if is_open(f)]
+def card(finding):
+    """A finding's card again, as its run's page has it, for the board."""
+    return call('Docs finding', {k: v for k, v in finding.items() if k not in ('run', 'block')})
+
+
+def board(ordered, swept, findings, docs, top=15, per_run=3, ceiling=CEILING):
+    waiting = [f for f in findings if is_waiting(f)]
+    decided = [f for f in findings if is_open(f) and not is_waiting(f)]
     read = sum(1 for p in docs if p['title'] in swept)
+    full = len(waiting) >= ceiling
     out = [f"''Made by <code>docs_sweep.py board</code> from the runs' pages, and made again each run; how it all works is on "
-           f"[[Cryptograss:Docs sweep]]. Don't edit this page: answer a finding on its own run's page, or in #docs-tests-qa.''", '',
-           f"'''{len(open_ones)} findings open.''' {read} of {len(docs)} pages have been read at least once; "
-           f"at {per_run} a run, a full round is about {max(1, -(-len(docs) // per_run))} runs.", '',
-           '== Open findings ==']
-    if open_ones:
-        out += ['{| class="wikitable sortable"', '! Finding !! Page !! What !! re\'s pick !! Decision']
-        for f in open_ones:
+           f"[[Cryptograss:Docs sweep]]. Don't edit this page: answer a finding in #docs-tests-qa by its number, or write "
+           f"<code>decision=</code> on its card on its own run's page.''", '',
+           f"'''{len(waiting)} waiting for a decision''', of at most {ceiling}"
+           + (": '''the ceiling is reached, so runs read no new page until some are answered.'''" if full else
+              f"; at {ceiling}, runs stop reading new pages.")
+           + f" {read} of {len(docs)} pages have been read at least once; at {per_run} a run, a full round is about "
+           f"{max(1, -(-len(docs) // per_run))} runs.", '',
+           '== Waiting for a decision ==']
+    if waiting:
+        out += ['Oldest first. Each says "doc", "system", "both" or "leave".', '']
+        for f in waiting:
+            out += [f"From [[{f['run']}#{f['id']}|the run at block {block_of(f['run']):,}]]:", card(f), '']
+    else:
+        out += ['None.', '']
+    out += ['== Decided, waiting on re ==']
+    if decided:
+        out += ['{| class="wikitable sortable"', '! Finding !! Page !! What !! Decision']
+        for f in decided:
             out += ['|-', f"| [[{f['run']}#{f['id']}|{f['id']}]] || [[:{f['page']}]] || {cell(f.get('title', ''))} || "
-                          f"{cell(f.get('pick', ''))} || {cell(f.get('decision', '')) or 'none yet'}"]
+                          f"{cell(f.get('decision', ''))}"]
         out += ['|}']
     else:
         out += ['None.']
@@ -523,13 +623,14 @@ def board(ordered, swept, findings, docs, top=15, per_run=3):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('command', choices=('next', 'queue', 'page', 'board'))
+    parser.add_argument('command', choices=('next', 'queue', 'page', 'recheck', 'board'))
     parser.add_argument('run', nargs='?', help='for page: the run, as JSON')
     parser.add_argument('--wiki', default=WIKI)
     parser.add_argument('--repos', default='/home/re/workspace', help='where the clones are')
     parser.add_argument('--pages', type=int, default=3)
     parser.add_argument('--bytes', type=int, default=24000)
     parser.add_argument('--top', type=int, default=20)
+    parser.add_argument('--ceiling', type=int, default=CEILING, help='decisions waiting before a run reads no new page')
     args = parser.parse_args(argv)
     wiki, repos = Wiki(args.wiki), Repos(args.repos)
     try:
@@ -539,12 +640,24 @@ def main(argv=None):
                 parser.error('page needs the run, as JSON')
             print(run_page(json.loads(Path(args.run).read_text()), wiki, repos, findings), end='')
             return 0
+        if args.command == 'recheck':
+            checked = recheck(findings, wiki, repos)
+            for f, state, says in checked:
+                print(f"{f['id']:>5}  {state:6}  {f['page']}: {says}")
+            if not checked:
+                print('nothing waits for a decision')
+            return 0
+        waiting, full = at_ceiling(findings, args.ceiling)
+        if args.command == 'next' and full:
+            print(f'ceiling: {waiting} findings wait for a decision, at most {args.ceiling}. Read no new page this run: '
+                  f'recheck the open ones, and remind a person that they wait.')
+            return 0
         pages = wiki.pages()
         ordered = queue(pages, swept, findings, repos, time.time())
         if args.command == 'board':
             print(board(ordered, swept, findings, [p for p in pages if is_doc(p)
                                                     and (swept.get(p['title']) or {}).get('kind') != 'record'],
-                        per_run=args.pages), end='')
+                        per_run=args.pages, ceiling=args.ceiling), end='')
             return 0
         for q in (take(ordered, args.pages, args.bytes) if args.command == 'next' else ordered[:args.top]):
             print(f"{q['score']:6.1f}  tier {q['tier']}  {q['length']:6d} bytes  rev {q['rev']}  {q['title']}\n"
