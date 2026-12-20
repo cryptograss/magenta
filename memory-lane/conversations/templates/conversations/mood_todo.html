@@ -228,6 +228,7 @@
     const meta = [`${t.emoji} ${esc(t.label)}` + (it.kind && it.kind.toLowerCase() !== it.type ? ` (written “${esc(it.kind)}”)` : ''),
                   it.said_url ? `<a href="${esc(it.said_url)}">what asked for it</a>` : '',
                   it.long ? '<span title="Over 120 characters: shorten it, and put the rest in its note">long</span>' : '',
+                  it.verify_problem ? `<span class="verify-problem" title="A verify item ticks itself for the one page it links: write it again with a verify block, a page a line">⚠️ ${esc(it.verify_problem)}</span>` : '',
                   it.priority ? `priority ${it.priority} of 5` : '',
                   it.whoKeys.length ? 'waits on ' + it.whoKeys.map(whoName).join(', ') : 'anyone’s to take',
                   `<a href="/moods/${esc(it.mood)}/#${esc(itemId(it))}">#${esc(it.mood_title)}</a>`].filter(Boolean);
