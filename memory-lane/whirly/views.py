@@ -13,9 +13,9 @@ from datetime import date, timedelta
 from functools import wraps
 
 from django.db import OperationalError
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Max, Q
 from django.db.models.functions import Coalesce
-from django.http import Http404, HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -26,11 +26,11 @@ from conversations.services import mood_auth
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
-from . import instagram, jmap, mail, marks, prefs, showpage
+from . import instagram, jmap, mail, marks, pictures, prefs, showpage
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailState, MediaItem,
-                     Note, Pitch, PressRelease, Scene, Show, Tag, Venue, instagram_handle)
+                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Venue, instagram_handle)
 from . import reading
 from .routers import has_own
 
@@ -776,6 +776,30 @@ def press_release(request, pk):
             release.version += 1
             release.saved_by, release.saved_at = request.whirly_reader, timezone.now()
             release.save()
+        elif form == 'images':
+            # Pictures with it (Justin, 20 Dec 2026), each numbered for the words to place: ![caption](img:<n>).
+            files = request.FILES.getlist('images')
+            made = []
+            for f in files:
+                ready = pictures.prepared(f.read(PressImage.MAX_BYTES + 1)) if f.size <= PressImage.MAX_BYTES else None
+                if ready is None:
+                    return _press_release_page(request, release, status=400,
+                                               error=f"{f.name} wasn't kept: is it a picture, under 25 MB? Nothing else was kept either.")
+                made.append(ready)
+            n = (release.images.aggregate(top=Max('n'))['top'] or 0)
+            for mime, full, shown, (width, height) in made:
+                n += 1
+                PressImage.objects.create(release=release, n=n, mime=mime, full=full, shown=shown, width=width,
+                                          height=height, uploaded_by=request.whirly_reader,
+                                          credit=(request.POST.get('credit') or '').strip()[:200])
+        elif form == 'image':
+            image = get_object_or_404(PressImage, release=release, n=request.POST.get('n') or 0)
+            if request.POST.get('drop'):
+                image.delete()
+            else:
+                image.caption = (request.POST.get('caption') or '').strip()[:300]
+                image.credit = (request.POST.get('credit') or '').strip()[:200]
+                image.save(update_fields=['caption', 'credit'])
         elif form == 'publish':
             if not release.token:
                 release.token, release.published_at = secrets.token_urlsafe(18), timezone.now()
@@ -787,9 +811,55 @@ def press_release(request, pk):
     return _press_release_page(request, release)
 
 
-def _press_release_page(request, release, status=200, theirs=None):
+def _press_images(release, public=False, absolute=None):
+    """The release's pictures by number, as marks.figure() takes them: at Whirly's own addresses, or at the
+    published release's (public), made absolute by `absolute` (request.build_absolute_uri) if given."""
+    out = {}
+    for image in release.images.defer('full', 'shown'):
+        base = (reverse('whirly:press_public_image', args=[release.token, image.n]) if public
+                else reverse('whirly:press_image', args=[release.pk, image.n]))
+        full = base + 'full/'
+        scale = min(1, PressImage.SHOWN_EDGE / max(image.width, image.height, 1))
+        out[image.n] = {'src': base, 'href': absolute(full) if absolute else full, 'caption': image.caption,
+                        'credit': image.credit, 'width': round(image.width * scale), 'height': round(image.height * scale),
+                        'full_width': image.width, 'full_height': image.height, 'n': image.n, 'ext': image.ext}
+    return out
+
+
+def _picture(image, which, name):
+    response = HttpResponse(bytes(image.full if which == 'full' else image.shown), content_type=image.mime)
+    if which == 'full':
+        response['Content-Disposition'] = f'inline; filename="{name}-{image.n}.{image.ext}"'
+    return response
+
+
+@private
+def press_image(request, pk, n, which='shown'):
+    """A release's picture, for Whirly's own people."""
+    image = get_object_or_404(PressImage, release_id=pk, n=n)
+    response = _picture(image, which, f'press-release-{pk}')
+    response['Cache-Control'] = 'private, max-age=300'
+    return response
+
+
+@require_GET
+@own_database
+def press_public_image(request, token, n, which='shown'):
+    """A published release's picture: only while it is published, at its address."""
+    release = PressRelease.objects.filter(token=token).exclude(token='').first() if len(token) >= 20 else None
+    image = PressImage.objects.filter(release=release, n=n).first() if release else None
+    if image is None:
+        raise Http404('No such picture.')
+    response = _picture(image, which, re.sub(r'[^a-z0-9]+', '-', release.title.lower()).strip('-')[:60] or 'press')
+    response['Cache-Control'] = 'public, max-age=300'
+    response['X-Robots-Tag'] = 'noindex, nofollow'
+    return response
+
+
+def _press_release_page(request, release, status=200, theirs=None, error=''):
     sent = release.sent.select_related('contact')
     sent_to = {i.contact_id for i in sent}
+    images = _press_images(release)
     tag = request.GET.get('tag', '')
     people = Contact.objects.prefetch_related('tags').order_by('name')
     if tag:
@@ -798,7 +868,10 @@ def _press_release_page(request, release, status=200, theirs=None):
         'here': 'media', 'release': release, 'sent': sent,
         'people': [p for p in people if p.pk not in sent_to], 'tags': Tag.objects.all(), 'tag': tag,
         'today': date.today(), 'reader': request.whirly_reader,
-        'shown': marks.to_html(release.body), 'wikitext': marks.to_wikitext(release.body),
+        'shown': marks.to_html(release.body, images), 'images': list(images.values()), 'error': error,
+        'wikitext': marks.to_wikitext(release.body, _press_images(release, public=True,
+                                                                  absolute=request.build_absolute_uri)
+                                      if release.token else None),
         'public_url': request.build_absolute_uri(reverse('whirly:press_public', args=[release.token])) if release.token else '',
         'theirs': theirs}, status=status)
 
@@ -812,8 +885,10 @@ def press_public(request, token):
     release = PressRelease.objects.filter(token=token).exclude(token='').first() if len(token) >= 20 else None
     if release is None:
         raise Http404('No such press release.')
+    images = _press_images(release, public=True)
     response = render(request, 'whirly/press_public.html', {
-        'release': release, 'shown': marks.to_html(release.body), 'artists': prefs.get('artists')})
+        'release': release, 'shown': marks.to_html(release.body, images), 'images': list(images.values()),
+        'artists': prefs.get('artists')})
     response['X-Robots-Tag'] = 'noindex, nofollow'
     response['Referrer-Policy'] = 'no-referrer'
     return response
