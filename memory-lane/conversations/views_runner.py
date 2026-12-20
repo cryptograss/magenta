@@ -434,11 +434,14 @@ def api_running(request, slug):
         return JsonResponse({'error': 'unauthorized'}, status=401)
     Mood.by_slug_or_404(slug)
     try:
-        since = json.loads(request.body).get('since')
+        body = json.loads(request.body)
+        since = body.get('since')
         since = None if since is None else float(since)
+        # A task's turn: the task lines it answers (services/task_answers.py).
+        tasks = [str(t) for t in body.get('tasks') or [] if isinstance(t, str)]
     except (ValueError, AttributeError, TypeError):
         return JsonResponse({'error': 'expected {"since": <epoch seconds> or null}'}, status=400)
-    return JsonResponse({'running': set_running(slug, agent, since).get(agent)})
+    return JsonResponse({'running': set_running(slug, agent, since, tasks=tasks).get(agent)})
 
 
 @csrf_exempt  # authenticated by the runner's key

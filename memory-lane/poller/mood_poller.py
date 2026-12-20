@@ -244,11 +244,14 @@ class MoodAPI:
                                   headers={'Authorization': f'Bearer {self.key}'}, timeout=30)
         return response.status_code == 200
 
-    def running(self, slug, since):
-        """Say the agent's turn in `slug` is still running, since `since` (epoch seconds); None, that it ended."""
+    def running(self, slug, since, tasks=None):
+        """Say the agent's turn in `slug` is still running, since `since` (epoch seconds); None, that it ended.
+        `tasks`: the task lines a task's turn answers, so its answer goes to /tasks/ (memory-lane
+        services/task_answers.py)."""
         if not self.key:
             return False
-        response = self.http.post(f'{self.base}/api/moods/{slug}/running/', json={'since': since},
+        response = self.http.post(f'{self.base}/api/moods/{slug}/running/',
+                                  json={'since': since, **({'tasks': list(tasks)} if tasks else {})},
                                   headers={'Authorization': f'Bearer {self.key}'}, timeout=30)
         return response.status_code == 200
 
@@ -2466,6 +2469,10 @@ class MoodPoller:
         # (a comment, or a reply in a link's discussion) -- routed, not left to the agent to remember. A command's
         # turn answers its post too, so the day's report names who typed it, not a self-awakening.
         options['answers'] = [t['id'] for t in owed]
+        if not commands and all(t.get('via') == 'task' for t in owed):
+            # A task's turn: its answer goes to /tasks/, not the Mood's stream (memory-lane services/task_answers.py;
+            # Justin, #ramp, 20 Dec 2026).
+            options['tasks'] = [t['id'] for t in owed]
         if not commands:
             options['flight'] = flight
 
@@ -2853,7 +2860,7 @@ class MoodPoller:
 
     RUNNING_EVERY = 120  # seconds between "still running" (mood_view.RUNNING_FOR is 300)
 
-    def heartbeat(self, slug):
+    def heartbeat(self, slug, tasks=None):
         """Tell the Mood, until the returned event is set, that this agent's turn there is still running:
         a tool call can run half an hour and write nothing, and the record alone then reads it as dead
         (Justin, #usage, 28 Oct). Ends by saying it has ended, so the Mood needn't wait out the lapse."""
@@ -2864,7 +2871,10 @@ class MoodPoller:
 
         def say(value):
             try:
-                self.api.running(slug, value)
+                if tasks:
+                    self.api.running(slug, value, tasks=tasks)
+                else:
+                    self.api.running(slug, value)
             except Exception as e:  # the indicator lapsing is no reason to stall a turn
                 logger.warning(f'{slug}: could not say whether the turn is running: {e}')
 
@@ -2915,6 +2925,7 @@ class MoodPoller:
         new_session = options.pop('new_session', None) or str(uuid.uuid4())
         answers = options.pop('answers', None)
         crosstalk = options.pop('crosstalk', False)
+        tasks = options.pop('tasks', None)  # a task's turn: the task lines it answers (heartbeat)
         began = self.now().isoformat()
         if session_id is None:  # a new session starts in its Mood's directory; one resumed stays where it ran
             home = self.mood_dir(slug)
@@ -2980,7 +2991,7 @@ class MoodPoller:
                 limits[info.get('rateLimitType') or ''] = info
             if put:
                 put(event)
-        beating = self.heartbeat(slug)
+        beating = self.heartbeat(slug, tasks=tasks)
         try:
             new_session, reply = self.waker.wake(session_id, prompt, new_session_id=new_session,
                                                  on_event=on_event, stop=stop,

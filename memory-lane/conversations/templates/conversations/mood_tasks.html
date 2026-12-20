@@ -14,6 +14,7 @@
   h1 { font-size: 20px; margin: 4px 0 4px; }
   h2 { font-size: 15px; margin: 22px 0 8px; }
   .lede { color: var(--muted); margin: 0 0 14px; font-size: 13px; }
+  tr.answer td { border-top: none; padding-top: 0; } .said { margin: 6px 0; font-size: 13px; white-space: normal; } .said .num { color: var(--muted); margin-right: 4px; }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; background: var(--code); padding: 1px 4px; border-radius: 3px; }
@@ -115,6 +116,13 @@
       <td>{% if r.slot %}schedule{% else %}{{ r.by }}{% endif %}</td>
       <td><span class="state {{ r.state }}">{{ r.state }}</span>{% if r.reason %} <span class="why">{{ r.reason }}</span>{% endif %}</td>
     </tr>
+    {% if r.said %}
+    <tr class="answer" id="m-{{ r.id }}"><td></td><td colspan="5">
+      <details{% if forloop.first %} open{% endif %}><summary>what {{ r.agent }} answered ({{ r.said|length }} message{{ r.said|length|pluralize }})</summary>
+      {% for s in r.said %}<div class="said"><span class="num">{{ s.at|date:"H:i" }}Z</span> {{ s.text|linebreaksbr }}</div>{% endfor %}
+      </details>
+    </td></tr>
+    {% endif %}
     {% empty %}
     <tr><td colspan="6">None yet.</td></tr>
     {% endfor %}
