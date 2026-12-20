@@ -81,6 +81,9 @@ def with_types(items):
         typed['said_url'] = said_url(item.get('said'))
         typed['long'] = len(' '.join(str(item.get('task') or '').split())) > TASK_MAX
         typed['rank'] = list(rank(typed))
+        problem = verify_problem(typed)
+        if problem:
+            typed['verify_problem'] = problem
         out.append(typed)
     return out
 
@@ -283,6 +286,23 @@ def wiki_title(link):
         return None
     title = urllib.parse.unquote(title).replace('_', ' ').strip()
     return title or None
+
+
+def verify_problem(item):
+    """What's wrong with an open verify item, if it can't tick itself for every page it asks for: it links no
+    page ('links no page'; Special:VerifyBotEdits counts as none), or its task names a page besides the one it
+    links ('names more than one page'). '' if nothing. Written with a ```verify block, it's neither
+    (services/verify_block.py; Justin, 20 Dec 2026: "one page per todo item, and we need links")."""
+    if item.get('type') != 'verify' or item.get('done'):
+        return ''
+    title = wiki_title(item.get('link'))
+    if not title or title.lower().startswith('special:'):
+        return 'links no page'
+    named = {' '.join(m.group(1).replace('_', ' ').split()) for m in _WIKILINK.finditer(str(item.get('task') or ''))}
+    named = {n[0].upper() + n[1:] for n in named if n}
+    if named - {title[0].upper() + title[1:]}:
+        return 'names more than one page'
+    return ''
 
 
 def _key(title):
