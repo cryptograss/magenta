@@ -15,7 +15,8 @@ other two were never asked for again. So whoever wants a page verified writes, a
 A line per page: its title (as [[it]] or bare), then ": " and what changed. `who:` says whose verify it is
 (justin, if not said). Each line becomes its own item on the Mood's list, the link built from the title, so
 nobody types one: kind verify, `said` this message. A page with an open verify item on the list already gets
-none. The block stays in the message as written: it says which pages were asked for.
+none. The block stays in the message as written: it says which pages were asked for. To show the syntax
+without making items, fence it in four backticks (````text ... ````): a block inside one is never read.
 
 Who may: anyone the record knows (a ThinkingEntity: the emergents and the team), never a passer-by. Written by
 the to-do bot (todo_ticks.Bot), in the background; with no bot set up, nothing is written.
@@ -32,6 +33,10 @@ _BLOCK = re.compile(r'^```verify[ \t]*\n(.*?)\n?```[ \t]*$', re.S | re.M)
 _LINE = re.compile(r'^\s*[-*]?\s*(?:\[\[)?([^\[\]|]+?)(?:\|[^\[\]]*)?(?:\]\])?\s*:\s+(\S.*?)\s*$')
 _WHO = re.compile(r'^\s*who\s*:\s*(\S.*?)\s*$', re.I)
 _TODO_END = re.compile(r'</(todo|pre)>', re.I)
+# A block shown, not meant: inside a fence of four backticks or more (````text ... ````), as when explaining the
+# syntax in a Mood (re, #ramp 20 Dec 13:26Z: magent's own example at 13:25Z would have made two items).
+_QUOTED = re.compile(r'^(`{4,})[^\n]*\n.*?^\1[ \t]*$', re.S | re.M)
+_WIKILINK = re.compile(r'\[\[([^\[\]|]+?)(?:\|([^\[\]]+?))?\]\]')
 MAX_PAGES = 20      # in one message
 WHAT_MAX = 100      # characters of what changed, in the task (the rest goes to the note)
 DEFAULT_WHO = 'justin'
@@ -50,7 +55,7 @@ def refused(text):
 
 def _parse(text):
     pages, bad = [], []
-    for block in _BLOCK.finditer(text or ''):
+    for block in _BLOCK.finditer(_QUOTED.sub('', text or '')):
         who = DEFAULT_WHO
         lines = [line for line in block.group(1).splitlines() if line.strip()]
         for line in lines:
@@ -80,7 +85,9 @@ def link(title):
 def item_text(page, said):
     """The page's item, as YAML lines. Every value JSON-quoted: a quote in what changed can't break the list
     (gospels-and-project-30m was unreadable for eight days, Dec 2026, over two double quotes)."""
-    what = page['what']
+    # Links in what changed are read as words: a second [[page]] in the task would mark the item as naming two
+    # (todo_types.verify_problem; re, #ramp 20 Dec 13:26Z).
+    what = _WIKILINK.sub(lambda m: (m.group(2) or m.group(1)).strip(), page['what'])
     task = f"Verify [[{page['title']}]]: {what if len(what) <= WHAT_MAX else what[:WHAT_MAX - 1].rstrip() + '…'}"
     q = lambda s: json.dumps(s, ensure_ascii=False)  # noqa: E731 -- a JSON string is a YAML double-quoted one
     lines = [f'- task: {q(task)}', f"  who: {q(page['who'])}", '  kind: verify', f"  link: {q(link(page['title']))}"]

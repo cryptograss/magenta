@@ -33,6 +33,11 @@ class ParseTest(TestCase):
         self.assertEqual([p['title'] for p in verify_block.parse(text)], ['Main Page'])
         self.assertEqual(verify_block.refused(text), ['Cryptograss:Mood', 'Special:VerifyBotEdits: all of them'])
 
+    def test_a_block_quoted_in_four_backticks_is_not_read(self):
+        self.assertEqual(verify_block.parse(f'How to write one:\n\n````text\n{BLOCK}````\n\nThat is all.'), [])
+        self.assertEqual(verify_block.parse('Inline: ```` ```verify ```` is the fence.'), [])
+        self.assertEqual(len(verify_block.parse(f'````text\nshown\n````\n{BLOCK}')), 2)
+
     def test_no_block_nothing(self):
         self.assertEqual(verify_block.parse('Verify Main Page: the lead'), [])
 
@@ -67,6 +72,13 @@ class ItemsTest(TestCase):
         text, added = verify_block.with_items(None, verify_block.parse(BLOCK)[:1], '')
         self.assertTrue(text.startswith('<todo>\n- task: '))
         self.assertEqual(len(todo.parse(text)), 1)
+
+    def test_a_link_in_what_changed_is_read_as_words(self):
+        pages = [{'title': 'Cryptograss:Mood', 'what': 'the Todo section, as [[Cryptograss:Moods/Instructions|the bullet]] says',
+                  'who': 'justin'}]
+        [item] = todo_types.with_types(todo.parse(verify_block.with_items(None, pages, '')[0]))
+        self.assertEqual(item['task'], 'Verify [[Cryptograss:Mood]]: the Todo section, as the bullet says')
+        self.assertNotIn('verify_problem', item)
 
     def test_a_long_what_changed_goes_to_the_note(self):
         what = 'x' * 150
