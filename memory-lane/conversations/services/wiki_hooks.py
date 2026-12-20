@@ -172,6 +172,11 @@ def _release(_title, _user):
     return 'release lists forgotten'
 
 
+def _scene_calendars(title, _user):
+    from . import scene_calendars
+    return scene_calendars.changed(title)
+
+
 def _pattern(page):
     """A page entry as a matcher: an exact title, or a pattern: * for any text short of a / (a User: subpage is
     not a card), ** for any text (every page under Cryptograss:Emergents/)."""
