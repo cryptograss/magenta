@@ -9268,7 +9268,23 @@
       });
     });
     suggest.classList.add('on');
+    fitSuggest();
+    suggest.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });  // the arrow keys' choice stays in sight
   }
+  // The list opens upward from the box, and scrolls rather than running off the top of the page (Justin,
+  // 20 Dec: the slash commands did). 52vh counts the whole screen, keyboard and all; this counts what's
+  // seen: from under the Mood's bar (main clips the list, and the bar sits over it), or from the top of what
+  // a phone's keyboard leaves, down to the box.
+  function fitSuggest() {
+    suggest.style.maxHeight = '';
+    const vv = window.visualViewport, main = document.getElementById('main'), bar = document.getElementById('topbar');
+    const top = Math.max(vv ? vv.offsetTop : 0, main ? main.getBoundingClientRect().top : 0,
+                         bar ? bar.getBoundingClientRect().bottom : 0) + 6;
+    const room = Math.floor(suggest.getBoundingClientRect().bottom - top);
+    if (room > 0 && suggest.scrollHeight > room) suggest.style.maxHeight = Math.max(room, 96) + 'px';
+  }
+  window.visualViewport?.addEventListener('resize', () => { if (suggest.classList.contains('on')) fitSuggest(); });
+  window.addEventListener('resize', () => { if (suggest.classList.contains('on')) fitSuggest(); });
   function acceptSuggest(i) {
     const at = wordAtCaret(); if (!at || !choices[i]) return;
     const before = sayBox.value.slice(0, at.start), after = sayBox.value.slice(sayBox.selectionStart);

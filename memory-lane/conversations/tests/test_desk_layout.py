@@ -128,3 +128,15 @@ class DeskLayoutTest(SimpleTestCase):
         self.assertIn("+ `${avatar(b._agent, false)}<span class=\"caret\">", html)
         self.assertIn("fetch('/api/avatars/')", html)
         self.assertIn('.av { display: none; }', html)  # none on a phone
+
+
+class SuggestFitsTest(SimpleTestCase):
+
+    def test_the_list_scrolls_rather_than_running_off_the_top(self):
+        html = PAGE.read_text()
+        # Fitted to what's seen between the Mood's bar (or a phone's keyboard) and the box (Justin, 20 Dec).
+        self.assertIn('function fitSuggest() {', html)
+        self.assertIn("bar ? bar.getBoundingClientRect().bottom : 0) + 6;", html)
+        self.assertIn("suggest.style.maxHeight = Math.max(room, 96) + 'px';", html)
+        # The arrow keys' choice stays in sight.
+        self.assertIn("suggest.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });", html)
