@@ -63,7 +63,9 @@ class LendTest(TestCase):
         lent = self.say(self.client_for('justin', 'key'), '/lend skyler 2')
         self.assertEqual(lent.status_code, 201)
         self.assertIn('skyler may wake emergents, look-only, until', lent.json()['note'])
-        self.assertEqual(Message.objects.get(id=lent.json()['id']).content, '/lend skyler 2')  # the Mood shows it
+        # The Mood shows it, and what it did (Justin, 20 Dec: "needs some kind of confirmation").
+        self.assertEqual(Message.objects.get(id=lent.json()['id']).content,
+                         '/lend skyler 2\n🔑 ' + lent.json()['note'])
 
         said = self.say(sky, '@magent soundcheck at five?')
         self.assertEqual(said.status_code, 201)
