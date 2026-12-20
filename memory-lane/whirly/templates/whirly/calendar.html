@@ -96,7 +96,7 @@
     <label for="a-contact">With</label><select id="a-contact" name="contact"><option value="">nobody yet</option>
       {% for c in contacts %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}</select>
     <label for="a-maybe">or possible dates: a range, or several</label>
-    <input type="text" id="a-maybe" name="maybe_dates" placeholder="2027-03-12 to 2027-03-14, 2027-03-20">
+    <input type="text" id="a-maybe" name="maybe_dates" placeholder="March 12 to 14, 3/20/2027">
     <p class="foot"><button type="button" class="quiet" data-close>Never mind</button><button type="submit">Add the show</button></p>
     <datalist id="venue-pages">{% for t in wiki_venues %}<option value="{{ t }}">{% endfor %}</datalist>
     <datalist id="scene-names">{% for sc in scenes %}<option value="{{ sc.name }}">{% endfor %}</datalist>

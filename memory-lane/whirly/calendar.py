@@ -31,32 +31,94 @@ def noon(day):
 
 
 # --- dates typed as text ---
+# As people type them (auntrhonda, #interfaces.other-web, 20 Dec 2026: "whirly refused to accept any dates I tried
+# to put in the date line, even if I put numbers or words"): 2027-03-13, 3/13/2027, 3/13/27, 3/13, March 13 2027,
+# Mar 13th, 13 March, a weekday before any of them; ranges with "to", a dash or "..", and "March 13-15" or
+# "3/13-15" within a month. Month first, as in the States. A day with no year is the next one from today.
 
-_RANGE = re.compile(r'^(\d{4}-\d{2}-\d{2})\s*(?:\.\.|to|–|—|-(?=\s))\s*(\d{4}-\d{2}-\d{2})$')
+MONTHS = {name: n for n, names in enumerate([
+    ('january', 'jan'), ('february', 'feb'), ('march', 'mar'), ('april', 'apr'), ('may',), ('june', 'jun'),
+    ('july', 'jul'), ('august', 'aug'), ('september', 'sep', 'sept'), ('october', 'oct'), ('november', 'nov'),
+    ('december', 'dec')], 1) for name in names}
+_MONTH = '(' + '|'.join(sorted(MONTHS, key=len, reverse=True)) + r')\.?'
+_WEEKDAY = re.compile(r'^(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\.?,?\s+', re.I)
+_ISO = re.compile(r'^(\d{4})-(\d{1,2})-(\d{1,2})$')
+_SLASHED = re.compile(r'^(\d{1,2})/(\d{1,2})(?:/(\d{2}|\d{4}))?$')
+_MONTH_DAY = re.compile(r'^' + _MONTH + r'\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?$', re.I)
+_DAY_MONTH = re.compile(r'^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?' + _MONTH + r'(?:,?\s+(\d{4}))?$', re.I)
+_SPAN = re.compile(r'\s*(?:\.\.|\bto\b|\bthrough\b|\bthru\b|–|—|\s-\s)\s*', re.I)
+_SHORT_SPAN = re.compile(r'^(.*?)(\d{1,2})(?:st|nd|rd|th)?\s*[-–]\s*(\d{1,2})(?:st|nd|rd|th)?((?:,?\s+\d{4}|/\d{2,4})?)$', re.I)
+_PIECES = re.compile(r'[;\n]+|,(?!\s*\d{4}\b(?!-))')        # a comma before a year is the date's own
 
 
-def parse_dates(text):
-    """'2027-03-13 to 2027-03-15, 2027-03-20' -> those four days, sorted. Raises ValueError, saying
-    which piece it couldn't read."""
+def read_day(text, after=None):
+    """One day as typed (above), or ValueError."""
+    text = _WEEKDAY.sub('', ' '.join((text or '').split()).strip(' .,'))
+    after = after or today()
+    year = None
+    m = _ISO.match(text)
+    if m:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    m = _SLASHED.match(text)
+    if m:
+        month, day, year = int(m.group(1)), int(m.group(2)), m.group(3)
+    else:
+        m = _MONTH_DAY.match(text)
+        if m:
+            month, day, year = MONTHS[m.group(1).lower()], int(m.group(2)), m.group(3)
+        else:
+            m = _DAY_MONTH.match(text)
+            if not m:
+                raise ValueError(text)
+            day, month, year = int(m.group(1)), MONTHS[m.group(2).lower()], m.group(3)
+    if year:
+        return date(int(year) + (2000 if len(year) == 2 else 0), month, day)
+    found = date(after.year, month, day)
+    return found if found >= after else date(after.year + 1, month, day)
+
+
+def _span(piece, after):
+    """[first, last] days of a piece: one day, or a range."""
+    try:
+        day = read_day(piece, after)
+        return day, day
+    except ValueError:
+        pass
+    ends = _SPAN.split(piece)
+    if len(ends) == 2 and ends[0].strip() and ends[1].strip():
+        start = read_day(ends[0], after)
+        try:
+            end = read_day(ends[1], after)
+        except ValueError:                      # "March 13 to 15": the month carried over
+            end = date(start.year, start.month, int(ends[1].strip().rstrip('stndrh')))
+        if end < start and not re.search(r'\d{4}|/\d{2}$', ends[1]):     # "Dec 30 to Jan 2": into the next year
+            end = date(end.year + 1, end.month, end.day)
+        return start, end
+    m = _SHORT_SPAN.match(piece)
+    if m and m.group(1).strip():                # "March 13-15", "3/13-15/2027"
+        head, first, last, tail = m.group(1), m.group(2), m.group(3), m.group(4) or ''
+        start = read_day(f'{head}{first}{tail}', after)
+        return start, date(start.year, start.month, int(last))
+    raise ValueError(piece)
+
+
+def parse_dates(text, after=None):
+    """'March 13 to 15, 3/20/2027' (or as 2027-03-13 to 2027-03-15, 2027-03-20) -> those four days, sorted.
+    Raises ValueError, saying which piece it couldn't read."""
     days = set()
-    for piece in re.split(r'[,;\n]+', text or ''):
+    for piece in _PIECES.split(text or ''):
         piece = piece.strip()
         if not piece:
             continue
-        m = _RANGE.match(piece)
         try:
-            if m:
-                start, end = date.fromisoformat(m.group(1)), date.fromisoformat(m.group(2))
-                if end < start:
-                    start, end = end, start
-                if (end - start).days >= MAX_DAYS_IN_A_RANGE:
-                    raise ValueError(f'{piece}: a range of at most {MAX_DAYS_IN_A_RANGE} days')
-                days.update(start + timedelta(n) for n in range((end - start).days + 1))
-            else:
-                days.add(date.fromisoformat(piece))
-        except ValueError as e:
-            raise ValueError(str(e) if 'range of' in str(e) else
-                             f"can't read '{piece}': dates as 2027-03-13, ranges as 2027-03-13 to 2027-03-15") from None
+            start, end = _span(piece, after)
+        except ValueError:
+            raise ValueError(f"can't read '{piece}': try 3/13/2027, March 13, or a range, March 13 to 15") from None
+        if end < start:
+            start, end = end, start
+        if (end - start).days >= MAX_DAYS_IN_A_RANGE:
+            raise ValueError(f'{piece}: a range of at most {MAX_DAYS_IN_A_RANGE} days')
+        days.update(start + timedelta(n) for n in range((end - start).days + 1))
     return sorted(days)
 
 

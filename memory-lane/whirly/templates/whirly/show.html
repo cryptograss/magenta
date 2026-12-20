@@ -91,7 +91,7 @@
         <label style="display:inline-flex; gap:5px; align-items:center; margin:0; color:var(--ink); font-size:13px"><input type="checkbox" name="set_stones"{% if show.set_stones %} checked{% endif %}> set stones</label>
       </div>
       {% if not show.confirmed %}<label for="d-maybe">Possible dates, until it's settled: a range or several (they show on the calendar)</label>
-      <input type="text" id="d-maybe" name="maybe_dates" value="{{ show.maybe_text }}" placeholder="2027-03-12 to 2027-03-14, 2027-03-20">{% endif %}
+      <input type="text" id="d-maybe" name="maybe_dates" value="{{ show.maybe_text }}" placeholder="March 12 to 14, 3/20/2027">{% endif %}
       <label for="d-contact">With</label>
       <select id="d-contact" name="contact"><option value="">nobody yet</option>
         {% for c in contacts %}<option value="{{ c.pk }}"{% if c.pk == show.contact_id %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>

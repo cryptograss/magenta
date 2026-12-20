@@ -24,6 +24,26 @@ class DatesTest(TestCase):
         text = '2027-03-13 to 2027-03-15, 2027-03-20'
         self.assertEqual(cal.format_dates(cal.parse_dates(text)), text)
 
+    def test_as_people_type_them(self):
+        # auntrhonda, 20 Dec 2026: "whirly refused to accept any dates I tried to put in the date line, even if I
+        # put numbers or words".
+        after = date(2026, 12, 20)
+        for typed, meant in [
+            ('3/13/2027', '2027-03-13'), ('3/13/27', '2027-03-13'), ('3/13', '2027-03-13'),
+            ('March 13 2027', '2027-03-13'), ('Mar 13th', '2027-03-13'), ('13 March', '2027-03-13'),
+            ('Fri March 13, 2027', '2027-03-13'), ('sept. 4', '2027-09-04'),
+            ('March 13, 2027, March 20, 2027', '2027-03-13, 2027-03-20'),
+            ('March 13-15', '2027-03-13 to 2027-03-15'), ('Mar 13 – Mar 15', '2027-03-13 to 2027-03-15'),
+            ('March 13 to 15; 3/20', '2027-03-13 to 2027-03-15, 2027-03-20'),
+            ('3/13-15/2027', '2027-03-13 to 2027-03-15'),
+            ('Dec 30 to Jan 2', '2026-12-30 to 2027-01-02'),          # into the next year
+            ('Dec 20', '2026-12-20'), ('Dec 19', '2027-12-19'),        # no year: the next one from today
+        ]:
+            self.assertEqual(cal.format_dates(cal.parse_dates(typed, after)), meant, typed)
+        for wrong in ('feb 30', 'next tuesday', '13/13'):
+            with self.assertRaisesRegex(ValueError, "can't read .*try 3/13/2027", msg=wrong):
+                cal.parse_dates(wrong, after)
+
     def test_what_it_cant_read(self):
         with self.assertRaisesRegex(ValueError, "can't read 'March'"):
             cal.parse_dates('2027-03-13, March')
