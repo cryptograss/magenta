@@ -16,8 +16,10 @@ agent can edit pages, so it can propose a task but not set one going.
     schedule  when it runs by itself: "daily 09:00", "mondays 09:00", "weekdays
               18:30" (UTC), or "every 7200 blocks" (at Ethereum heights that are
               multiples of it); several joined by commas; none: only on call
-    cap       the most the agent may spend in that Mood in a day, in dollars:
-              past it, the task doesn't start, and says so
+    cap       the most the agent may spend in that Mood in a day, in dollars paid:
+              past it, the task doesn't start, and says so. A turn on the Claude
+              plan (Claude Code) isn't paid in dollars, so it spends none of it
+              (spent_today)
     tools     full (it may change things: edit the wiki, push a branch) or
               look (the default: read and search only)
     model     the model the task runs on, named as a Mood's model setting is
@@ -320,21 +322,38 @@ def last_slot(schedule, now, block=None):
 
 # --- what it has cost --------------------------------------------------------------
 
-def spent_today(agent, mood, now, task=None):
-    """Dollars the agent's turns in this Mood cost over the past day (the runner's turn-result rows). With
+def spent_today(agent, mood, now, task=None, on_plan=False):
+    """Dollars the agent's turns in this Mood paid over the past day (the runner's turn-result rows). With
     `task`, only the turns that task's own lines woke (the row's `answers`): the cap is the task's, and the
-    Mood's conversation mustn't spend it (magent, #ops 1 Nov: a busy Mood refused every journal for days)."""
+    Mood's conversation mustn't spend it (magent, #ops 1 Nov: a busy Mood refused every journal for days).
+
+    A turn on Claude Code runs on the Claude plan, and pays in a share of the plan's windows, not dollars
+    (services/plan.py). The cost_usd Claude Code reports is what the same work would cost through the API, at list
+    price: $5 for one journal on Fable or Opus with a long record, so every daily journal was refused for a week
+    against a $1 cap that nothing was being charged against (Justin, #ops, 20 Dec 2026: "wildly inflated dollar
+    costs"). So those turns spend none of the cap; Pi's do, at what its vendor billed. A turn with no rows of its
+    own to say which harness ran it is counted, so a doubt never lets money through. With on_plan, the sum is the
+    other way round: the list price of the turns on the plan, for saying, never for refusing."""
     from conversations.models import Message
+    from .usage import harness_of
     since = now - timedelta(days=1)
     rows = Message.objects.filter(mood=mood, sender_id='system', content__type='turn-result',
                                   content__agent=agent, created_at__gte=since)
-    costs = [c for c in rows.values_list('content', flat=True) if isinstance(c, dict)]
+    costs = [(s, c) for s, c in rows.values_list('session_id', 'content') if isinstance(c, dict)]
     if task is not None:
         lines = {str(i) for i in Message.objects.filter(
             source_file=SOURCE, mood=mood, content__for=agent, content__task=task,
             created_at__gte=since - timedelta(hours=1)).values_list('id', flat=True)}
-        costs = [c for c in costs if lines & {str(a) for a in c.get('answers') or []}]
-    return sum(float(c.get('cost_usd') or 0) for c in costs)
+        costs = [(s, c) for s, c in costs if lines & {str(a) for a in c.get('answers') or []}]
+    # Which harness ran each turn, by its own rows (usage.harness_of): Pi names itself ('pi 1.5.2 · openrouter');
+    # Claude Code gives its version, or nothing, as the transcript watcher writes it.
+    clients = {}
+    for session, client in (Message.objects.filter(session_id__in={s for s, _ in costs if s}, sender_id=agent)
+                            .values_list('session_id', 'client_version')):
+        if not clients.get(session, '').startswith('pi'):
+            clients[session] = client or ''
+    plan = lambda session: session in clients and not clients[session].startswith('pi')
+    return sum(float(c.get('cost_usd') or 0) for s, c in costs if plan(s) == on_plan)
 
 
 # --- starting it --------------------------------------------------------------------
@@ -361,6 +380,10 @@ def start(task, by, params=None, mood=None, slot=None, now=None):
             spent = spent_today(task.agent, where, now, task=task.name)
             if spent >= task.cap:
                 raise Refused(f"{task.agent}'s {task.name} has spent ${spent:.2f} here in the past day; its cap is ${task.cap:.2f}")
+            # What its turns on the Claude plan would have cost through the API: said, never held against it.
+            listed = spent_today(task.agent, where, now, task=task.name, on_plan=True)
+            if listed:
+                content['plan_list_usd'] = round(listed, 2)
         content['state'] = 'asked'
     except Refused as e:
         content.update(state='refused', reason=str(e))

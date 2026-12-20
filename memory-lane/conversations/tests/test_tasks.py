@@ -211,11 +211,42 @@ class StartingTest(TestCase):
         events = self.client.get('/api/moods/connectome/turns/').json()['events']
         self.assertEqual([(e['type'], e['state'], e['task']) for e in events], [('task', 'refused', 'Connect')])
 
-    def turn_result(self, cost, answers=None):
+    def turn_result(self, cost, answers=None, client=False):
+        """A turn's cost row; with client, the turn's own row too, as its harness wrote it: Pi's 'pi 1.5.2 ·
+        openrouter', Claude Code's version ('2.1.322') or None (the transcript watcher's)."""
         system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
+        session = str(uuid.uuid4())
+        if client is not False:
+            blu, _ = ConversationParticipant.objects.get_or_create(name='blu', defaults={'participant_type': 'agent'})
+            Message.objects.create(id=uuid.uuid4(), sender=blu, mood=self.mood, session_id=session, client_version=client,
+                                   content=[{'type': 'text', 'text': 'Done.'}])
         Message.objects.create(id=uuid.uuid4(), sender=system, mood=self.mood, source_file='ingest-mood-runner',
+                               session_id=session,
                                content={'type': 'turn-result', 'agent': 'blu', 'cost_usd': cost,
                                         **({'answers': answers} if answers else {})})
+
+    def test_turns_on_the_claude_plan_spend_none_of_the_cap(self):
+        # Justin, #ops, 20 Dec 2026: Claude Code's cost is the API's list price, and the plan pays for the turn.
+        first = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.turn_result(5.58, answers=[str(first.id)], client='2.1.322')
+        self.turn_result(3.10, answers=[str(first.id)], client=None)
+        line = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.assertEqual(line.content['state'], 'asked', line.content.get('reason'))
+        self.assertEqual(line.content['plan_list_usd'], 8.68)  # said, not held against it
+
+    def test_pi_s_turns_spend_it_at_what_the_vendor_billed(self):
+        first = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.turn_result(1.25, answers=[str(first.id)], client='pi 1.5.2 · openrouter')
+        self.turn_result(0.80, answers=[str(first.id)], client='pi 1.5.2 · anthropic')  # Pi's Anthropic is the API key's
+        self.turn_result(9.00, answers=[str(first.id)], client='2.1.322')
+        line = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.assertEqual(line.content['state'], 'refused')
+        self.assertIn("blu's Connect has spent $2.05 here in the past day; its cap is $2.00", line.content['reason'])
+
+    def test_a_turn_that_doesn_t_say_its_harness_is_counted(self):
+        first = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.turn_result(2.50, answers=[str(first.id)])  # no rows of its own: a doubt never lets money through
+        self.assertEqual(tasks.start(self.task(), 'justin', params={'names': 'x'}).content['state'], 'refused')
 
     def test_over_its_cap_it_doesnt_start(self):
         first = tasks.start(self.task(), 'justin', params={'names': 'x'})
