@@ -246,10 +246,57 @@ class CardTest(TestCase):
         self.assertEqual(findings[0]['decision'], 'both')
         self.assertEqual((swept['Cryptograss:Tasks']['kind'], swept['Cryptograss:Tasks']['block']), ('record', 26670000))
 
-    def test_the_board_lists_what_is_open_and_what_is_next(self):
+    def test_a_page_fixed_in_the_run_is_done_and_only_a_doc_pick_can_be(self):
+        text = self.made(self.run_of(done='re, revision 23545'))
+        _, findings = ds.records({'Emergent:Re/Docs sweep/26659500': text})
+        self.assertEqual(findings[0]['done'], 're, revision 23545')
+        self.assertFalse(ds.is_open(findings[0]))
+        self.assertEqual(ds.at_ceiling(findings), (0, False))
+        for pick in ('system', 'both', 'unsure'):
+            with self.assertRaisesRegex(ds.Refused, f'only a "doc" pick is fixed in the run.*"{pick}" waits for a person'):
+                self.made(self.run_of(pick=pick, done='re, revision 1'))
+
+    def test_the_ceiling_counts_only_what_waits_for_a_person(self):
+        waiting = [{'id': f'D{i}'} for i in range(19)]
+        decided = [{'id': 'D90', 'decision': 'doc'}, {'id': 'D91', 'done': 'rev 5'}, {'id': 'D92', 'decision': 'leave'}]
+        self.assertEqual(ds.at_ceiling(waiting + decided), (19, False))
+        self.assertEqual(ds.at_ceiling(waiting + decided + [{'id': 'D99'}]), (20, True))
+        self.assertEqual(ds.at_ceiling(waiting, ceiling=10), (19, True))
+
+    def test_recheck_says_which_are_moot_which_moved_and_which_stand(self):
+        _, findings = ds.records({'Emergent:Re/Docs sweep/26659500': self.made(self.run_of())})
+        f = findings[0]
+
+        class Now:
+            def __init__(self, text):
+                self.text = text
+
+            def now(self, title):
+                return 99, self.text
+
+        self.assertEqual([(g['id'], state) for g, state, _ in ds.recheck(findings, Now(self.PAGE), self.repos)],
+                         [('D1', 'stands')])
+        moot = ds.recheck(findings, Now("'''Hunter''' runs four containers."), self.repos)
+        self.assertEqual((moot[0][1], moot[0][2]), ('moot', 'the page no longer says it (revision 99)'))
+        moved = dict(f, shows=f"{ds.PRE}\n{ds.escape('def gone():')}\n</pre>")
+        self.assertEqual(ds.recheck([moved], Now(self.PAGE), self.repos)[0][1], 'moved')
+        # Decided already, it is being carried out: its page changing is expected, so it isn't rechecked.
+        self.assertEqual(ds.recheck([dict(f, decision='doc')], Now(''), self.repos), [])
+
+    def test_the_board_shows_the_cards_waiting_and_what_is_next(self):
         _, findings = ds.records({'Emergent:Re/Docs sweep/26659500': self.made(self.run_of())})
         ordered = ds.queue([page('Magenta:Help')], {}, findings, NoRepos(), NOW)
         text = ds.board(ordered, {}, findings, [page('Magenta:Help'), page('Cryptograss:Tasks')])
-        self.assertIn("'''1 findings open.''' 0 of 2 pages", text)
-        self.assertIn('| [[Emergent:Re/Docs sweep/26659500#D1|D1]] || [[:Cryptograss:Tasks]] || What the cap counts || doc || none yet', text)
+        self.assertIn("'''1 waiting for a decision''', of at most 20; at 20, runs stop reading new pages. 0 of 2 pages", text)
+        self.assertIn('From [[Emergent:Re/Docs sweep/26659500#D1|the run at block 26,659,500]]:\n{{Docs finding\n|id=D1\n', text)
+        # The card on the board reads back as the run's own, code and all.
+        _, again = ds.records({'Emergent:Re/Docs sweep/26659500': text})
+        strip = lambda fs: [{k: v for k, v in g.items() if k not in ('run', 'block')} for g in fs]
+        self.assertEqual(strip(again), strip(findings))
         self.assertIn('| [[:Magenta:Help]] || 1 || 22.0 || never swept; last edited 30 days ago', text)
+        decided = [dict(findings[0], decision='both')]
+        text = ds.board(ordered, {}, decided, [page('Magenta:Help')])
+        self.assertIn('== Waiting for a decision ==\nNone.', text)
+        self.assertIn('| [[Emergent:Re/Docs sweep/26659500#D1|D1]] || [[:Cryptograss:Tasks]] || What the cap counts || both', text)
+        full = ds.board(ordered, {}, findings, [page('Magenta:Help')], ceiling=1)
+        self.assertIn("'''the ceiling is reached, so runs read no new page until some are answered.'''", full)
