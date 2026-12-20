@@ -68,7 +68,7 @@ def makers_offered():
 
 RECENT_BUNDLES = 8  # the newest bundles made, shown atop the instructions bundles section
 
-SECTIONS = ('tidings', 'polls', 'prompts', 'status', 'todo', 'deploys', 'ramp', 'tasks', 'journals', 'verify',
+SECTIONS = ('tidings', 'polls', 'prompts', 'status', 'todo', 'deploys', 'ramp', 'alarms', 'tasks', 'journals', 'verify',
             'hooks', 'traffic', 'settings')
 
 
@@ -254,6 +254,15 @@ def journals_page(request):
     chevron menu"."""
     from .services import journals
     return render(request, 'conversations/mood_journals.html', {'board': journals.board(), 'embed': True})
+
+
+@section('alarms')
+def alarms_page(request):
+    """The checks that went red (services/alarms.py): each with its build, where the check is written, what woke
+    whom, and what was found. Justin, #ramp, 20 Dec 2026: "Somewhere urgent, but with very clear context and links
+    to docs reminding us what caused the wake"."""
+    from .services import alarms
+    return render(request, 'conversations/mood_alarms.html', {'board': alarms.board(), 'embed': True})
 
 
 @section('tasks')
@@ -642,6 +651,9 @@ def api_tidings_badges(request):
     if tasks_since:
         from .services.task_answers import latest
         got = {**got, 'tasks': sum(1 for t in latest()['times'] if t > tasks_since)}
+        # And the checks red now: the bar's red badge, until each is green (services/alarms.py).
+        from .services.alarms import red_count
+        got['alarms'] = red_count()
     return JsonResponse(got)
 
 

@@ -44,6 +44,7 @@ urlpatterns = [
     path('hooks/', views_settings.hooks_page, name='mood_hooks'),
     path('traffic/', views_settings.traffic_page, name='mood_traffic'),
     path('api/traffic/', views_settings.api_traffic, name='api_traffic'),  # /stats/ is Caddy's: the dashboards themselves
+    path('alarms/', views_settings.alarms_page, name='mood_alarms'),
     path('tasks/', views_settings.tasks_page, name='mood_tasks'),
     path('journals/', views_settings.journals_page, name='mood_journals'),
     path('ramp/', views_settings.ramp_page, name='mood_ramp'),

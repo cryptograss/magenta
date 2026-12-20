@@ -492,7 +492,8 @@ def line(c):
     if c.get('state') == 'refused':
         return f"✗ {who} didn't start ({how}): {c.get('reason', '')}"
     if c.get('answered'):
-        return f"▶ {who}, started {how} · its answer is on /tasks/"
+        # A red check's: what the emergent found is on /alarms/, beside the alarm (services/alarms.py).
+        return f"▶ {who}, started {how} · its answer is on /{'alarms' if c.get('by') == 'jenkins' else 'tasks'}/"
     return f"▶ {who}, started {how}"
 
 
