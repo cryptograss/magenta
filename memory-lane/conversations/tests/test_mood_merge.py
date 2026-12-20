@@ -131,3 +131,25 @@ class MergeToolTest(TestCase):
         self.assertEqual(code, 1)
         self.assertIn('--as', said)
         self.assertNotIn('\x1b', said)
+
+
+class SourceTest(TestCase):
+    """The commits are read from githouse, not GitHub, with the key that signs (Justin, #ops, 14 Dec 2026)."""
+
+    def test_githouse_is_the_source(self):
+        self.assertTrue(mood_merge.SOURCE.startswith('ssh://git@maybelle.pickipedia.xyz:2222/'))
+        self.assertNotIn('github', mood_merge.SOURCE)
+
+    def test_the_fetch_uses_the_signing_key(self):
+        from unittest import mock
+        seen = {}
+
+        def run(args, **kw):
+            seen['env'] = kw.get('env')
+            return mock.Mock(returncode=0, stdout='', stderr='')
+        with mock.patch.object(mood_merge.subprocess, 'run', run):
+            mood_merge.git('/tmp/x.git', 'ls-remote', 'ssh://example/x.git', key='/home/j/.ssh/id_ed25519')
+        self.assertEqual(seen['env']['GIT_SSH_COMMAND'], "ssh -i '/home/j/.ssh/id_ed25519' -o IdentitiesOnly=yes")
+        with mock.patch.object(mood_merge.subprocess, 'run', run):
+            mood_merge.git('/tmp/x.git', 'rev-parse', 'HEAD')
+        self.assertIsNone(seen['env'])  # local git: no ssh, nothing changed

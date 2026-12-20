@@ -7,7 +7,7 @@
 
 What it does (Cryptograss:Moods/ramp/Plan, section 8):
 
-1. Fetches the branch and its target itself, from GitHub (until the flip), into a scratch repository,
+1. Fetches the branch and its target itself, from githouse (over ssh, with your key), into a scratch repository,
    and shows you `git log` and the diffstat of what would merge, computed here from those commits.
    Nothing it shows you comes from a service: a signature covers only what the signer was shown, and a
    service that chose what you saw could show one diff and hand over another commit (re, 7 Nov).
@@ -16,7 +16,7 @@ What it does (Cryptograss:Moods/ramp/Plan, section 8):
 3. Posts it to memory-lane, which only carries it. githouse, on maybelle, fetches it within seconds and
    checks everything itself: your signature against its own list of who may merge, the nonce, the
    expiry, that the branch hasn't moved, and the brakes (a ban, AZ5, root's freeze). Then it merges
-   --no-ff, exactly that commit, and pushes to GitHub.
+   --no-ff, exactly that commit, and pushes it on to GitHub, its mirror.
 4. Waits for githouse's answer, and says it.
 
 Your name comes from memory-lane, which knows whose key is whose (or --as). That's only a convenience:
@@ -39,7 +39,11 @@ import urllib.parse
 import urllib.request
 
 DEFAULT_BASE = 'https://magenta.pickipedia.xyz'
-SOURCE = 'https://github.com/cryptograss/{}.git'   # where the commits are read from, until the flip
+# Where the commits are read from: githouse, the copy merges happen in, on maybelle (the flip, 10 Nov 2026). It was
+# GitHub until 14 Dec 2026 (Justin, #ops: "it seems that we're still using it for `magenta.sh merge ...`?"): a mirror,
+# a step behind githouse whenever a forward lags, and a branch githouse has might not be there yet. Read over ssh
+# with the key that signs the order, which githouse already knows (it's the key you push with).
+SOURCE = 'ssh://git@maybelle.pickipedia.xyz:2222/{}.git'
 # Fixed here, never taken from a server: githouse checks merge orders in this namespace only.
 NAMESPACE = 'magenta-merge'
 HEADER = 'githouse merge order v1'
@@ -67,21 +71,24 @@ class Stop(Exception):
     """Nothing to sign, and why."""
 
 
-def git(where, *args):
-    done = subprocess.run(['git', '--git-dir', str(where), *args], capture_output=True, text=True)
+def git(where, *args, key=None):
+    env = None
+    if key:  # fetch with the key that signs: the one githouse knows you by
+        env = {**os.environ, 'GIT_SSH_COMMAND': f"ssh -i '{key}' -o IdentitiesOnly=yes"}
+    done = subprocess.run(['git', '--git-dir', str(where), *args], capture_output=True, text=True, env=env)
     if done.returncode != 0:
         raise Stop(f"git {args[0]}: {done.stderr.strip() or done.stdout.strip()}")
     return done.stdout
 
 
-def look(repo, branch, into, source, scratch):
+def look(repo, branch, into, source, scratch, key=None):
     """Fetch the branch and its target into scratch and say what merging it would bring:
     {'commit', 'into', 'tip', 'log', 'stat'}, all computed here."""
     url = source.format(repo)
     into = into or DEPLOYS_FROM.get(repo)
     subprocess.run(['git', 'init', '--quiet', '--bare', str(scratch)], check=True)
     listed = git(scratch, 'ls-remote', url, f'refs/heads/{branch}', *(f'refs/heads/{t}' for t in TARGETS),
-                 *([f'refs/heads/{into}'] if into else []))
+                 *([f'refs/heads/{into}'] if into else []), key=key)
     heads = {ref[len('refs/heads/'):]: sha for sha, ref in (line.split('\t', 1) for line in listed.splitlines())}
     if branch not in heads:
         raise Stop(f'{repo} has no branch {branch} at {url}')
@@ -91,7 +98,7 @@ def look(repo, branch, into, source, scratch):
     if not into:
         raise Stop(f"{repo} has none of {', '.join(TARGETS)}; say which with --into")
     git(scratch, 'fetch', '--quiet', '--no-tags', url,
-        f'+refs/heads/{branch}:refs/look/branch', f'+refs/heads/{into}:refs/look/into')
+        f'+refs/heads/{branch}:refs/look/branch', f'+refs/heads/{into}:refs/look/into', key=key)
     commit = git(scratch, 'rev-parse', 'refs/look/branch').strip()
     tip = git(scratch, 'rev-parse', 'refs/look/into').strip()
     if subprocess.run(['git', '--git-dir', str(scratch), 'merge-base', '--is-ancestor', commit, tip]).returncode == 0:
@@ -167,7 +174,7 @@ def main(argv=None, out=sys.stdout, ask=input, source=None, pause=time.sleep):
         return 2
     scratch = tempfile.mkdtemp(prefix='mood-merge-')
     try:
-        seen = look(repo, branch, args.into, source, os.path.join(scratch, 'look.git'))
+        seen = look(repo, branch, args.into, source, os.path.join(scratch, 'look.git'), key=args.key)
         name = args.name
         if not name:
             with open(args.key + '.pub') as f:

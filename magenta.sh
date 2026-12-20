@@ -82,7 +82,7 @@ SUBCOMMANDS:
                         the list itself.
   merge <repo>:<branch> [--into B] [--yes]
                         Merge a branch without a pull request. Fetches it and
-                        its target from GitHub itself, shows you git log and
+                        its target from githouse itself, shows you git log and
                         the diffstat it computed, and on your yes signs an
                         order with your SSH key (namespace magenta-merge).
                         memory-lane only carries it; githouse on maybelle
