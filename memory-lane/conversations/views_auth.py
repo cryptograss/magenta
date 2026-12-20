@@ -293,7 +293,8 @@ def api_say(request, slug):
         return JsonResponse({'error': 'slow down'}, status=429)
 
     # /lend <name> [hours] | off: an SSH-key sign-in lends waking to a PickiPedia sign-in, a day at most
-    # (services/wake_loans.py; Justin, #ops, 14 Dec 2026). Posted as written, so the Mood shows it.
+    # (services/wake_loans.py; Justin, #ops, 14 Dec 2026). Posted as written, so the Mood shows it, with what it
+    # did on a line under it, so it's plain it worked (Justin, #interfaces, 20 Dec 2026).
     from .services import wake_loans
     try:
         lent_note = wake_loans.command(said, device)
@@ -301,6 +302,7 @@ def api_say(request, slug):
         return JsonResponse({'error': str(e)}, status=400)
     if lent_note:
         note = lent_note
+        text = f'{text}\n{wake_loans.DONE_MARK}{lent_note}'
 
     def post(text, client_version=web_client(request, device)):
         text, _ = redact(text)

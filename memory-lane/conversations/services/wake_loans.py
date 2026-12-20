@@ -9,7 +9,8 @@ Someone signed in with an SSH key lends it in any Mood:
     /lend <name> off              taken back
 
 24 hours if no hours are said, and never more. The command is posted as written, so the Mood shows who lent what
-to whom. A key holder lends what they have: their own mention already wakes an emergent with its tools.
+to whom, with a line under it saying what it did ("🔑 skyler may wake emergents, look-only, until 21 Dec 00:33Z").
+A loan lends waking only: settings still take an SSH key (mood_auth.key_device). A key holder lends what they have: their own mention already wakes an emergent with its tools.
 
 While it's lent, each post <name> makes from a PickiPedia sign-in is marked as it's made (its client_version gets
 '/lent', and '/tools' for a loan of tools; views_auth.web_client). A post is judged by the moment it was made: one
@@ -25,6 +26,7 @@ from datetime import timedelta
 
 LENT_FOR = timedelta(hours=24)  # the most a loan runs, and how long one runs if no hours are said
 FORM = '/lend <name> [tools] [hours, 24 at most], or /lend <name> off'
+DONE_MARK = '🔑 '  # the line under a /lend that says what it did, as posted (views_auth.api_say)
 _COMMAND = re.compile(r'^/lend(?:\s|$)', re.I)
 _OFF = ('off', 'back', 'end', 'stop', '0')
 
