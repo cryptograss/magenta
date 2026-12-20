@@ -108,6 +108,16 @@ class SceneCalendarsWakeTest(TestCase):
         self.assertIn('calendars named', self.changed(now=NOW + timedelta(minutes=5)))
         self.assertNotEqual(self.lines()[0].content['calendars'], self.lines()[1].content['calendars'])
 
+    def test_a_site_that_said_no_is_named_and_one_not_asked_yet_is_not(self):
+        # The Dumb's words (pickipedia:blu/scene-refusal-says-why): a final no carries its reason after "not fetched";
+        # the two words alone are an address not asked yet, or a failure that may pass.
+        self.sources = [source('Eastside Bowl', notes='not fetched: HTTP 403 Forbidden'),
+                        source('The Basement', notes='not fetched: robots.txt says no'),
+                        source('The East Room', notes='not fetched')]
+        self.changed()
+        self.assertEqual(self.lines()[0].content['calendars'], [['Eastside Bowl', 'not fetched: HTTP 403 Forbidden'],
+                                                                ['The Basement', 'not fetched: robots.txt says no']])
+
     def test_only_a_scenes_file_is_one(self):
         self.assertEqual(scene_calendars.scene_of('Module:Scene/St._Pete.json'), 'St. Pete')
         for title in ('Module:Scene', 'Module:Scene/St. Pete.json/doc', 'Module:Scene/St. Pete', 'Scene tip/3'):
