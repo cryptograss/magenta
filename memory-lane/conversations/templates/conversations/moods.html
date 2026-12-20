@@ -2086,7 +2086,7 @@
   <span class="crumb" id="crumb"></span>
   <!-- Not a <nav>: the page's nav rule is the Moods pane's (190 px wide, scrolling, a border), and took these
        too -- "status" cut off, a scrollbar (Justin, 21 Oct). -->
-  <span class="sections" role="navigation" aria-label="Sections"><a href="/tidings/" data-section="tidings" data-tour="nav-tidings">tidings<span class="badge soft" data-badge="tidings" hidden></span><span class="badge" data-badge="comments" hidden></span></a><a href="/polls/" data-section="polls" data-tour="nav-polls" title="Polls & Plebiscites: every Mood's polls">polls</a><a href="/ramp/" data-section="ramp" title="The ramp: every open candidate branch, the last few merged">ramp</a><span class="morewrap"><button id="sectionsMoreBtn" type="button" class="morebtn" popovertarget="sectionsMoreMenu" title="More sections" aria-label="More sections">▾</button><div id="sectionsMoreMenu" class="moremenu" popover><a href="/prompts/" data-section="prompts">prompts</a><a href="/status/" data-section="status">status</a><a href="/todo/" data-section="todo">todo</a><a href="/deploys/" data-section="deploys" title="The deploy queue: one box for each server, and what has merged and waits for it">deploys</a><a href="/tasks/" data-section="tasks" title="Every emergent's tasks: what each page says, when each last ran">tasks</a><a href="/journals/" data-section="journals" title="The emergents' journals, newest entries first">journals</a><a href="https://pickipedia.xyz/wiki/Magenta:Clips" target="_blank" rel="noopener" title="The team's clips, and when each one fits (Magenta:Clips)">clips</a><a href="/verify/" data-section="verify" title="The wiki pages the emergents are told from (the bundle's segments), and which wait for a verify">instructions bundles</a><a href="/hooks/" data-section="hooks" title="What happens here when a page changes on PickiPedia: the hooks, the push and the log">wiki hooks</a><a href="/traffic/" data-section="traffic" title="Traffic: who comes to magenta and PickiPedia, and from where (public dashboards, no addresses)">stats</a></div></span></span>
+  <span class="sections" role="navigation" aria-label="Sections"><a href="/tidings/" data-section="tidings" data-tour="nav-tidings">tidings<span class="badge soft" data-badge="tidings" hidden></span><span class="badge" data-badge="comments" hidden></span></a><a href="/polls/" data-section="polls" data-tour="nav-polls" title="Polls & Plebiscites: every Mood's polls">polls</a><a href="/ramp/" data-section="ramp" title="The ramp: every open candidate branch, the last few merged">ramp</a><span class="morewrap"><button id="sectionsMoreBtn" type="button" class="morebtn" popovertarget="sectionsMoreMenu" title="More sections" aria-label="More sections">▾<span class="badge bot" data-badge="tasks" hidden></span></button><div id="sectionsMoreMenu" class="moremenu" popover><a href="/prompts/" data-section="prompts">prompts</a><a href="/status/" data-section="status">status</a><a href="/todo/" data-section="todo">todo</a><a href="/deploys/" data-section="deploys" title="The deploy queue: one box for each server, and what has merged and waits for it">deploys</a><a href="/tasks/" data-section="tasks" title="Every emergent's tasks: what each page says, when each last ran, and what each run answered">tasks<span class="badge bot" data-badge="tasks" hidden></span></a><a href="/journals/" data-section="journals" title="The emergents' journals, newest entries first">journals</a><a href="https://pickipedia.xyz/wiki/Magenta:Clips" target="_blank" rel="noopener" title="The team's clips, and when each one fits (Magenta:Clips)">clips</a><a href="/verify/" data-section="verify" title="The wiki pages the emergents are told from (the bundle's segments), and which wait for a verify">instructions bundles</a><a href="/hooks/" data-section="hooks" title="What happens here when a page changes on PickiPedia: the hooks, the push and the log">wiki hooks</a><a href="/traffic/" data-section="traffic" title="Traffic: who comes to magenta and PickiPedia, and from where (public dashboards, no addresses)">stats</a></div></span></span>
   {% if preview_label %}<span class="preview" title="A branch's code, not production; see the label for which record">{{ preview_label }}</span>{% endif %}
   <span class="grow"></span>
   <!-- The block, the servers and the bloom, in one drop-down (Justin, 3 Nov): folded, a dot for how the servers are. -->
@@ -12751,6 +12751,7 @@
     sectionFrames.hidden = name === 'moods';
     mergeSheetsFollow();
     if (name === 'tidings') markTidingsSeen();  // the badges count from this visit on
+    if (name === 'tasks' || (left === 'tasks' && left !== name)) markTasksSeen();  // its answers, seen
     if (name === 'tidings' && left !== 'tidings') miniHome();
     miniDodge();
     if (name !== 'moods') {
@@ -13067,10 +13068,21 @@
     badgesWere = { tidings: 0, comments: 0 };  // counted afresh from here: the next one new is news
     document.querySelectorAll('header [data-badge]').forEach(b => { b.hidden = true; });
   }
+  // The tasks' answers, which the stream leaves to /tasks/ (Justin, #ramp, 20 Dec 2026): counted since the viewer
+  // last opened Tasks, or from a day ago in a browser that never has.
+  function tasksSeenSince() {
+    if (!store.get('tasksSeen')) store.set('tasksSeen', String(Date.now() / 1000 - 86400));
+    return store.get('tasksSeen');
+  }
+  function markTasksSeen() {
+    store.set('tasksSeen', String(Date.now() / 1000));
+    document.querySelectorAll('header [data-badge="tasks"]').forEach(b => { b.hidden = true; });
+  }
   async function fetchBadges() {
     if (sectionNow === 'tidings') return;
     try {
-      const r = await fetch('/api/tidings/badges/?since=' + encodeURIComponent(tidingsSeenSince()));
+      const r = await fetch('/api/tidings/badges/?since=' + encodeURIComponent(tidingsSeenSince())
+                            + '&tasks_since=' + encodeURIComponent(sectionNow === 'tasks' ? String(Date.now() / 1000) : tasksSeenSince()));
       if (!r.ok) return;
       const d = await r.json();
       if (badgesWere && (d.tidings > badgesWere.tidings || d.comments > badgesWere.comments)) {
@@ -13083,6 +13095,11 @@
         b.hidden = !d[key];
         b.textContent = d[key];
       }
+      document.querySelectorAll('header [data-badge="tasks"]').forEach(b => {
+        b.hidden = !d.tasks || sectionNow === 'tasks';
+        b.textContent = d.tasks || '';
+        b.title = d.tasks ? `${d.tasks} task answer${d.tasks === 1 ? '' : 's'} since you last opened Tasks` : '';
+      });
     } catch (e) { /* the badges wait for the next poll */ }
   }
   // --- Going to a Mood by voice (Justin, 22 Oct: switching while moving, never looking) -------------------

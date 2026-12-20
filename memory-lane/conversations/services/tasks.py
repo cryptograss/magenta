@@ -491,6 +491,8 @@ def line(c):
     how = 'on its schedule' if c.get('by') == 'schedule' else f"by {c.get('by') or 'someone'}"
     if c.get('state') == 'refused':
         return f"✗ {who} didn't start ({how}): {c.get('reason', '')}"
+    if c.get('answered'):
+        return f"▶ {who}, started {how} · its answer is on /tasks/"
     return f"▶ {who}, started {how}"
 
 
@@ -535,10 +537,17 @@ def board(now=None, get=None, search=None):
         c = m.content if isinstance(m.content, dict) else {}
         return {'at': m.created_at, 'agent': c.get('for', ''), 'task': c.get('task', ''), 'mood': m.mood_slug,
                 'state': c.get('state', ''), 'reason': c.get('reason', ''), 'by': c.get('by', ''),
-                'slot': c.get('slot', ''), 'id': str(m.id)}
+                'slot': c.get('slot', ''), 'id': str(m.id), 'answered': bool(c.get('answered'))}
     rows = [dict(r, last=run(last[(r['agent'], r.get('name'))]) if (r['agent'], r.get('name')) in last else None)
             for r in pages]
-    return {'tasks': rows, 'recent': [run(m) for m in lines[:RECENT]], 'kept_for': BOARD_FOR}
+    from .task_answers import said
+    recent = []
+    for m in lines.select_related('mood')[:RECENT]:
+        r = run(m)
+        if r['answered']:
+            r['said'] = said(m)  # what it answered, here rather than in its Mood (services/task_answers.py)
+        recent.append(r)
+    return {'tasks': rows, 'recent': recent, 'kept_for': BOARD_FOR}
 
 
 def forget_board():

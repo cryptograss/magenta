@@ -435,6 +435,26 @@ class MoodPollerTest(TestCase):
         poller.poll_once()
         self.assertEqual((self.waker.options['model'], self.waker.options['effort']), ('opus', 'high'))
 
+    def test_a_tasks_turn_says_which_task_lines_it_answers(self):
+        # So memory-lane can leave the answer to /tasks/ (services/task_answers.py; Justin, #ramp, 20 Dec 2026).
+        from unittest import mock
+        import threading
+        beats = []
+
+        def heartbeat(poller_self, slug, tasks=None):
+            beats.append((slug, tasks))
+            return threading.Event()
+        started = dict(turn('a', 'task', 0, '@magent: your task Daily, on its schedule:\n\nWrite the day.'),
+                       via='task', is_human=False, full_tools=True)
+        with mock.patch.object(MoodPoller, 'heartbeat', heartbeat):
+            poller = self.make(FakeAPI([mention('m26', started)], sessions={'m26': ['s-local']}), minutes_now=0)
+            self.assertEqual(poller.poll_once(), ['m26'])
+            self.assertNotIn('tasks', self.waker.options)  # the poller's own, not the harness's
+            person = dict(turn('b', 'justin', 0), via='web')
+            poller = self.make(FakeAPI([mention('m26', person)], sessions={'m26': ['s-local']}), minutes_now=0)
+            poller.poll_once()
+        self.assertEqual(beats, [('m26', ['a']), ('m26', None)])
+
     def test_a_person_posting_with_a_task_is_answered_as_the_mood_is_set(self):
         owed = [dict(turn('a', 'task', 0), via='task', model='sonnet'), dict(turn('b', 'justin', 0), via='web')]
         self.assertEqual(MoodPoller.task_how(owed), {})

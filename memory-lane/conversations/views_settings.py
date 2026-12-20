@@ -632,7 +632,17 @@ def api_tidings_badges(request):
     except ValueError:
         return JsonResponse({'error': 'expected ?since= as an ISO time'}, status=400)
     device = mood_auth.device_for(request)
-    return JsonResponse(tiding_links.badges(since, viewer=device.entity_id if device else None))
+    got = tiding_links.badges(since, viewer=device.entity_id if device else None)
+    # And the tasks' answers since ?tasks_since= (epoch seconds): the ▾ menu's badge, for what the stream no longer
+    # shows (services/task_answers.py; Justin, #ramp, 20 Dec 2026: "badges and counts to remind us to look").
+    try:
+        tasks_since = float(request.GET.get('tasks_since') or 0)
+    except ValueError:
+        tasks_since = 0
+    if tasks_since:
+        from .services.task_answers import latest
+        got = {**got, 'tasks': sum(1 for t in latest()['times'] if t > tasks_since)}
+    return JsonResponse(got)
 
 
 @require_http_methods(['GET', 'POST'])

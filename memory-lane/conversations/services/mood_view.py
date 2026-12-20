@@ -1195,7 +1195,10 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
     """
     from conversations.models import ThinkingEntity
 
+    from .task_answers import answer_of, windows
+
     speakers = set(ThinkingEntity.objects.values_list('name', flat=True))
+    answers = windows(mood)  # a task's answer is on /tasks/, not here (Justin, #ramp, 20 Dec 2026)
     rows = mood.messages.filter(is_sidechain=False).select_related('sender', 'tooluse', 'thought')
     if after is not None:
         rows = rows.filter(created_at__gt=after.created_at)
@@ -1216,6 +1219,8 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
             text = prose(msg.content)
             return ('note', msg, text) if text else None
         if msg.sender_id in MACHINERY_SENDERS or msg.sender_id not in speakers:
+            return None
+        if answers and answer_of(msg, answers):
             return None
         if hasattr(msg, 'tooluse'):
             return ('step', msg, None)
@@ -1769,16 +1774,21 @@ def running_in(slug, now=None):
     return {agent: r for agent, r in (cache.get(_running_key(slug)) or {}).items() if now - r['at'] < RUNNING_FOR}
 
 
-def set_running(slug, agent, since=None, now=None):
-    """`agent`'s turn in `slug` is running, since `since` (epoch seconds); None says it has ended."""
+def set_running(slug, agent, since=None, now=None, tasks=None):
+    """`agent`'s turn in `slug` is running, since `since` (epoch seconds); None says it has ended. `tasks`: the
+    task lines the turn answers, when it is a task's: at its end, each is stamped with its answer's window
+    (services/task_answers.py), and the stream leaves the answer to /tasks/."""
     from django.core.cache import cache
     import time
     now = now or time.time()
     running = running_in(slug, now)
     if since is not None:
-        running[agent] = {'since': since, 'at': now}
+        running[agent] = {'since': since, 'at': now, **({'tasks': [str(t) for t in tasks][:10]} if tasks else {})}
     else:
-        running.pop(agent, None)
+        ended = running.pop(agent, None)
+        if ended and ended.get('tasks'):
+            from .task_answers import stamp
+            stamp(slug, agent, ended['since'], now, ended['tasks'])
     cache.set(_running_key(slug), running, RUNNING_FOR)
     return running
 
