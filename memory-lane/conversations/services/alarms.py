@@ -43,6 +43,8 @@ def record(job, stage, state, url='', note=''):
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
     content = {'type': 'alarm', 'job': job[:80], 'stage': stage[:120], 'state': state,
                'url': url[:300], 'note': note[:300]}
+    from django.core.cache import cache
+    cache.delete('alarms:red')  # the bar's badge, counted afresh
     return Message.objects.create(id=uuid.uuid4(), sender=system, mood=mood, content=content,
                                   timestamp=int(time.time() * 1000), source_file=SOURCE)
 
@@ -53,7 +55,7 @@ def line(c):
     note = f": {c['note']}" if c.get('note') else ''
     if c.get('state') == 'green':
         return f"✓ {what} is green again{note}"
-    return f"🚨 {what} went red{note}"
+    return f"🚨 {what} went red{note} · on /alarms/"
 
 
 def still_red(now=None, get=None):
@@ -88,3 +90,68 @@ def still_red(now=None, get=None):
         row.save(update_fields=['content'])
         done.append((stage, line))
     return done
+
+
+# --- the alarms section (/alarms/) ---------------------------------------------
+# Justin, #ramp, 20 Dec 2026 (of magent's answer to a red check, in #ops): "that needs to go somewhere else.
+# Somewhere urgent, but with very clear context and links to docs reminding us what caused the wake." Each check
+# that went red is a card: what went red and since when, the Jenkins build, where the check is written, what woke
+# whom and why (the task page, this module), and what the woken emergent found -- its answer, which the stream
+# leaves out (services/task_answers.py). A check still red is counted in the bar's red badge until it's green.
+
+BOARD_DAYS = 7
+CONFIG = 'https://github.com/cryptograss/maybelle-config/blob/production/maybelle/jobs/{job}.groovy'
+HOW = 'https://github.com/cryptograss/magenta/blob/main/memory-lane/conversations/services/alarms.py'
+
+
+def _task_page():
+    from .mood_view import pickipedia_url
+    return f"{pickipedia_url()}/wiki/Cryptograss:Emergents/{WAKES[0].capitalize()}/Tasks/{WAKES[1].replace(' ', '_')}"
+
+
+def board(now=None):
+    """{'red': [card], 'green': [card], 'red_count'}: each check that went red in the last BOARD_DAYS, the
+    newest first; still red, or green again. A card: job, stage, note, url (the build), since (its red), green
+    (when it recovered, or None), the check's source, what woke whom (`woke`: the task line, `task_page`), and
+    what the emergent said (`said`)."""
+    from conversations.models import Message
+    from .task_answers import said
+    now = now or datetime.now(timezone.utc)
+    rows = list(Message.objects.filter(source_file=SOURCE, created_at__gte=now - timedelta(days=BOARD_DAYS))
+                .order_by('created_at'))
+    runs, open_ = [], {}
+    for row in rows:
+        c = row.content if isinstance(row.content, dict) else {}
+        key = (c.get('job'), c.get('stage'))
+        if c.get('state') == 'red':
+            if key in open_:
+                continue  # red again while red: the same run
+            card = {'job': c.get('job') or '', 'stage': c.get('stage') or '', 'note': c.get('note') or '',
+                    'url': c.get('url') or '', 'since': row.created_at, 'green': None, 'id': str(row.id),
+                    'mood': ROOM, 'source': CONFIG.format(job=c.get('job') or 'cron-health'), 'how': HOW,
+                    'task_page': _task_page(), 'task': WAKES[1], 'emergent': WAKES[0], 'woke': c.get('woke') or '',
+                    'still_red_minutes': int(STILL_RED.total_seconds() // 60)}
+            open_[key] = card
+            runs.append(card)
+        elif c.get('state') == 'green' and key in open_:
+            open_.pop(key)['green'] = row.created_at
+    woke = {c['woke'] for c in runs if c['woke']}
+    lines = {str(m.id): m for m in Message.objects.filter(id__in=woke).select_related('mood')} if woke else {}
+    for card in runs:
+        line = lines.get(card['woke'])
+        card['said'] = said(line) if line is not None else []
+        card['woke_at'] = line.created_at if line is not None else None
+    runs.reverse()
+    red = [c for c in runs if c['green'] is None]
+    return {'red': red, 'green': [c for c in runs if c['green'] is not None], 'red_count': len(red),
+            'days': BOARD_DAYS}
+
+
+def red_count(now=None):
+    """How many checks are red now (the bar's badge): cached a minute."""
+    from django.core.cache import cache
+    got = cache.get('alarms:red')
+    if got is None:
+        got = board(now)['red_count']
+        cache.set('alarms:red', got, 60)
+    return got

@@ -42,7 +42,7 @@ class AlarmsTest(TestCase):
     def test_its_line(self):
         self.assertEqual(mood_view.event_line({'type': 'alarm', 'job': 'cron-health', 'stage': 'maybelle disk',
                                                'state': 'red', 'note': '91%'}),
-                         '🚨 cron-health · maybelle disk went red: 91%')
+                         '🚨 cron-health · maybelle disk went red: 91% · on /alarms/')
         self.assertEqual(mood_view.event_line({'type': 'alarm', 'job': 'cron-health', 'stage': 'maybelle disk',
                                                'state': 'green'}),
                          '✓ cron-health · maybelle disk is green again')

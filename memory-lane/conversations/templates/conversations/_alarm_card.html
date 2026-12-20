@@ -1,0 +1,15 @@
+<section class="card{% if c.green %} green{% endif %}" id="m-{{ c.id }}">
+  <h3>{% if c.green %}✓{% else %}🚨{% endif %} {{ c.job }} · {{ c.stage }}</h3>
+  <div class="when">red since {{ c.since|date:"j M H:i" }}Z{% if c.green %}, green again {{ c.green|date:"j M H:i" }}Z{% endif %}
+    · <a href="/moods/{{ c.mood }}/#m-{{ c.id }}">its line in #{{ c.mood }}</a></div>
+  {% if c.note %}<p>{{ c.note }}</p>{% endif %}
+  <dl>
+    <dt>the build</dt><dd>{% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener">Jenkins: {{ c.job }}</a>{% else %}none given{% endif %}</dd>
+    <dt>the check</dt><dd><a href="{{ c.source }}" target="_blank" rel="noopener">{{ c.job }}.groovy</a> in maybelle-config, where this stage and what turns it red are written</dd>
+    <dt>what woke whom</dt><dd>{% if c.woke %}red for {{ c.still_red_minutes }} minutes, so the <a href="{{ c.task_page }}" target="_blank" rel="noopener">{{ c.task }}</a> task woke {{ c.emergent }}{% if c.woke_at %} at {{ c.woke_at|date:"H:i" }}Z{% endif %} (<a href="/moods/{{ c.mood }}/#m-{{ c.woke }}">its line</a>){% else %}nobody yet: a check is looked at once it's been red {{ c.still_red_minutes }} minutes{% endif %}.
+      How it works: <a href="{{ c.how }}" target="_blank" rel="noopener">services/alarms.py</a></dd>
+  </dl>
+  {% if c.said %}<details{% if not c.green %} open{% endif %}><summary>what {{ c.emergent }} found ({{ c.said|length }} message{{ c.said|length|pluralize }})</summary>
+    {% for s in c.said %}<div class="said"><span class="num">{{ s.at|date:"H:i" }}Z</span> {{ s.text|linebreaksbr }}</div>{% endfor %}
+  </details>{% elif c.woke %}<p class="when">{{ c.emergent }}'s answer isn't here: it was given before answers were kept with their alarm (20 Dec 2026), or the turn is still running. It's in <a href="/moods/{{ c.mood }}/#m-{{ c.woke }}">#{{ c.mood }}</a>.</p>{% endif %}
+</section>
