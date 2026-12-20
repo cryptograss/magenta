@@ -17,7 +17,9 @@ agent can edit pages, so it can propose a task but not set one going.
               18:30" (UTC), or "every 7200 blocks" (at Ethereum heights that are
               multiples of it); several joined by commas; none: only on call
     cap       the most the agent may spend in that Mood in a day, in dollars:
-              past it, the task doesn't start, and says so
+              past it, the task doesn't start, and says so. A turn on the Claude
+              plan (Claude Code) counts at its list price divided by the
+              task_plan_divisor setting (spent_today)
     tools     full (it may change things: edit the wiki, push a branch) or
               look (the default: read and search only)
     model     the model the task runs on, named as a Mood's model setting is
@@ -321,20 +323,49 @@ def last_slot(schedule, now, block=None):
 # --- what it has cost --------------------------------------------------------------
 
 def spent_today(agent, mood, now, task=None):
-    """Dollars the agent's turns in this Mood cost over the past day (the runner's turn-result rows). With
-    `task`, only the turns that task's own lines woke (the row's `answers`): the cap is the task's, and the
-    Mood's conversation mustn't spend it (magent, #ops 1 Nov: a busy Mood refused every journal for days)."""
+    """(dollars counted toward a cap, of which list price on the Claude plan) for the agent's turns in this Mood
+    over the past day (the runner's turn-result rows). With `task`, only the turns that task's own lines woke (the
+    row's `answers`): the cap is the task's, and the Mood's conversation mustn't spend it (magent, #ops 1 Nov: a
+    busy Mood refused every journal for days).
+
+    A turn on Claude Code runs on the Claude plan. The cost_usd it reports is what the same work would cost through
+    the API, at list price: about $5 for one journal on Fable or Opus with a long record, so the daily journals were
+    refused against $1 caps for a week (Justin, #ops, 20 Dec 2026: "wildly inflated dollar costs"). Still counted,
+    so a task can't run away on the plan either ("I still want to track anthropic usage on tasks and guard against
+    over-use"), but at list price divided by the task_plan_divisor setting (5 to start: Justin's "divide anthropic
+    usage by 5 or something"). Pi's turns count at what their vendor billed. A turn with no rows of its own to say
+    which harness ran it counts in full, so a doubt never lets money through."""
     from conversations.models import Message
     since = now - timedelta(days=1)
     rows = Message.objects.filter(mood=mood, sender_id='system', content__type='turn-result',
                                   content__agent=agent, created_at__gte=since)
-    costs = [c for c in rows.values_list('content', flat=True) if isinstance(c, dict)]
+    costs = [(s, c) for s, c in rows.values_list('session_id', 'content') if isinstance(c, dict)]
     if task is not None:
         lines = {str(i) for i in Message.objects.filter(
             source_file=SOURCE, mood=mood, content__for=agent, content__task=task,
             created_at__gte=since - timedelta(hours=1)).values_list('id', flat=True)}
-        costs = [c for c in costs if lines & {str(a) for a in c.get('answers') or []}]
-    return sum(float(c.get('cost_usd') or 0) for c in costs)
+        costs = [(s, c) for s, c in costs if lines & {str(a) for a in c.get('answers') or []}]
+    # Which harness ran each turn, by its own rows (usage.harness_of's rule): Pi names itself ('pi 1.5.2 ·
+    # openrouter'); Claude Code gives its version, or nothing, as the transcript watcher writes it.
+    clients = {}
+    for session, client in (Message.objects.filter(session_id__in={s for s, _ in costs if s}, sender_id=agent)
+                            .values_list('session_id', 'client_version')):
+        if not clients.get(session, '').startswith('pi'):
+            clients[session] = client or ''
+    on_plan = lambda session: session in clients and not clients[session].startswith('pi')
+    paid = sum(float(c.get('cost_usd') or 0) for s, c in costs if not on_plan(s))
+    listed = sum(float(c.get('cost_usd') or 0) for s, c in costs if on_plan(s))
+    return paid + listed / plan_divisor(), listed
+
+
+def plan_divisor():
+    """What a turn on the Claude plan's list price is divided by, toward a task's cap: the task_plan_divisor
+    setting (services/settings.py), never less than 1."""
+    from . import settings as knobs
+    try:
+        return max(1.0, float(knobs.global_value('task_plan_divisor')))
+    except (TypeError, ValueError):
+        return float(knobs.default('task_plan_divisor'))
 
 
 # --- starting it --------------------------------------------------------------------
@@ -358,9 +389,14 @@ def start(task, by, params=None, mood=None, slot=None, now=None):
         content['text'] = fill(task, params)
         _check_how(task)
         if task.cap is not None:
-            spent = spent_today(task.agent, where, now, task=task.name)
+            spent, listed = spent_today(task.agent, where, now, task=task.name)
+            if listed:  # on the record: what its plan turns listed at, and what they counted for
+                content.update(plan_list_usd=round(listed, 2), spent_usd=round(spent, 2))
             if spent >= task.cap:
-                raise Refused(f"{task.agent}'s {task.name} has spent ${spent:.2f} here in the past day; its cap is ${task.cap:.2f}")
+                plan = (f" (of it, ${listed:.2f} at list price on the Claude plan, counted at 1/{plan_divisor():g})"
+                        if listed else '')
+                raise Refused(f"{task.agent}'s {task.name} has spent ${spent:.2f} here in the past day{plan}; "
+                              f"its cap is ${task.cap:.2f}")
         content['state'] = 'asked'
     except Refused as e:
         content.update(state='refused', reason=str(e))

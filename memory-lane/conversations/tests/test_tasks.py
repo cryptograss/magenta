@@ -211,11 +211,57 @@ class StartingTest(TestCase):
         events = self.client.get('/api/moods/connectome/turns/').json()['events']
         self.assertEqual([(e['type'], e['state'], e['task']) for e in events], [('task', 'refused', 'Connect')])
 
-    def turn_result(self, cost, answers=None):
+    def turn_result(self, cost, answers=None, client=False):
+        """A turn's cost row; with client, the turn's own row too, as its harness wrote it: Pi's 'pi 1.5.2 ·
+        openrouter', Claude Code's version ('2.1.322') or None (the transcript watcher's)."""
         system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
+        session = str(uuid.uuid4())
+        if client is not False:
+            blu, _ = ConversationParticipant.objects.get_or_create(name='blu', defaults={'participant_type': 'agent'})
+            Message.objects.create(id=uuid.uuid4(), sender=blu, mood=self.mood, session_id=session, client_version=client,
+                                   content=[{'type': 'text', 'text': 'Done.'}])
         Message.objects.create(id=uuid.uuid4(), sender=system, mood=self.mood, source_file='ingest-mood-runner',
+                               session_id=session,
                                content={'type': 'turn-result', 'agent': 'blu', 'cost_usd': cost,
                                         **({'answers': answers} if answers else {})})
+
+    def test_turns_on_the_claude_plan_count_at_a_fifth_of_list_price(self):
+        # Justin, #ops, 20 Dec 2026: Claude Code reports the API's list price; "divide anthropic usage by 5".
+        first = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.turn_result(5.58, answers=[str(first.id)], client='2.1.322')
+        self.turn_result(3.10, answers=[str(first.id)], client=None)    # the transcript watcher's: Claude Code too
+        line = tasks.start(self.task(), 'justin', params={'names': 'x'})  # $8.68 listed, $1.74 counted, cap $2
+        self.assertEqual(line.content['state'], 'asked', line.content.get('reason'))
+        self.assertEqual((line.content['plan_list_usd'], line.content['spent_usd']), (8.68, 1.74))
+        self.turn_result(1.50, answers=[str(first.id)], client='2.1.322')
+        line = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.assertEqual(line.content['state'], 'refused')
+        self.assertIn("blu's Connect has spent $2.04 here in the past day (of it, $10.18 at list price on the Claude "
+                      "plan, counted at 1/5); its cap is $2.00", line.content['reason'])
+
+    def test_the_divisor_is_a_setting(self):
+        from conversations.services import settings as knobs
+        first = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.turn_result(5.00, answers=[str(first.id)], client='2.1.322')
+        self.assertEqual(tasks.start(self.task(), 'justin', params={'names': 'x'}).content['state'], 'asked')
+        knobs.change('task_plan_divisor', 1)  # list price, as it was
+        self.assertEqual(tasks.start(self.task(), 'justin', params={'names': 'x'}).content['state'], 'refused')
+        with self.assertRaises(knobs.Invalid):
+            knobs.change('task_plan_divisor', 0.5)
+
+    def test_pi_s_turns_spend_it_at_what_the_vendor_billed(self):
+        first = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.turn_result(1.25, answers=[str(first.id)], client='pi 1.5.2 · openrouter')
+        self.turn_result(0.80, answers=[str(first.id)], client='pi 1.5.2 · anthropic')  # Pi's Anthropic is the API key's
+        line = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.assertEqual(line.content['state'], 'refused')
+        self.assertIn("blu's Connect has spent $2.05 here in the past day; its cap is $2.00", line.content['reason'])
+        self.assertNotIn('plan_list_usd', line.content)
+
+    def test_a_turn_that_doesn_t_say_its_harness_is_counted(self):
+        first = tasks.start(self.task(), 'justin', params={'names': 'x'})
+        self.turn_result(2.50, answers=[str(first.id)])  # no rows of its own: a doubt never lets money through
+        self.assertEqual(tasks.start(self.task(), 'justin', params={'names': 'x'}).content['state'], 'refused')
 
     def test_over_its_cap_it_doesnt_start(self):
         first = tasks.start(self.task(), 'justin', params={'names': 'x'})
