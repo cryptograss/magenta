@@ -763,7 +763,15 @@ class ClaudeCodeWaker:
                # carry the count from its start, a handful of tokens (FinalUsage).
                '--include-partial-messages',
                # A helper's words and thinking too, not only its tool calls (#interfaces, 2 Nov).
-               '--forward-subagent-text']
+               '--forward-subagent-text',
+               # Its thinking as the API's summary of it, not omitted. Omitted is Claude Code's default: the stream
+               # and transcript keep an empty thinking block and its signature, so every Anthropic turn's thinking
+               # is "(the thinking itself was not recorded)", and a turn's posts read as if something before them
+               # was dropped (Justin, #ops, 20 Dec 2026: 'almost all the anthropic turns ... start with "Now the..."').
+               # maybelle-config's showThinkingSummaries never reached a turn: container_startup writes it to
+               # root's ~/.claude, and turns run as the emergent's own user. In -p, only this flag did it: tried on
+               # Claude Code 2.1.322, the setting gave 0 characters of thinking, the flag 77.
+               '--thinking-display', 'summarized']
         if full:
             # A wake only trusted people asked for: the agent's own tools and
             # MCP servers, as in its terminal (MoodPoller.full_tools_for).
