@@ -67,6 +67,18 @@ class StreamTest(TestCase):
         self.assertEqual({r.output_tokens for r in rows}, {210})
         self.assertEqual({r.input_tokens for r in rows}, {3})  # not an int: not taken
 
+    def test_a_line_on_the_way_to_a_tool_call_keeps_its_stop_and_isn_t_read_as_an_answer(self):
+        # The poller holds it until its response says how it stopped (mood_poller.HowItStopped; #ops, 20 Dec 2026).
+        s = self.session
+        lead = event('assistant', [{'type': 'text', 'text': 'Now the tests.'}], session_id=s)
+        lead['message']['stop_reason'] = 'tool_use'
+        use, result, reply, done = self.turn()
+        self.assertEqual(self.post([lead, use, result, reply, done]).status_code, 200)
+        self.assertEqual(Message.objects.get(id=lead['uuid']).stop_reason, 'tool_use')
+        said = self.client.get('/api/moods/recent/', {'oldest': '1', 'progress': '1'}).json()['events']
+        working = {e['text']: e.get('working', False) for e in said if e.get('who') == 'magent'}
+        self.assertEqual(working, {'Now the tests.': True, 'The second line is fiddle.': False})
+
     def test_final_usage_touches_only_the_posting_agent_s_rows_in_its_session(self):
         use, *_ = self.turn()
         self.post([use])

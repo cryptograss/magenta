@@ -820,6 +820,36 @@ class RealProcessTest(TestCase):
         self.assertEqual(seen[2], {'type': 'usage', 'uuids': ['a1', 'a2'], 'session_id': 's-new',
                                    'usage': {'output_tokens': 210, 'input_tokens': 3}})
 
+    def test_a_line_on_the_way_to_a_tool_call_is_posted_with_its_stop(self):
+        # Justin, #ops, 20 Dec 2026: with partial messages, assistant events say stop_reason null; only the
+        # response's message_delta says 'tool_use'. Held till then, so the page folds the line and voice skips it.
+        def part(inner, helper=None):
+            return {'type': 'stream_event', 'event': inner, 'parent_tool_use_id': helper, 'session_id': 's-new'}
+        stream = [part({'type': 'message_start', 'message': {'id': 'msg_1'}}),
+                  {'type': 'assistant', 'uuid': 'a1', 'message': {'id': 'msg_1', 'stop_reason': None,
+                                                                  'content': [{'type': 'text', 'text': 'Now the tests.'}]}},
+                  {'type': 'assistant', 'uuid': 'a2', 'message': {'id': 'msg_1', 'stop_reason': None, 'content': [
+                      {'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {'command': 'true'}}]}},
+                  {'type': 'assistant', 'uuid': 'h1', 'parent_tool_use_id': 't9',  # a helper's: posted as it comes
+                   'message': {'id': 'msg_h', 'stop_reason': None, 'content': [{'type': 'text', 'text': 'helping'}]}},
+                  part({'type': 'message_delta', 'delta': {'stop_reason': 'tool_use'}, 'usage': {'output_tokens': 40}}),
+                  {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'ok'}]}},
+                  part({'type': 'message_start', 'message': {'id': 'msg_2'}}),
+                  {'type': 'assistant', 'uuid': 'a3', 'message': {'id': 'msg_2', 'stop_reason': None,
+                                                                  'content': [{'type': 'text', 'text': 'Done.'}]}},
+                  part({'type': 'message_delta', 'delta': {'stop_reason': 'end_turn'}, 'usage': {'output_tokens': 3}}),
+                  part({'type': 'message_start', 'message': {'id': 'msg_3'}}),
+                  {'type': 'assistant', 'uuid': 'a4', 'message': {'id': 'msg_3', 'stop_reason': None,
+                                                                  'content': [{'type': 'text', 'text': 'cut off'}]}},
+                  {'type': 'result', 'subtype': 'success', 'result': 'Done.', 'total_cost_usd': 0.02}]
+        body = ''.join(f"echo '{json.dumps(e)}'\n" for e in stream)
+        seen = []
+        self.waker(body).wake('s-old', 'prompt', new_session_id='s-new', on_event=seen.append)
+        order = [e.get('uuid') or e['type'] for e in seen]
+        self.assertEqual(order, ['h1', 'a1', 'a2', 'usage', 'user', 'a3', 'usage', 'a4', 'result'])
+        stop = {e['uuid']: e['message']['stop_reason'] for e in seen if e['type'] == 'assistant'}
+        self.assertEqual(stop, {'h1': None, 'a1': 'tool_use', 'a2': 'tool_use', 'a3': 'end_turn', 'a4': None})
+
     def screenshots(self, answers):
         """A turn that takes a screenshot per answer: each call alike, each answer as given."""
         stream = []

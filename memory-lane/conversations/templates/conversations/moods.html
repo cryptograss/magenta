@@ -1526,6 +1526,8 @@
      so a turn reads as one answer, not two near-identical posts (Justin and re, 27 Oct). */
   .work .steps .lead { margin: 4px 0 8px; }
   .work .steps .lead .turn { margin: 0; }
+  /* Dimmed, as thinking is: on the way to a tool call, not the answer (Justin, #ops, 20 Dec 2026). */
+  .work .steps .lead .turn .body { color: var(--muted); font-size: .95em; }
   .work-head .lead-sum { color: var(--muted); font-style: italic; max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .work .steps .trow .harness { margin-right: 4px; font-size: 13px; vertical-align: middle; }  /* the harness's note, not its thinking */
   .work .steps .trow .thought { display: none; }
@@ -2144,6 +2146,7 @@
       <label class="me">viewing as <select id="me"><option value="">nobody</option></select></label>
       <label class="only"><input type="checkbox" id="onlyMine"> only mentions of me</label>
       <span class="textsize">text size <button type="button" data-step="-1" aria-label="Smaller text">A−</button><span id="textSizeVal">100%</span><button type="button" data-step="1" aria-label="Larger text">A+</button></span>
+      <label class="readall" id="readWorkingLabel" hidden title="Off: an emergent's turn is read as its answer, once it's done. On: also the lines it writes on the way, before each tool call, in the Mood you're reading. Off at first (Justin, #ops, 20 Dec 2026: overwhelming in voice mode)."><input type="checkbox" id="readWorking"> read emergents' lines on the way too</label>
       <label class="readall" id="readAllLabel" hidden title="Each new message read aloud as it arrives, in its speaker's voice, the narrator saying who speaks, when an emergent starts thinking, and when a server redeploys. Your own messages aren't read.">read aloud as they come <select id="readAll"><option value="off">off</option><option value="here">this Mood</option><option value="everywhere">every Mood</option></select></label>
       <button type="button" id="voiceModeOpen" data-tour="voice-mode" class="readall" hidden title="Voice mode: what's read and what's next, big, and big buttons -- for driving, biking, walking">🎧 voice mode</button>
       <label class="readall" id="readSpeedLabel" hidden title="How fast things are read to you, in words a minute: emergents (and the narrator), and people (their messages and voice memos). Each voice is brought to it, whatever its own pace. Your browser's playback speed, so it costs nothing and changes at once.">words a minute: emergents <select id="readSpeed"></select> people <select id="readSpeedPeople"></select></label>
@@ -10963,6 +10966,12 @@
   let readQueueOpen = false;  // the whole queue shown, not only what's next
   let clipDone = null;
   if (voiceOn && viewer) document.getElementById('readAllLabel').hidden = false;
+  // An emergent's lines on the way to a tool call: read only if asked for, and only in the Mood being read. Off,
+  // its turn is heard as its answer, once (Justin, #ops, 20 Dec 2026: "it was overwhelming in voice mode").
+  const readWorkingBox = document.getElementById('readWorking');
+  readWorkingBox.checked = !!store.get('readWorking', false);
+  readWorkingBox.addEventListener('change', () => store.set('readWorking', readWorkingBox.checked));
+  if (voiceOn && viewer) document.getElementById('readWorkingLabel').hidden = false;
   const readSpeedSel = document.getElementById('readSpeed');
   const readSpeedPeople = document.getElementById('readSpeedPeople');
   const readSpeedBtn = document.getElementById('readSpeedBtn');
@@ -11077,7 +11086,8 @@
     // (#ramp, 12 Dec 2026, 01:45Z and 01:47Z: "I wanna hear the whole message with ... just one wake-up chime at
     // the top"). Not marked heard: if its row turns out to be the turn's answer, a later poll reads it.
     const said = e => (e.kind === 'said' || e.kind === 'answered') && e.who !== viewer
-                      && (readMode === 'everywhere' || e.mood === current) && !(e.working && e.mood !== current);
+                      && (readMode === 'everywhere' || e.mood === current)
+                      && !(e.working && (e.mood !== current || !readWorkingBox.checked));
     // And a merge githouse carried out (its "merge", an order's id): said by the narrator as a redeploy is, since in voice
     // mode the ticker that shows it isn't drawn (Justin, #ramp, 12 Dec 2026, 02:19Z: "I do like the idea of having
     // [merges] read out loud").
