@@ -8,7 +8,9 @@ from conversations.models import Message, Mood, ThinkingEntity
 from conversations.services import scene_tips, tasks
 
 TASK = '{{Emergent task|mood=jams-and-events|cap=3|tools=full}}\nRead these {count} tips: {tips}.'
-NOW = datetime(2026, 12, 19, 23, 0, tzinfo=timezone.utc)
+# The clock's own now: a task line is stamped by the clock (tasks.start), and "a day on" is counted from that. A fixed
+# date here passed on the day it was written and failed from the next (20 Dec 2026, on main).
+NOW = datetime.now(timezone.utc)
 
 
 class SceneTipWakeTest(TestCase):

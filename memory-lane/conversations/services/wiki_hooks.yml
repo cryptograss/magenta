@@ -85,3 +85,8 @@
   pages: ["Release:*"]
   about: The release lists (players, Tidings), forgotten
   run: release
+
+- name: scene-calendars
+  pages: ["Module:Scene/*.json"]
+  about: A scene's nights, as the Scene Dumb wrote them. Its calendars that gave nothing wake blu's Scene calendars task
+  run: scene_calendars
