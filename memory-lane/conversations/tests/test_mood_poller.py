@@ -852,6 +852,12 @@ class RealProcessTest(TestCase):
         self.assertIn('--include-partial-messages', cmd)
         self.assertIn('--forward-subagent-text', cmd)
 
+    def test_wakes_ask_for_their_thinking_summarized(self):
+        # Justin, #ops, 20 Dec 2026: Claude Code's default omits it, and every turn's thinking went unrecorded.
+        cmd = ClaudeCodeWaker(projects_dir=self.projects).command('s-old', 's-new', 'prompt', full=True)
+        self.assertEqual(cmd[cmd.index('--thinking-display') + 1], 'summarized')
+        self.assertLess(cmd.index('--thinking-display'), cmd.index('--'))  # an option, not part of the prompt
+
     def test_a_run_over_its_budget_still_says_what_it_said(self):
         # 2026-10-03: a cold read of a long session passed the $3 cap; the result
         # ended error_max_budget_usd with no text, and the silence was read as speech.
