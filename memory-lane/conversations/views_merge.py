@@ -7,7 +7,7 @@ import logging
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from .models import MergeOrder
 from .services import merge_orders
@@ -333,3 +333,44 @@ def api_ramp_file(request):
     q = request.GET
     return _fragment(request, 'conversations/_work_file.html',
                      lambda: {'f': work.file_at(q.get('repo', ''), q.get('commit', ''), q.get('path', ''))})
+
+
+@require_http_methods(['GET', 'POST'])
+def api_deploy_watch(request):
+    """Tell me when it's deployed (services/deploy_watches.py; Justin, #interfaces, 20 Dec 2026).
+    GET ?repo=&branch=: {"watching", "servers", "done"?} for this person; GET alone: {"watching": [{repo, branch,
+    servers}]}, what they wait on. POST {"repo", "branch", "on", "mood"?}: watch it, told in that Mood, or stop;
+    answers as GET with repo and branch. Any signed-in person, at either tier: it tells only them."""
+    from .services import deploy_watches, mood_auth
+    from .views_admin import locked_response
+    from .views_auth import _under_limit
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in to be told'}, status=401)
+    if not device.entity.is_biological_human:
+        return JsonResponse({'error': 'a person is told, not an emergent'}, status=403)
+    person = device.entity_id
+    if request.method == 'GET':
+        repo, branch = request.GET.get('repo'), request.GET.get('branch')
+        if not repo and not branch:
+            return JsonResponse({'watching': deploy_watches.watching(person)})
+        return JsonResponse(deploy_watches.state(person, repo or '', branch or ''))
+    if locked_response():
+        return locked_response()
+    if not _under_limit(f'deploy-watch:{person}', 30):
+        return JsonResponse({'error': 'thirty a minute is plenty; wait a minute'}, status=429)
+    try:
+        body = json.loads(request.body)
+        repo, branch = body['repo'], body['branch']
+        mood = body.get('mood') or ''
+        if not isinstance(mood, str):
+            raise TypeError
+        if body.get('on', True):
+            deploy_watches.watch(person, repo, branch, mood=mood)
+        else:
+            deploy_watches.unwatch(person, repo, branch)
+    except deploy_watches.Invalid as e:
+        return JsonResponse({'error': str(e)}, status=400)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return JsonResponse({'error': 'expected {"repo", "branch", "on"}'}, status=400)
+    return JsonResponse(deploy_watches.state(person, repo, branch))

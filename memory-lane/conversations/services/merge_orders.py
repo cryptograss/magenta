@@ -473,6 +473,9 @@ def announce_merged(now=None):
         # And its 🪢 pill goes at the next live poll, not when the asks' 15 s and the poll's 3 s run out (Justin,
         # 12 Nov: a merged pill stayed until he did something else).
         cache.delete_many([tools_ask.KEY, 'moods-live'])
+        # Work no box runs is done when it merges, and closed work is done too: whoever waited on it is told.
+        from . import deploy_watches
+        deploy_watches.settle_quietly()
     elif settled_any:
         cache.delete('moods-live')  # everyone's bar shows the refusal now
     return said
