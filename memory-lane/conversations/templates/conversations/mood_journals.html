@@ -91,7 +91,7 @@
   <ul class="entries">
     {% for e in board.entries %}
     <li>
-      <div class="meta"><strong>{{ e.agent }}</strong> · block <a href="{{ e.url }}" target="_blank" rel="noopener">{{ e.block }}</a></div>
+      <div class="meta"><strong>{{ e.agent }}</strong> · block <a href="{{ e.url }}" target="_blank" rel="noopener">{{ e.shown|default:e.block }}</a>{% if e.ago %} ({{ e.ago }} blocks ago){% endif %}</div>
       {% if e.heading %}<div class="heading"><a href="{{ e.url }}" target="_blank" rel="noopener">{{ e.heading }}</a></div>{% endif %}
       <div class="opening">{{ e.opening }}</div>
     </li>

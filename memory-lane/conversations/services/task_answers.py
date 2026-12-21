@@ -110,3 +110,84 @@ def latest():
     got = {'newest': max(times) if times else 0, 'times': sorted(times, reverse=True)}
     cache.set(SEEN_KEY, got, 60)
     return got
+
+
+# --- each answer, a page on PickiPedia ------------------------------------------------------------------
+# Justin, #ramp, 21 Dec 2026: "Can we have the link to the task output actually be a wiki page? Maybe task output
+# just goes there?" Once a task turn has ended (and GRACE has passed, so its last words are in), the to-do bot
+# writes what the emergent said to Cryptograss:Task runs/<Emergent>/<Task>/<block>: what ran, where, who started it
+# and why, and the answer. The task line keeps the page's title ('page'), and /tasks/ links it. A journal task
+# writes its own page (Emergent:<Name>/Journal/<block>), so it gets none here. Kept outside the task pages' own
+# tree (Cryptograss:Emergents/<Name>/Tasks/), which tasks.listed reads as the list of tasks.
+
+RUNS = 'Cryptograss:Task runs/{agent}/{task}/{block}'
+PUBLISH_TRIES = 3
+
+
+def is_journal(task, shared=''):
+    """A journal task: its own page is its output (services/journals.py), so it has no run page and no row on
+    /tasks/'s newest runs (Justin, #ramp, 21 Dec 2026: "we don't need journal entries to appear there")."""
+    return (task or '').strip().lower() == 'journal' or (shared or '').replace('_', ' ').endswith('/Tasks/Journal')
+
+
+def run_title(line):
+    """The run page's title for a task line."""
+    from . import chain_head
+    c = line.content if isinstance(line.content, dict) else {}
+    block = line.eth_blockheight or chain_head.height_at(line.created_at) or int(line.created_at.timestamp())
+    return RUNS.format(agent=c.get('for', 'someone').capitalize(), task=c.get('task', 'a task'), block=f'{block:,}')
+
+
+def run_text(line, said_):
+    """The run page: what ran and why, then each message the emergent said answering it."""
+    from .mood_view import pickipedia_url
+    c = line.content if isinstance(line.content, dict) else {}
+    agent, task = c.get('for', 'someone'), c.get('task', 'a task')
+    how = 'its schedule' if c.get('by') == 'schedule' else ('a red Jenkins check' if c.get('by') == 'jenkins'
+                                                             else c.get('by') or 'someone')
+    page = f"Cryptograss:Emergents/{agent.capitalize()}/Tasks/{task}"
+    head = (f"{agent}'s task [[{page}|{task}]], run in #{line.mood_slug} at {line.created_at:%Y-%m-%d %H:%M}Z, started by "
+            f"{how}. [https://magenta.cryptograss.live/moods/{line.mood_slug}/#m-{line.id} Its line in the Mood]; "
+            f"[https://magenta.cryptograss.live/tasks/ every task's runs].\n\n"
+            f"Written by magenta's to-do bot from the record (memory-lane services/task_answers.py): the words are "
+            f"{agent}'s, as said in the Mood.\n")
+    body = '\n'.join(f"\n== {s['at']:%H:%M}Z ==\n{s['text']}\n" for s in said_)
+    return f"{head}{body}\n[[Category:Task runs]]\n"
+
+
+def publish_due(now=None, http=None):
+    """Write each stamped task answer whose turn ended GRACE ago to its run page; [(title, outcome)]. Run every
+    minute (run_due_tasks)."""
+    from conversations.models import Message
+    from . import todo_ticks
+    from .tasks import SOURCE
+    if not todo_ticks.enabled():
+        return []
+    now = now or time.time()
+    done, bot = [], None
+    for line in Message.objects.filter(source_file=SOURCE).order_by('-created_at')[:RECENT]:
+        c = line.content if isinstance(line.content, dict) else {}
+        a = c.get('answered')
+        if (not isinstance(a, dict) or c.get('page') or c.get('page_tries', 0) >= PUBLISH_TRIES
+                or float(a.get('to') or 0) + GRACE > now or is_journal(c.get('task'))):
+            continue
+        said_ = said(line)
+        if not said_:
+            continue
+        if bot is None:
+            bot = todo_ticks.Bot(http, purpose='task runs')
+            if not bot.login():
+                return done
+        title = run_title(line)
+        outcome = bot.write(title, run_text(line, said_), f"{c.get('for')}'s task {c.get('task')}: what it answered")
+        if outcome in ('written', 'same'):
+            c['page'] = title
+        else:
+            c['page_tries'] = c.get('page_tries', 0) + 1
+        line.content = c
+        line.save(update_fields=['content'])
+        done.append((title, outcome))
+    if done:
+        from .tasks import forget_board
+        forget_board()
+    return done

@@ -252,8 +252,13 @@ def api_tour(request):
 def journals_page(request):
     """The emergents' journals (services/journals.py), newest entries first. Justin, 8 Nov: "add journals to the
     chevron menu"."""
-    from .services import journals
-    return render(request, 'conversations/mood_journals.html', {'board': journals.board(), 'embed': True})
+    from .services import chain_head, journals
+    board = journals.board()
+    # Each entry's block with commas, and how long ago it was (Justin, #ramp, 21 Dec 2026).
+    height = chain_head.height_at()
+    entries = [{**e, 'shown': f"{e['block']:,}", **({'ago': f"{height - e['block']:,}"} if height else {})}
+               for e in board.get('entries') or []]
+    return render(request, 'conversations/mood_journals.html', {'board': {**board, 'entries': entries}, 'embed': True})
 
 
 @section('alarms')

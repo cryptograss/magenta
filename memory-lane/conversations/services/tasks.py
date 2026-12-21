@@ -538,17 +538,30 @@ def board(now=None, get=None, search=None):
         c = m.content if isinstance(m.content, dict) else {}
         return {'at': m.created_at, 'agent': c.get('for', ''), 'task': c.get('task', ''), 'mood': m.mood_slug,
                 'state': c.get('state', ''), 'reason': c.get('reason', ''), 'by': c.get('by', ''),
-                'slot': c.get('slot', ''), 'id': str(m.id), 'answered': bool(c.get('answered'))}
+                'slot': c.get('slot', ''), 'id': str(m.id), 'answered': bool(c.get('answered')),
+                'page': c.get('page', ''), 'page_url': _wiki_url(c['page']) if c.get('page') else ''}
     rows = [dict(r, last=run(last[(r['agent'], r.get('name'))]) if (r['agent'], r.get('name')) in last else None)
             for r in pages]
-    from .task_answers import said
+    from .task_answers import is_journal, said
+    journals = {(r['agent'], r.get('name')) for r in pages if is_journal(r.get('name'), r.get('shared'))}
     recent = []
-    for m in lines.select_related('mood')[:RECENT]:
+    # A journal's run isn't shown: its entry is its own page, on /journals/ (Justin, #ramp, 21 Dec 2026).
+    for m in lines.select_related('mood')[:RECENT * 4]:
+        if len(recent) >= RECENT:
+            break
         r = run(m)
+        if (r['agent'], r['task']) in journals or is_journal(r['task']):
+            continue
         if r['answered']:
             r['said'] = said(m)  # what it answered, here rather than in its Mood (services/task_answers.py)
         recent.append(r)
     return {'tasks': rows, 'recent': recent, 'kept_for': BOARD_FOR}
+
+
+def _wiki_url(title):
+    import urllib.parse
+    from .mood_view import pickipedia_url
+    return f"{pickipedia_url()}/wiki/{urllib.parse.quote(title.replace(' ', '_'), safe=':/(),-.')}"
 
 
 def forget_board():
