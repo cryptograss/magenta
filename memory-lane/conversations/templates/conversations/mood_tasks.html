@@ -105,6 +105,7 @@
   </table>
 
   <h2>The newest runs</h2>
+  <p class="lede">Journals aren't here: each entry is its own page, on <a href="/journals/">journals</a>. Every other run's answer is a page on PickiPedia too, once its turn is over.</p>
   <table>
     <tr><th>when</th><th>emergent</th><th>task</th><th>Mood</th><th>by</th><th>state</th></tr>
     {% for r in board.recent %}
@@ -118,6 +119,7 @@
     </tr>
     {% if r.said %}
     <tr class="answer" id="m-{{ r.id }}"><td></td><td colspan="5">
+      {% if r.page_url %}<p><a href="{{ r.page_url }}" target="_blank" rel="noopener">{{ r.page }}</a>, on PickiPedia</p>{% endif %}
       <details{% if forloop.first %} open{% endif %}><summary>what {{ r.agent }} answered ({{ r.said|length }} message{{ r.said|length|pluralize }})</summary>
       {% for s in r.said %}<div class="said"><span class="num">{{ s.at|date:"H:i" }}Z</span> {{ s.text|linebreaksbr }}</div>{% endfor %}
       </details>

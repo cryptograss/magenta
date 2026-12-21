@@ -3,7 +3,7 @@
 from django.core.management.base import BaseCommand
 
 from conversations.models import ThinkingEntity
-from conversations.services import alarms, ramp_conflicts, scene_tips, tasks
+from conversations.services import alarms, ramp_conflicts, scene_tips, task_answers, tasks
 
 
 class Command(BaseCommand):
@@ -14,6 +14,9 @@ class Command(BaseCommand):
         for agent, task, what in tasks.due(sorted(agents)):
             said = what if isinstance(what, str) else f"{what.content['state']} in {what.mood_slug}"
             self.stdout.write(f"{agent} {task or ''}: {said}")
+        # Each task's answer, once its turn is over, written to its run page (services/task_answers.py).
+        for title, outcome in task_answers.publish_due():
+            self.stdout.write(f"run page {title}: {outcome}")
         # A Jenkins check still red after a round wakes its task in #ops (services/alarms.py).
         for stage, what in alarms.still_red():
             said = what if isinstance(what, str) else f"{what.content['state']} in {what.mood_slug}"
