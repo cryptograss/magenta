@@ -82,8 +82,10 @@ class AskTest(TestCase):
         page = self.client.get('/api/moods/jams/turns/').json()
         self.assertEqual(page['quiet'], [])
         self.assertEqual([t['text'] for t in page['turns']],
-                         ['Reviewed and green.\n\n🪢 requested a merge for #313, the loop guard\n'
-                          '🪢 requested a merge for #310\n🖥️ requested a redeploy of hunter'])
+                         ['Reviewed and green.\n\n🪢 requested a merge for #313, the loop guard'
+                          ' · ⚠ which servers to redeploy not said\n'
+                          '🪢 requested a merge for #310 · ⚠ which servers to redeploy not said\n'
+                          '🖥️ requested a redeploy of hunter'])  # a merge ask names its redeploy now (21 Dec 2026)
         self.assertEqual([(t['kind'], t['for']) for t in self.asked()],
                          [('merge', '#313, the loop guard; #310'), ('deploy', 'hunter')])
 
@@ -102,7 +104,7 @@ class AskTest(TestCase):
         self.assertEqual(trailing_asks(text),
                          ("Pushed and green.\n\nIt's midnight there.",
                           [{'type': 'merge', 'reason': 'requested a merge for magenta:magent/tick-summary, whenever '
-                                                       'maybelle next redeploys'}]))
+                                                       'maybelle next redeploys', 'unsaid': True}]))
         self.say('re', text, 1)
         self.assertEqual([t['kind'] for t in self.asked()], ['merge'])
         # One mid-reply and one at the end: both, in the order written.
@@ -125,6 +127,16 @@ class AskTest(TestCase):
         self.assertEqual([w['branch'] for w in asked[0]['works']],
                          ['magent/ask-repo-space', 'magent/promote-button-2', 'magent/githouse-promote-2',
                           'magent/githouse-people', 'magent/scan-faster'])
+
+    def test_a_merge_ask_says_what_to_redeploy_after_it(self):
+        from conversations.services.mood_view import quiet_reason, trailing_asks
+        said = quiet_reason('<merge to="magenta:magent/foo" deploy="maybelle, hunter"/>')
+        self.assertEqual((said['type'], said['reason']),
+                         ('merge', 'requested a merge for magenta:magent/foo · then redeploy maybelle hunter'))
+        words, [ask] = trailing_asks('Built.\n\n<merge to="pickipedia:re/x" deploy="none"/>')
+        self.assertEqual((words, ask['reason']), ('Built.', 'requested a merge for pickipedia:re/x · no redeploy needed'))
+        self.assertEqual(quiet_reason('<merge to="magenta:magent/foo"/>')['reason'], 'requested a merge for magenta:magent/foo')
+        self.assertTrue(trailing_asks('Built.\n\n<merge to="magenta:magent/foo"/>')[1][0]['unsaid'])  # shown under it
 
     def test_a_tag_shown_in_a_code_block_is_not_an_ask(self):
         from conversations.services.mood_view import trailing_asks

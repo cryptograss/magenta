@@ -94,17 +94,33 @@ _TOOLS = re.compile(r'^\s*<tools\s+to="([^"<>]{1,600})"\s*/>\s*$')
 # The same shape, other asks (Justin, 29 Oct): <merge to="…"/> -> a merge asked of a person (🪢),
 # <deploy to="…"/> -> a redeploy (🖥️). Both posted as a line in the Mood and an icon by its title,
 # as the tools ask is, until the event lands (a full-tools wake, a merged event, a deploy event).
-_MERGE = re.compile(r'^\s*<merge\s+to="([^"<>]{1,600})"\s*/>\s*$')
+_MERGE = re.compile(r'^\s*<merge\s+to="([^"<>]{1,600})"(?:\s+deploy="([^"<>]{0,200})")?\s*/>\s*$')
 _DEPLOY = re.compile(r'^\s*<deploy\s+to="([^"<>]{1,600})"\s*/>\s*$')
 # The same asks after words, one or several at the very end (Justin, 31 Oct, #interfaces: every merge and redeploy
 # ask that night went out as text, since each came with a sentence saying what it was for). The words are said,
 # and each ask stands as it would alone; only the tags are taken out of the words.
-_ASK_TAIL = re.compile(r'\s*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"\s*/>\s*$')
+_ASK_TAIL = re.compile(r'\s*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"(?:\s+deploy="([^"<>]{0,200})")?\s*/>\s*$')
 ASK_EMOJI = {'tools': '🔨', 'merge': '🪢', 'deploy': '🖥️'}  # Justin, 1 Nov
 
 
-def _ask_reason(kind, to):
-    """How an ask reads in the Mood: 'requested a merge for #313', from its to="…"."""
+# A merge ask names what the merge will need deployed: deploy="maybelle, hunter", or deploy="none" (Justin, #ramp,
+# 21 Dec 2026: "let's have that form specify which servers need redeploy for that CB, so that the merge and redeploy
+# are unified. Currently, there are occasions when you forget to request redeploy"). Its servers go on the standing
+# list of deploys at once (tools_ask._need), waiting on the merge; one that names none says so in its line.
+THEN = ' · then redeploy '
+NO_DEPLOY = ' · no redeploy needed'
+UNSAID = ' · ⚠ which servers to redeploy not said'
+
+
+def _ask_reason(kind, to, deploy=None):
+    """How an ask reads in the Mood: 'requested a merge for #313', from its to="…" (and a merge's deploy="…")."""
+    if kind == 'merge':
+        said = ' '.join((deploy or '').replace(',', ' ').split())
+        # Unsaid: the reason as it always read; the line under the words says it's missing (timeline, UNSAID).
+        then = '' if not said else NO_DEPLOY if said.lower() == 'none' else THEN + said[:120]
+        return _ask_reason('merge-words', to) + then
+    if kind == 'merge-words':
+        kind = 'merge'
     to = to.split()
     if kind == 'deploy':
         return 'requested a redeploy of ' + ' '.join((to[1:] if to and to[0].lower() in ('to', 'of', 'for') else to)[:10])
@@ -117,7 +133,7 @@ def _ask_reason(kind, to):
 # Or on a line of its own anywhere, words after it too (Justin, 10 Nov: "I see <merge to=…/> instead of getting the
 # merge ask" -- magent had closed with a goodnight under it). Not in a fenced code block: a tag shown there is an
 # example. A tag inside a sentence, or in backticks, is still words.
-_ASK_LINE = re.compile(r'^[ \t]*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"\s*/>[ \t]*$', re.M)
+_ASK_LINE = re.compile(r'^[ \t]*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"(?:\s+deploy="([^"<>]{0,200})")?\s*/>[ \t]*$', re.M)
 _FENCED = re.compile(r'```.*?(?:```|\Z)', re.S)
 
 
@@ -130,14 +146,16 @@ def trailing_asks(text):
         m = _ASK_TAIL.search(words)
         if not m:
             break
-        tail.insert(0, {'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2))})
+        tail.insert(0, {'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2), m.group(3)),
+                        **({'unsaid': True} if m.group(1) == 'merge' and not (m.group(3) or '').strip() else {})})
         words = words[:m.start()]
     fences = [(f.start(), f.end()) for f in _FENCED.finditer(words)]
     asks, kept, at = [], [], 0
     for m in _ASK_LINE.finditer(words):
         if any(a <= m.start() < b for a, b in fences):
             continue
-        asks.append({'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2))})
+        asks.append({'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2), m.group(3)),
+                     **({'unsaid': True} if m.group(1) == 'merge' and not (m.group(3) or '').strip() else {})})
         kept.append(words[at:m.start()])
         at = m.end() + (words[m.end():m.end() + 1] == '\n')  # the line goes, its newline with it
     asks += tail
@@ -160,7 +178,8 @@ def quiet_reason(text):
         for kind, pattern in (('tools', _TOOLS), ('merge', _MERGE), ('deploy', _DEPLOY)):
             ask = pattern.match(text or '')
             if ask:
-                return {'reason': _ask_reason(kind, ask.group(1)), 'by': '', 'type': kind}
+                return {'reason': _ask_reason(kind, ask.group(1), ask.group(2) if kind == 'merge' else None), 'by': '',
+                        'type': kind}
         take = _TAKE.match(text or '')
         if take:
             to = take.group(1).split()
@@ -1245,7 +1264,8 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
                 return None
         words, asks = trailing_asks(text)
         if asks:  # its asks, each a line under its words, as a reply of only the ask shows it
-            text = words + '\n\n' + '\n'.join(f"{ASK_EMOJI[a['type']]} {a['reason']}" for a in asks)
+            text = words + '\n\n' + '\n'.join(f"{ASK_EMOJI[a['type']]} {a['reason']}{UNSAID if a.get('unsaid') else ''}"
+                                               for a in asks)
         return ('turn', msg, text)
 
     if limit is None:
