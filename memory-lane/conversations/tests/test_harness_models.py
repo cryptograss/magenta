@@ -136,6 +136,22 @@ class PiCatalogTest(TestCase):
         self.assertIn("'default:' + (agent || '')", html)
         self.assertIn("'wide:' + a", html)
 
+    def test_claude_codes_newer_models_join_pis_anthropic_list(self):
+        # Justin, #interfaces, 21 Dec 2026: Opus 5.6 not in the menu, Pi's list predating it.
+        from poller.mood_poller import CLAUDE_CODE_MODELS, Harnesses
+        pi = mock.Mock(catalog=lambda: {'harness': 'pi 1.5.2', 'vendors': [
+            {'name': 'anthropic', 'usable': False, 'models': [['claude-opus-5-5', 1000000], ['claude-sonnet-5-6', 1000000]]}]})
+        got = Harnesses({'claude-code': object(), 'pi': pi}, 'claude-code').catalog()
+        anthropic = got['vendors'][0]
+        self.assertTrue(anthropic['usable'])
+        ids = [m[0] for m in anthropic['models']]
+        self.assertIn('claude-opus-5-6', ids)
+        self.assertEqual(ids.count('claude-sonnet-5-6'), 1)   # Pi's own entry kept, not doubled
+        self.assertEqual(len(ids), 2 + len([m for m in CLAUDE_CODE_MODELS if m[0] != 'claude-sonnet-5-6']))
+        # Without Claude Code, nothing is added: Pi can't run them on the subscription.
+        alone = Harnesses({'pi': pi}, 'pi').catalog()
+        self.assertNotIn('claude-opus-5-6', [m[0] for m in alone['vendors'][0]['models']])
+
     def test_nothing_to_say_when_pi_says_nothing(self):
         with mock.patch.object(PiWaker, 'package', return_value=None), \
                 mock.patch.object(PiWaker, 'run_quietly', return_value='No models available.\n'):
