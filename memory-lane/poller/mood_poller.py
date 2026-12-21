@@ -1047,14 +1047,29 @@ class Harnesses:
         return waker.compact(session_id, keep, **options) if hasattr(waker, 'compact') else None
 
     def catalog(self):
-        """Pi's list of what it can run, with Anthropic's models usable when Claude Code is here."""
+        """Pi's list of what it can run, with Anthropic's models usable when Claude Code is here, and those
+        Claude Code runs that Pi doesn't list yet (CLAUDE_CODE_MODELS)."""
         pi = self.wakers.get('pi')
         found = pi.catalog() if hasattr(pi, 'catalog') else None
         if found and 'claude-code' in self.wakers:
-            for vendor in found.get('vendors', ()):
-                if vendor.get('name') == 'anthropic':
-                    vendor['usable'] = True
+            vendors = found.setdefault('vendors', [])
+            anthropic = next((v for v in vendors if v.get('name') == 'anthropic'), None)
+            if anthropic is None:
+                anthropic = {'name': 'anthropic', 'models': []}
+                vendors.append(anthropic)
+            anthropic['usable'] = True
+            have = {m[0] for m in anthropic.setdefault('models', [])}
+            anthropic['models'] += [list(m) for m in CLAUDE_CODE_MODELS if m[0] not in have]
         return found
+
+
+# Anthropic's models Claude Code runs before Pi lists them: the model menu is Pi's list, so a model Anthropic
+# released after the Pi here was built is missing from it however new Claude Code is (Justin, #interfaces, 21 Dec
+# 2026: Opus 5.6 not in the menu after a Claude Code bump). Pi's own entry wins once it has one; this one can then go.
+CLAUDE_CODE_MODELS = (
+    ('claude-opus-5-6', 1000000),
+    ('claude-sonnet-5-6', 1000000),
+)
 
 
 # What a session started with none of its history is told, for finding it again. Who it is comes with every
