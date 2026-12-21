@@ -178,6 +178,22 @@ class WordsTest(NeedsTest):
         self.assertEqual(sorted((n.server, n.kind) for n in made),
                          [('hunter', 'reason'), ('maybelle', 'reason'), ('pickipedia', 'reason')])
 
+    def test_a_merge_ask_names_its_redeploy_and_it_waits_on_the_merge(self):
+        # One ask for both (Justin, #ramp, 21 Dec 2026: "so that the merge and redeploy are unified").
+        repo = deploy_repo_or_main(self.mount, name='magenta')
+        open_branch(repo, 'magent/foo', repo.deploys_from, 'memory-lane/x.py', 'x')
+        ThinkingEntity.objects.get_or_create(name='magent', defaults={'is_biological_human': False})
+        Message.objects.create(id=uuid.uuid4(), sender_id='magent', mood=self.mood, session_id=uuid.uuid4(),
+                               timestamp=1, stop_reason='end_turn',
+                               content=[{'type': 'text', 'text': 'Built.\n<merge to="magenta:magent/foo" deploy="maybelle, hunter"/>'}])
+        from conversations.services import tools_ask
+        tools_ask.open_requests()
+        cache.delete(tools_ask.KEY)
+        cache.delete(tools_ask.SCAN_KEY)
+        tools_ask.open_requests()                                   # read again: still one each
+        self.assertEqual(self.standing('maybelle'), [('branch', 'magent/foo')])
+        self.assertEqual(self.standing('hunter'), [('branch', 'magent/foo')])
+
     def test_a_deploy_ask_in_a_mood_goes_on_the_list_once(self):
         ThinkingEntity.objects.get_or_create(name='magent', defaults={'is_biological_human': False})
         Message.objects.create(id=uuid.uuid4(), sender_id='magent', mood=self.mood, session_id=uuid.uuid4(),

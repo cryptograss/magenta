@@ -65,6 +65,8 @@ def open_requests():
             key = (m.mood.slug, m.sender_id, kind, str(m.id) if kind == 'merge' else '')
             if kind == 'deploy' and (key not in latest or latest[key][0] != m.id):
                 _need(m, reasons)   # once, when this scan first meets the ask; the overlap reads it again
+            if kind == 'merge' and (key not in latest or latest[key][0] != m.id):
+                _need_after_merge(m, reasons)  # the servers its deploy="…" names, waiting on the merge
             if key not in latest or latest[key][1] <= m.created_at:
                 latest[key] = (m.id, m.created_at, '; '.join(reasons))
     # Older than the look back: no longer shown, so no longer kept.
@@ -103,6 +105,27 @@ def _need(message, reasons):
         except Exception as e:  # noqa: BLE001 -- the ask still shows in its Mood
             import logging
             logging.getLogger(__name__).warning('asks: deploy need from %s: %s', message.id, e)
+
+
+def _need_after_merge(message, reasons):
+    """A merge ask's deploy="…" on the standing list of deploys (services/deploy_needs.py): a need for each server
+    it names, for the branches it merges, cleared once they're merged and a deploy carries them. The merge and its
+    redeploy asked for at once, in one ask (Justin, #ramp, 21 Dec 2026)."""
+    from . import deploy_needs
+    from .deploys import servers_named
+    from .mood_view import THEN
+    for reason in reasons:
+        merge, sep, servers = reason.partition(THEN)
+        if not sep or not servers_named(servers):
+            continue
+        try:
+            mood = getattr(message.mood, 'slug', '') if getattr(message, 'mood', None) else ''
+            deploy_needs.from_words(f'after {merge}', who=str(message.sender_id or ''), mood=mood,
+                                    source=f'ask:{message.id}', at=message.created_at,
+                                    key=f'ask:{message.id}:merge', servers=servers_named(servers), reread=True)
+        except Exception as e:  # noqa: BLE001 -- the ask still shows in its Mood
+            import logging
+            logging.getLogger(__name__).warning('asks: deploy need from merge ask %s: %s', message.id, e)
 
 
 def _by_kind(asks):

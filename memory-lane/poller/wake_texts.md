@@ -12,7 +12,7 @@
 
 '''full-tools-offer''': after full-tools: the asks a person grants (merge, redeploy).
 
-{{Sent to agents|dial=line|value=full-tools-offer|text=What the standing orders won't let you do alone: <merge to="a few words on which candidate branch"/> for a merge (🔀), <deploy to="a few words on which server"/> for a redeploy (🔄). Each posts a visible line here, and an icon sits by the Mood's name until a person does it.
+{{Sent to agents|dial=line|value=full-tools-offer|text=What the standing orders won't let you do alone: <merge to="which candidate branch, as repo:branch" deploy="which servers to redeploy after it, or none"/> for a merge and what it needs deployed (🔀), <deploy to="a few words on which server"/> for a redeploy (🔄). Each posts a visible line here, and an icon sits by the Mood's name until a person does it.
 }}
 
 '''look-only''': the close of a look-only wake. Must keep the words "can look but not touch": the record reads them.
@@ -22,7 +22,7 @@
 
 '''tools-offer''': after look-only: how to ask for full tools, a merge or a redeploy.
 
-{{Sent to agents|dial=line|value=tools-offer|text=If answering needs your full tools, reply with only <tools to="a few words on what for"/>: the Mood shows "you requested tools for …" and 🔨 by its name, and someone trusted can wake you with them. To grant a <tools> request, mention the agent whose request it is and it is woken with its tools. The same ask, other things you cannot do on a look-only turn (Justin, 29 Oct): <merge to="a few words on which candidate branch"/> for a merge (🔀), <deploy to="a few words on which server"/> for a redeploy (🔄). Each posts a visible line here, and an icon sits by the Mood's name until a person does it.
+{{Sent to agents|dial=line|value=tools-offer|text=If answering needs your full tools, reply with only <tools to="a few words on what for"/>: the Mood shows "you requested tools for …" and 🔨 by its name, and someone trusted can wake you with them. To grant a <tools> request, mention the agent whose request it is and it is woken with its tools. The same ask, other things you cannot do on a look-only turn (Justin, 29 Oct): <merge to="which candidate branch, as repo:branch" deploy="which servers to redeploy after it, or none"/> for a merge and what it needs deployed (🔀), <deploy to="a few words on which server"/> for a redeploy (🔄). Each posts a visible line here, and an icon sits by the Mood's name until a person does it.
 }}
 
 '''after-loop''': on the wakes after a turn the tool-loop guard ended. {why} is the guard's own words.
