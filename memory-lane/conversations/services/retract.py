@@ -293,14 +293,14 @@ def _scrub_wakes(message, old, new):
 
 
 def _media_going(message, old, new):
-    """The pictures and recordings in what goes that nothing else uses: to seal, then remove."""
+    """The pictures, recordings and PDFs in what goes that nothing else uses: to seal, then remove."""
     from django.db.models import TextField
     from django.db.models.functions import Cast
     from conversations.models import Media, Message
-    from .media import AUDIO_PATH, MEDIA_PATH
-    kept = set(m.group(1) for path in (MEDIA_PATH, AUDIO_PATH) for m in path.finditer(new or ''))
+    from .media import STORED_PATHS
+    kept = set(m.group(1) for path in STORED_PATHS for m in path.finditer(new or ''))
     going = []
-    for sha in set(m.group(1) for path in (MEDIA_PATH, AUDIO_PATH) for m in path.finditer(old or '')) - kept:
+    for sha in set(m.group(1) for path in STORED_PATHS for m in path.finditer(old or '')) - kept:
         elsewhere = (Message.objects.exclude(pk=message.pk).exclude(source_file='voice')
                      .annotate(as_text=Cast('content', TextField())).filter(as_text__contains=sha).exists())
         if not elsewhere:

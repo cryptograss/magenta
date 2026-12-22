@@ -1329,7 +1329,12 @@
   #tray .att { position: relative; flex: none; width: 76px; height: 76px; border-radius: 10px; overflow: hidden;
                border: 1px solid var(--line); background: var(--hover); }
   #tray .att img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  #tray .att.up img { opacity: .55; }
+  #tray .att.up img, #tray .att.up .doc { opacity: .55; }
+  /* A PDF: its name, since there's no picture of it to show. */
+  #tray .att .doc { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 100%;
+                    padding: 4px; box-sizing: border-box; font-size: 22px; line-height: 1; }
+  #tray .att .doc small { max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+                          font-size: 10px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; color: var(--ink); }
   #tray .att .pct { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
                     font-size: 13px; font-weight: 600; color: #fff; text-shadow: 0 0 4px rgba(0,0,0,.8); }
   #tray .att:not(.up) .pct, #tray .att:not(.up) .bar { display: none; }
@@ -2323,13 +2328,13 @@
       <button type="button" id="expandComposer" class="expand" title="Expand the box to write at length" aria-label="Expand the message box" aria-expanded="false">▴</button>
       <button type="button" id="agentsBtn" data-tour="emergents-bar" title="Emergents here: listening, model, effort" aria-label="Emergent settings" aria-expanded="false">⚙</button>
       <div id="tray" hidden></div>
-      <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif,audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.m4a,.mp3,.wav,.ogg,.oga,.weba" multiple hidden>
+      <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif,application/pdf,.pdf,audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.m4a,.mp3,.wav,.ogg,.oga,.weba" multiple hidden>
       <!-- One field, as Signal and WhatsApp have it: ＋ and 🎙 inside it, the words between. -->
       <div class="field">
-        <button type="button" id="attach" data-tour="attach" title="Add a picture or a recording (or paste or drop one). Your pictures are shared under CC BY-SA 4.0, or CC0 if you choose; a recording can have its words written in once it's in the box." aria-label="Add a picture or a recording">＋</button>
+        <button type="button" id="attach" data-tour="attach" title="Add a picture, a recording or a PDF (or paste or drop one). Your pictures are shared under CC BY-SA 4.0, or CC0 if you choose; a recording can have its words written in once it's in the box." aria-label="Add a picture, a recording or a PDF">＋</button>
         <textarea id="say" placeholder="Say something…" rows="1" aria-label="Your message" aria-describedby="sayHelp"></textarea>
         <!-- What the box takes, out of it (Justin, 25 Oct: "the instructions in it are too verbose"): hover, or tap for it under the box. -->
-        <button type="button" id="sayHelp" title="@name addresses someone (@core, @humans, @emergents: a group); [[Page]] links PickiPedia; repo: or re/ names a mergeable (repo:branch); / starts a command (/poll, /clips); :name an emoji. Enter sends; Ctrl+Enter for a new line. Paste or drop a picture or a recording to add it." aria-label="How to write here">?</button>
+        <button type="button" id="sayHelp" title="@name addresses someone (@core, @humans, @emergents: a group); [[Page]] links PickiPedia; repo: or re/ names a mergeable (repo:branch); / starts a command (/poll, /clips); :name an emoji. Enter sends; Ctrl+Enter for a new line. Paste or drop a picture, a recording or a PDF to add it." aria-label="How to write here">?</button>
         <button type="button" id="emojiBtn" popovertarget="emojiPicker" title="Every emoji: search them by name, or type :name in the box" aria-label="Add an emoji">🙂</button>
         <!-- ✕: throw away what's under way -- a recording, unsent; the words typed (Skyler, 31 Oct: "an x in the right corner to quick delete"). -->
         <button type="button" id="discardBtn" title="Discard: stops a recording without sending it, and clears the box" aria-label="Discard what you're writing or recording" hidden>✕</button>
@@ -9499,15 +9504,22 @@
   let picturesThenSend = false, pictureFailed = false;
   const goingUp = () => tray.filter(a => !a.markdown);
   const urlOf = markdown => (String(markdown).match(/\]\(([^)\s]+)/) || [])[1] || '';
+  const isPdf = a => (a.file ? pdfsIn([a.file]).length > 0 : /\.pdf$/.test(a.url || ''));  // one kept with a draft has no file
   function attEl(a) {
     if (!a.el) {
       a.el = document.createElement('div');
       a.el.className = 'att';
-      const img = document.createElement('img');
-      img.alt = a.name || 'picture';
-      img.src = a.preview || a.url || '';
-      // A HEIC this browser can't show: the server's JPEG of it, once it's up.
-      img.onerror = () => { if (a.url && !img.src.endsWith(a.url)) img.src = a.url; };
+      const pdf = isPdf(a), img = document.createElement(pdf ? 'span' : 'img');
+      if (pdf) {
+        img.className = 'doc';
+        img.title = a.name || 'PDF';
+        img.append('📄', Object.assign(document.createElement('small'), { textContent: a.name || 'PDF' }));
+      } else {
+        img.alt = a.name || 'picture';
+        img.src = a.preview || a.url || '';
+        // A HEIC this browser can't show: the server's JPEG of it, once it's up.
+        img.onerror = () => { if (a.url && !img.src.endsWith(a.url)) img.src = a.url; };
+      }
       const x = document.createElement('button');
       x.type = 'button'; x.className = 'x'; x.textContent = '✕';
       x.title = 'Take it out'; x.setAttribute('aria-label', 'Take out ' + (a.name || 'the picture'));
@@ -9519,7 +9531,7 @@
     a.el.classList.toggle('up', !a.markdown);
     a.el.querySelector('.pct').textContent = a.pct >= 100 ? '…' : (a.pct || 0) + '%';
     a.el.querySelector('.bar').style.width = (a.pct || 0) + '%';
-    if (a.markdown && !a.preview && a.url && !a.el._img.src) a.el._img.src = a.url;
+    if (a.markdown && !isPdf(a) && !a.preview && a.url && !a.el._img.src) a.el._img.src = a.url;
     return a.el;
   }
   function renderTray() {
@@ -9614,7 +9626,7 @@
       if (a.dropped) return;
       tray = tray.filter(x => x !== a);
       renderTray();
-      showError('image: ' + e.message);
+      showError((isPdf(a) ? 'PDF: ' : 'image: ') + e.message);
       pictureFailed = true;
     } finally {
       flying.delete(a);
@@ -9629,7 +9641,7 @@
   }
   // Sent as the bytes go, so it can say how far it's got (fetch can't).
   function sendPicture(file, onProgress, holder, intoMood) {
-    const keep = stripBox.checked ? '' : '?keep=location';
+    const keep = pdfsIn([file]).length ? '?name=' + encodeURIComponent(file.name || '') : stripBox.checked ? '' : '?keep=location';
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       if (holder) holder.xhr = xhr;
@@ -9696,7 +9708,7 @@
   }
   // <mood-files>
   // What a drop, a paste, ＋ or a share can put in a Mood: pictures stored here, videos sent on to
-  // delivery-kid, recordings stored like a voice memo. Anything else is named back to whoever dropped
+  // delivery-kid, recordings stored like a voice memo, PDFs stored here too. Anything else is named back to whoever dropped
   // it (sortFiles().left): a silent thud is the worst answer (Justin, 28 Nov: "drag-and-dropping
   // doesn't always seem to work; sometimes it thuds with no error").
   // HEIC (an iPhone's photos) too: the server turns it into a JPEG (services/media.py). Some
@@ -9720,17 +9732,21 @@
     return [...(list || [])].filter(f => !videosIn([f]).length
                                          && (/^audio\//.test(f.type) || (!f.type && AUDIO_NAME.test(f.name || ''))));
   }
+  // PDFs: kept as they are, and linked in the message by name (services/media.store_pdf).
+  function pdfsIn(list) {
+    return [...(list || [])].filter(f => f.type === 'application/pdf' || (!f.type && /\.pdf$/i.test(f.name || '')));
+  }
   function sortFiles(list) {
     const files = [...(list || [])];
-    const pictures = imagesIn(files), videos = videosIn(files), recordings = audiosIn(files);
-    const taken = new Set([...pictures, ...videos, ...recordings]);
-    return { pictures, videos, recordings, left: files.filter(f => !taken.has(f)) };
+    const pictures = imagesIn(files), videos = videosIn(files), recordings = audiosIn(files), pdfs = pdfsIn(files);
+    const taken = new Set([...pictures, ...videos, ...recordings, ...pdfs]);
+    return { pictures, videos, recordings, pdfs, left: files.filter(f => !taken.has(f)) };
   }
   // Why those files didn't go, naming each one: a drop that does nothing teaches nothing.
   function leftOutSays(left) {
     const names = left.map(f => (f.name || 'that file') + (f.type ? ` (${f.type})` : '')).join(', ');
     return `${names} — a Mood takes pictures (PNG, JPEG, GIF, WebP, HEIC)`
-      + `${dkUpload ? ', videos (MP4, MOV, MKV and the like)' : ''} and recordings (WebM, Ogg, M4A, MP3, WAV)`;
+      + `${dkUpload ? ', videos (MP4, MOV, MKV and the like)' : ''}, recordings (WebM, Ogg, M4A, MP3, WAV) and PDFs`;
   }
   // </mood-files>
   function sizeOf(n) { return n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB'; }
@@ -10260,7 +10276,7 @@
     // video/* alone isn't enough everywhere: Sky's Mac greyed out videos in the
     // picker with it (10 Oct). Extensions are what every picker understands.
     fileInput.accept += ',video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.mts,.m2ts,.3gp';
-    document.getElementById('attach').title = 'Add a picture, a recording or a video (or paste or drop one). Videos go to '
+    document.getElementById('attach').title = 'Add a picture, a recording, a PDF or a video (or paste or drop one). Videos go to '
       + 'delivery-kid and get a ReleaseDraft page on PickiPedia; pictures and recordings stay here, under CC BY-SA 4.0 '
       + 'or CC0 if you choose.';
   }
@@ -10271,7 +10287,7 @@
   // Each file on its way, and whatever couldn't go said where it was tried. How many were taken.
   //   hear: a recording's words written in as it goes, without being asked for (a share: addRecording).
   function takeFiles(list, where, { hear = false } = {}) {
-    const { pictures, videos, recordings, left } = sortFiles(list);
+    const { pictures, videos, recordings, pdfs, left } = sortFiles(list);
     composer.querySelectorAll('.note.left-out').forEach(el => el.remove());
     if (left.length) {
       // Not showError: what else came in with it is on its way, and typing the next word mustn't
@@ -10281,10 +10297,10 @@
       note.textContent = `${where}: ${leftOutSays(left)}`;
       composer.appendChild(note);
     }
-    pictures.forEach(upload);
+    [...pictures, ...pdfs].forEach(upload);
     videos.forEach(sendVideo);
     recordings.forEach(f => addRecording(f, { hear }));
-    return pictures.length + videos.length + recordings.length;
+    return pictures.length + pdfs.length + videos.length + recordings.length;
   }
   fileInput.addEventListener('change', () => {
     takeFiles(fileInput.files, 'added');
@@ -10292,10 +10308,10 @@
   });
   sayBox.addEventListener('paste', e => {
     const files = [...(e.clipboardData?.items || [])].map(i => i.getAsFile()).filter(Boolean);
-    const { pictures, recordings } = sortFiles(files);  // pasted words stay words; a pasted file goes up
-    if (pictures.length || recordings.length) {
+    const { pictures, recordings, pdfs } = sortFiles(files);  // pasted words stay words; a pasted file goes up
+    if (pictures.length || recordings.length || pdfs.length) {
       e.preventDefault();
-      pictures.forEach(upload);
+      [...pictures, ...pdfs].forEach(upload);
       recordings.forEach(f => addRecording(f));
     }  // a pasted video is left alone: delivery-kid takes one from ＋, a drop or a share
   });
@@ -10880,7 +10896,8 @@
     const what = [sharedWords(shared) && `“${sharedWords(shared).replace(/\s+/g, ' ').slice(0, 140)}”`,
                   count(files.filter(f => /^image\//.test(f.type)).length, 'picture', 'pictures'),
                   count(files.filter(f => /^video\//.test(f.type)).length, 'video', 'videos'),
-                  count(files.filter(f => /^audio\//.test(f.type)).length, 'recording', 'recordings')].filter(Boolean);
+                  count(files.filter(f => /^audio\//.test(f.type)).length, 'recording', 'recordings'),
+                  count(pdfsIn(files).length, 'PDF', 'PDFs')].filter(Boolean);
     shareCard.querySelector('.what').textContent = 'Shared: ' + (what.join(' · ') || 'nothing')
       + (shared.lost ? ` · ${count(shared.lost, 'file', 'files')} didn't come through: share again` : '');
     // The card is up before the Moods are (offerShare, at the start): until one is open there is nowhere

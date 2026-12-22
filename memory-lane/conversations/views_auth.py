@@ -121,7 +121,7 @@ MEDIA_PER_MINUTE = 30
 
 @require_POST
 def api_media(request, slug):
-    """Store an image this device's person is putting into a Mood.
+    """Store an image, or a PDF, this device's person is putting into a Mood.
 
     The body is the image itself; what it is comes from its bytes, not the
     Content-Type. Answers with the markdown to put in a message. ?keep=location
@@ -130,7 +130,8 @@ def api_media(request, slug):
 
     A picture larger than media.MAX_BYTES is shrunk to fit rather than refused
     (media.fit_bytes); the answer says what it was sent as and what was kept, so
-    whoever shared it is told.
+    whoever shared it is told. A PDF is kept as sent, up to media.MAX_PDF_BYTES, and
+    linked by ?name=, its file's name.
     """
     from .services import media
     from .views_admin import locked_response
@@ -146,12 +147,21 @@ def api_media(request, slug):
     if not _under_limit(f'media:{device.pk}', MEDIA_PER_MINUTE):
         return JsonResponse({'error': 'slow down'}, status=429)
     sent = len(request.body)
+    if media.is_pdf(request.body):
+        stored = media.store_pdf(request.body, added_by=device.entity)
+        if stored is None:
+            return JsonResponse({'error': f'larger than {media.MAX_PDF_BYTES // (1024 * 1024)} MB'}, status=413)
+        # Not 'mine': the composer's license line is for pictures. A PDF is as often someone else's
+        # (a contract, a chart, a poster proof), so nothing is said for them about reusing it.
+        return JsonResponse({'url': stored.url, 'markdown': media.pdf_markdown(stored, request.GET.get('name', '')),
+                             'sha': stored.sha256, 'mine': False, 'sent': sent, 'size': stored.size, 'shrunk': False},
+                            status=201)
     stored = media.store(request.body, added_by=device.entity, strip=request.GET.get('keep') != 'location')
     if stored is None:
         if sent > media.MAX_BYTES and media.sniff(request.body):
             return JsonResponse({'error': f'larger than {media.MAX_BYTES // (1024 * 1024)} MB and it '
                                           "couldn't be shrunk (a moving picture is kept as it is)"}, status=413)
-        return JsonResponse({'error': 'not a PNG, JPEG, GIF, WebP or HEIC image'}, status=400)
+        return JsonResponse({'error': 'not a PNG, JPEG, GIF, WebP or HEIC image, or a PDF'}, status=400)
     # Their own: told it's CC BY-SA 4.0, with CC0 a press away (api_media_license).
     return JsonResponse({'url': stored.url, 'markdown': media.markdown(stored), 'sha': stored.sha256,
                          'license': stored.license, 'mine': stored.added_by_id == device.entity_id,

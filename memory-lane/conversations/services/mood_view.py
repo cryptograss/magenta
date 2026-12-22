@@ -265,6 +265,8 @@ _IMAGE = re.compile(r'!\[([^\]\n]*)\]\((/(?:moods|motions)/media/[0-9a-f]{64}\.(
 _MD_LINK = re.compile(r'\[([^\]]+)\]\((https?://[^)\s]+)\)')
 # [label](a stored recording): a voice memo, played in place (services/voice.py).
 _AUDIO = re.compile(r'\[([^\]\n]*)\]\((/(?:moods|motions)/media/[0-9a-f]{64}\.(?:webm|ogg|m4a|mp3|wav))\)')
+# [name.pdf](a stored PDF): a link by its name, opened in a tab of its own (services/media.pdf_markdown).
+_PDF = re.compile(r'\[([^\]\n]+)\]\((/(?:moods|motions)/media/[0-9a-f]{64}\.pdf)\)')
 _URL = re.compile(r'(https?://(?:(?!&quot;|&#x27;|&lt;|&gt;)[^\s<>"\x01\x02])+)')
 # Placeholders the renderer uses for markup it has already made; never input.
 _PLACEHOLDER_CHARS = re.compile(r'[\x00\x01\x02]')
@@ -1017,6 +1019,7 @@ def _inline(text, mentionable=()):
     text = _WIKILINK.sub(lambda m: stash(_wikilink(m)), text)
     text = _AUDIO.sub(lambda m: stash(f'<span class="memo">{m.group(1)}</span>'
                                       f'<audio controls preload="none" src="{moved(m.group(2))}" title="{m.group(1)}"></audio>'), text)
+    text = _PDF.sub(lambda m: stash(f'<a class="pdf" href="{m.group(2)}"{_OUT}>{m.group(1)}</a>'), text)
     text = _MD_LINK.sub(lambda m: stash(f'<a href="{moved(m.group(2))}"{_OUT}>{m.group(1)}</a>'), text)
     def bare(match):
         # What follows the URL stays in the text, so the bold or strike it closes still closes.
