@@ -126,6 +126,21 @@ class Command(BaseCommand):
             with connections[ALIAS].cursor() as cursor:
                 for statement in sql:
                     cursor.execute(statement)
+            self._reseed_tags(old)
+
+    def _reseed_tags(self, old):
+        """A source older than migration 0009 has no tag tables: its tags went with the delete above,
+        and nothing in the source can bring them back. Put back what 0009 seeds, so a move from a
+        pre-0009 magenta's database doesn't quietly leave Whirly with no tags at all."""
+        from whirly.models import Contact, Tag
+        tables = {m._meta.db_table for m in old}
+        if Tag._meta.db_table in tables:
+            return
+        add_to_contacts = Contact.tags.through._meta.db_table not in tables
+        tags = {name: Tag.objects.using(ALIAS).get_or_create(name=name)[0] for name in sorted(SEEDED_TAGS)}
+        if add_to_contacts:                 # as 0009 does: the booking sheet's tag on everyone
+            for contact in Contact._base_manager.using(ALIAS).all():
+                Contact.tags.through.objects.using(ALIAS).get_or_create(contact=contact, tag=tags['talent-buyer'])
 
     def _fold(self, model, have, rows):
         """Columns the old table has and Whirly no longer keeps: into each row's notes, not lost."""
