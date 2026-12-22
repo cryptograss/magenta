@@ -92,6 +92,42 @@ def still_red(now=None, get=None):
     return done
 
 
+# --- main and production, after a merge ----------------------------------------
+# From 17 to 21 Dec 2026 magenta's main failed its own tests and nobody was told: branch-tests ran on pushed
+# branches only. githouse now has each merge's result tested (maybelle-config githouse.py, test_deploys), and
+# this reads what came of it from Jenkins' public API, as the ramp does, so the job that runs branch code needs
+# no alarm key. A deploy branch gone red is an alarm like any other: a line in #ops, a card on /alarms/, and
+# WAKES's task if it's still red after STILL_RED.
+
+TESTS_JOB = 'branch-tests'
+TESTED = ('main', 'master', 'production')  # as githouse's
+
+
+def deploy_tests():
+    """An alarm for each deploy branch whose head's newest run failed, and a green when a later one passes: once
+    each, on the change. A head never tested, still testing, stopped, or with no ci/test changes nothing. Run
+    every minute (run_due_tasks). Returns [(stage, state)]."""
+    from conversations.models import Message
+    from . import githouse, ramp
+    runs = ramp.test_runs()
+    done = []
+    for name in githouse.repositories() if runs else []:
+        heads = githouse.owned_branches(githouse.repository(name))
+        for branch in TESTED:
+            run = runs.get((name, heads.get(branch)))
+            state = {'failed': 'red', 'passed': 'green'}.get(run['state']) if run else None
+            if state is None:
+                continue
+            stage = f'{name} {branch}'
+            last = Message.objects.filter(source_file=SOURCE, content__job=TESTS_JOB, content__stage=stage) \
+                .order_by('-created_at').first()
+            if state == (last.content.get('state') if last else 'green'):
+                continue
+            if record(TESTS_JOB, stage, state, url=run['url'], note=f"at {heads[branch][:8]}") is not None:
+                done.append((stage, state))
+    return done
+
+
 # --- the alarms section (/alarms/) ---------------------------------------------
 # Justin, #ramp, 20 Dec 2026 (of magent's answer to a red check, in #ops): "that needs to go somewhere else.
 # Somewhere urgent, but with very clear context and links to docs reminding us what caused the wake." Each check

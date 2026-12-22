@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from django.test import TestCase, override_settings
 
@@ -130,3 +131,52 @@ class StillRedTest(TestCase):
         self.red('maybelle disk', 9)
         [(_, line)] = self.still(pages={tasks.title(*alarms.WAKES): [(71, 'JMyles', '{{Emergent task|mood=ops}}\nLook at {stage}.')]})
         self.assertEqual(line.content['text'], 'Look at maybelle disk.')
+
+
+class DeployTestsTest(TestCase):
+    """main or production failing its tests after a merge: an alarm once, and a green once it passes."""
+
+    HEADS = {'main': 'a' * 40, 'production': 'b' * 40, 'release/1': 'c' * 40}
+
+    @classmethod
+    def setUpTestData(cls):
+        Mood.objects.create(slug='ops', title='ops')
+
+    def look(self, **states):
+        """deploy_tests() with these runs, {head's letter: state}."""
+        from conversations.services import githouse, ramp
+        runs = {('magenta', letter * 40): {'state': state, 'number': 7,
+                                           'url': 'https://maybelle.pickipedia.xyz/job/branch-tests/7/'}
+                for letter, state in states.items()}
+        with mock.patch.object(ramp, 'test_runs', return_value=runs), \
+                mock.patch.object(githouse, 'repositories', return_value=['magenta']), \
+                mock.patch.object(githouse, 'repository', return_value='magenta.git'), \
+                mock.patch.object(githouse, 'owned_branches', return_value=self.HEADS):
+            return alarms.deploy_tests()
+
+    def test_red_once_then_green_once(self):
+        self.assertEqual(self.look(a='failed'), [('magenta main', 'red')])
+        self.assertEqual(self.look(a='failed'), [])
+        self.assertEqual(self.look(a='testing'), [])  # the fix merged, its run not over: still red
+        self.assertEqual(self.look(a='passed'), [('magenta main', 'green')])
+        self.assertEqual(self.look(a='passed'), [])
+        row = Message.objects.filter(source_file='alarm').order_by('created_at').first()
+        self.assertEqual(mood_view.event_line(row.content),
+                         '🚨 branch-tests · magenta main went red: at aaaaaaaa · on /alarms/')
+
+    def test_each_branch_on_its_own_and_only_machines_and_main(self):
+        self.assertEqual(self.look(a='passed', b='failed', c='failed'), [('magenta production', 'red')])
+
+    def test_nothing_known_says_nothing(self):
+        for states in ({}, {'a': 'no ci/test'}, {'a': 'stopped'}, {'d': 'failed'}):  # d: a branch's head, not main's
+            self.assertEqual(self.look(**states), [])
+        self.assertFalse(Message.objects.filter(source_file='alarm').exists())
+
+    def test_the_minute_s_command_looks(self):
+        from io import StringIO
+        from django.core.management import call_command
+        with mock.patch.object(alarms, 'deploy_tests', return_value=[('magenta main', 'red')]) as looked:
+            out = StringIO()
+            call_command('run_due_tasks', stdout=out)
+        looked.assert_called_once_with()
+        self.assertIn('tests magenta main: red', out.getvalue())

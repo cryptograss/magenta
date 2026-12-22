@@ -17,6 +17,9 @@ class Command(BaseCommand):
         # Each task's answer, once its turn is over, written to its run page (services/task_answers.py).
         for title, outcome in task_answers.publish_due():
             self.stdout.write(f"run page {title}: {outcome}")
+        # main or production failing its tests after a merge is an alarm too (services/alarms.py).
+        for stage, state in alarms.deploy_tests():
+            self.stdout.write(f"tests {stage}: {state}")
         # A Jenkins check still red after a round wakes its task in #ops (services/alarms.py).
         for stage, what in alarms.still_red():
             said = what if isinstance(what, str) else f"{what.content['state']} in {what.mood_slug}"
