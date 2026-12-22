@@ -4,8 +4,8 @@ Run by maybelle's deploy after `migrate --database whirly`; safe to run again. W
 
 - Nothing, if magenta's database has no Whirly tables (moved already, or never there), or if
   settings name no 'whirly' database.
-- If Whirly's own holds nothing but what its migrations seeded (the first people), it empties it
-  and copies every row across, ids, times and all, then checks each table's count.
+- If Whirly's own holds nothing but what its migrations seeded (the first people, and the first
+  tags), it empties it and copies every row across, ids, times and all, then checks each table's count.
 - If Whirly's own already holds the same counts (a run that stopped after copying), it goes on.
 - Anything else (both hold different data) it refuses, and changes nothing: a person looks.
 - Then it drops Whirly's tables from magenta's database, so magenta's dumps hold none of it.
@@ -26,6 +26,9 @@ from whirly.routers import ALIAS, has_own
 
 SOURCE = 'default'
 SEEDED_BY = 'magent'
+# What whirly/migrations/0009_tags_media.py puts in a database when it migrates: a fresh Whirly's own
+# holds these, so they are not a sign that a person has been there. test_own_db holds this to that list.
+SEEDED_TAGS = frozenset({'talent-buyer', 'radio-dj', 'podcast-host'})
 
 
 def whirly_models():
@@ -81,12 +84,15 @@ class Command(BaseCommand):
         self._drop(old)
 
     def _fresh(self, models, target):
-        """Whirly's own holds only what its migrations seeded: the first people, added by magent."""
-        from whirly.models import Access
+        """Whirly's own holds only what its migrations seeded: the first people, and the first tags."""
+        from whirly.models import Access, Tag
         for m in models:
             n = target[m._meta.db_table]
             if m is Access:
                 if Access.objects.using(ALIAS).exclude(by=SEEDED_BY).exists():
+                    return False
+            elif m is Tag:
+                if set(Tag.objects.using(ALIAS).values_list('name', flat=True)) - SEEDED_TAGS:
                     return False
             elif n:
                 return False
@@ -120,6 +126,21 @@ class Command(BaseCommand):
             with connections[ALIAS].cursor() as cursor:
                 for statement in sql:
                     cursor.execute(statement)
+            self._reseed_tags(old)
+
+    def _reseed_tags(self, old):
+        """A source older than migration 0009 has no tag tables: its tags went with the delete above,
+        and nothing in the source can bring them back. Put back what 0009 seeds, so a move from a
+        pre-0009 magenta's database doesn't quietly leave Whirly with no tags at all."""
+        from whirly.models import Contact, Tag
+        tables = {m._meta.db_table for m in old}
+        if Tag._meta.db_table in tables:
+            return
+        add_to_contacts = Contact.tags.through._meta.db_table not in tables
+        tags = {name: Tag.objects.using(ALIAS).get_or_create(name=name)[0] for name in sorted(SEEDED_TAGS)}
+        if add_to_contacts:                 # as 0009 does: the booking sheet's tag on everyone
+            for contact in Contact._base_manager.using(ALIAS).all():
+                Contact.tags.through.objects.using(ALIAS).get_or_create(contact=contact, tag=tags['talent-buyer'])
 
     def _fold(self, model, have, rows):
         """Columns the old table has and Whirly no longer keeps: into each row's notes, not lost."""

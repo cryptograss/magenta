@@ -443,6 +443,7 @@ class ShowPageTest(Base):
 
 
 class ReadingShapeTest(TestCase):
+    databases = DATABASES            # test_blocks reads Whirly's own: the first tags (migration 0009)
 
     def test_what_is_not_a_card_is_left_out(self):
         found = {'contacts': ['a string', {'name': ''}, {'name': 'Jo', 'tags': 'radio-dj'}], 'shows': 'none',
