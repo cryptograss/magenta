@@ -1,5 +1,6 @@
 """Whirly's own database: the router, and moving the rows out of magenta's."""
 
+import importlib
 import unittest
 from datetime import datetime, timezone
 from io import StringIO
@@ -10,8 +11,8 @@ from django.db import connections, router
 from django.test import TransactionTestCase
 
 from conversations.models import ThinkingEntity
-from whirly.management.commands.whirly_move_to_own_db import whirly_models
-from whirly.models import Access, Contact, Scene, Show, Venue
+from whirly.management.commands.whirly_move_to_own_db import SEEDED_TAGS, whirly_models
+from whirly.models import Access, Contact, Scene, Show, Tag, Venue
 from whirly.tests import DATABASES
 
 OWN = 'whirly' in settings.DATABASES
@@ -95,6 +96,17 @@ class MoveTest(TransactionTestCase):
         # a new row gets a fresh id, not one the copy used
         self.assertGreater(W(Scene).create(name='Another Sample').pk, W(Scene).get(name='Sample Bay').pk)
         self.assertIn('nothing to move', self.run_it())
+
+    def test_the_seeded_tags_are_the_migrations(self):
+        """The command's idea of a seeded tag is read from nowhere, so hold it to migration 0009's list."""
+        first = importlib.import_module('whirly.migrations.0009_tags_media').FIRST_TAGS
+        self.assertEqual(set(first), set(SEEDED_TAGS))
+
+    def test_a_tag_a_person_added_is_not_a_seed(self):
+        Tag._base_manager.using('whirly').create(name='someone-asked')
+        with self.assertRaisesRegex(CommandError, 'a person looks'):
+            self.run_it()
+        self.assertIn('whirly_scene', connections['default'].introspection.table_names())
 
     def test_refuses_when_both_hold_different_rows(self):
         Scene._base_manager.using('whirly').create(name='Somewhere else')
