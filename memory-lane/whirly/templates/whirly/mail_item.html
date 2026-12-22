@@ -22,14 +22,14 @@
         <div><b>To</b> {{ item.to }}</div>
         {% if item.cc %}<div><b>Cc</b> {{ item.cc }}</div>{% endif %}
         <div><b>When</b> {{ item.received_at|date:"l j F Y, H:i" }}</div>
-        {% if item.attachments %}<div><b>📎</b> {{ item.attachments|join:", " }} <span class="muted">(in the mailbox at Fastmail)</span></div>{% endif %}
+        {% if item.attachments %}<div><b>📎</b> {% for a in item.files %}<a href="{% url 'whirly:mail_file' item.pk forloop.counter0 %}" target="_blank" rel="noopener">{{ a.name }}</a>{% if a.size %} <span class="muted">{{ a.size|filesizeformat }}</span>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
       </div>
       <hr>
       <div class="words">{{ item.text|default:"(no words)" }}</div>
     </div>
     <h2>Answer</h2>
     {% if error %}<p class="err">{{ error }}</p>{% endif %}
-    <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="reply">
+    <form class="box" method="post" enctype="multipart/form-data">{% csrf_token %}<input type="hidden" name="form" value="reply">
       {% include "whirly/_mail_send.html" with f=reply %}
       <p style="margin-bottom:0"><button type="submit">Send</button></p>
     </form>

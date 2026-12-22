@@ -6,11 +6,12 @@ anything@booking. or @media.justinholmes.com (Fastmail's subdomain addressing). 
 alone, so it can't read Justin's own mail. It comes from WHIRLY_JMAP_TOKEN; without one, Whirly's mail is off.
 
 Only the calls Whirly needs: the session, Mailbox/get, Email/query, Email/changes, Email/get, Identity/get,
-and Email/set with EmailSubmission/set to send.
+and Email/set with EmailSubmission/set to send; and a blob up or down, for an email's files.
 """
 
 import logging
 import os
+from urllib.parse import quote
 
 import requests
 
@@ -21,6 +22,7 @@ CORE = 'urn:ietf:params:jmap:core'
 MAIL = 'urn:ietf:params:jmap:mail'
 SUBMISSION = 'urn:ietf:params:jmap:submission'
 TIMEOUT = 30
+FILE_TIMEOUT = 90                # a file up or down; gunicorn gives a request 120 s
 
 
 class JMAPError(Exception):
@@ -128,6 +130,41 @@ class Client:
             out += got.get('list', [])
         return out
 
+    # --- files ---
+
+    def download(self, blob_id, name='file', type='application/octet-stream'):
+        """A blob's bytes as a streaming response, to be read with iter_content and closed."""
+        url = self.session.get('downloadUrl')
+        if not url:
+            raise JMAPError('download', 'Fastmail gave no download address')
+        for key, value in (('accountId', self.account), ('blobId', blob_id), ('name', name), ('type', type)):
+            url = url.replace('{%s}' % key, quote(value, safe=''))
+        try:
+            r = requests.get(url, headers=self._headers(), stream=True, timeout=FILE_TIMEOUT)
+        except requests.RequestException as e:
+            raise JMAPError('unreachable', e.__class__.__name__)
+        if r.status_code != 200:
+            r.close()
+            raise JMAPError('download', f'HTTP {r.status_code}')
+        return r
+
+    def upload(self, data, type):
+        """Give Fastmail a file (an open one, or bytes) to attach; returns its blobId."""
+        url = self.session.get('uploadUrl')
+        if not url:
+            raise JMAPError('upload', 'Fastmail gave no upload address')
+        try:
+            r = requests.post(url.replace('{accountId}', quote(self.account, safe='')), data=data,
+                              headers={**self._headers(), 'Content-Type': type}, timeout=FILE_TIMEOUT)
+        except requests.RequestException as e:
+            raise JMAPError('unreachable', e.__class__.__name__)
+        if r.status_code not in (200, 201):
+            raise JMAPError('upload', f'HTTP {r.status_code}')
+        try:
+            return r.json()['blobId']
+        except (ValueError, KeyError):
+            raise JMAPError('upload', 'no blobId in the answer')
+
     # --- sending ---
 
     def identities(self):
@@ -135,8 +172,10 @@ class Client:
         (got,) = self.call(('Identity/get', {'ids': None}), using=(CORE, MAIL, SUBMISSION))
         return [(i['id'], i.get('email', ''), i.get('name', '')) for i in got.get('list', [])]
 
-    def send(self, identity_id, sender, to, subject, text, in_reply_to=None, references=None, name=''):
-        """Send a plain-text email; it lands in Sent. Returns the new email's id."""
+    def send(self, identity_id, sender, to, subject, text, in_reply_to=None, references=None, name='',
+             files=()):
+        """Send a plain-text email, with files already uploaded ({blobId, name, type}); it lands in Sent.
+        Returns the new email's id."""
         boxes = self.mailboxes()
         drafts, sent = boxes.get('drafts'), boxes.get('sent')
         if not drafts or not sent:
@@ -150,6 +189,9 @@ class Client:
             'bodyValues': {'body': {'value': text}},
             'textBody': [{'partId': 'body', 'type': 'text/plain'}],
         }
+        if files:
+            email['attachments'] = [{'blobId': f['blobId'], 'name': f['name'], 'type': f['type'],
+                                     'disposition': 'attachment'} for f in files]
         if in_reply_to:
             email['inReplyTo'] = [in_reply_to]
             email['references'] = list(references or []) + ([in_reply_to] if in_reply_to not in (references or []) else [])

@@ -712,7 +712,8 @@ class Mail(models.Model):
     """An email in Whirly's own Fastmail mailbox (the `whirly` user: booking@, media@, and anything@booking. or
     @media.justinholmes.com), read over JMAP as it arrives, or one Whirly sent from there (Justin,
     #interfaces.other-web, 17 Dec 2026). The mailbox keeps the email itself; this is what Whirly needs to show it,
-    answer it and file it: who, to which of our addresses, when, the words, and the attachments' names."""
+    answer it and file it: who, to which of our addresses, when, the words, and each attachment's name, type and
+    size (mail.files; before 22 Dec 2026, only its name)."""
 
     IN = 'in'
     OUT = 'out'
@@ -747,6 +748,11 @@ class Mail(models.Model):
 
     def __str__(self):
         return f'{self.sender_email or self.ours}: {self.subject or "(no subject)"}'
+
+    @property
+    def files(self):
+        """The attachments, as {name, type, size}; one kept when only names were has no type or size."""
+        return [a if isinstance(a, dict) else {'name': a, 'type': '', 'size': None} for a in self.attachments]
 
     @property
     def answer_to(self):
