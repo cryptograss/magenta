@@ -22,6 +22,7 @@
       <div class="who"></div>
       <pre class="stat" hidden></pre>
       <a class="full" href="#" hidden title="The candidate's page: its commits, every file's diff, what's been said about it">More details →</a>
+      <div class="tests"></div>
       <div class="say"></div>
       <div class="why" hidden><input type="text" class="reason" maxlength="300" placeholder="Why close it without merging? (required)" aria-label="Why close it without merging"><button type="button" class="dropGo" disabled>Close it</button></div>
       <div class="row"><button type="button" class="no">Cancel</button><button type="button" class="drop" hidden title="Close this branch without merging it, saying why. Its name stays used, as a merged one's does.">Close without merging…</button><button type="button" class="go" hidden>Merge now</button></div>
@@ -103,6 +104,32 @@ window.magentaMerge = (() => {
       + (thumbs.length ? `<span>👍 ${thumbs.join(', ')}</span>` : '');
   }
 
+  // What branch-tests said of this very commit (views_merge._tests), just above the button, which reads "Merge
+  // anyway" when they failed. Said, never enforced: a run can fail for what isn't the branch's fault.
+  function testsSay(t, commit) {
+    const at = String(commit || '').slice(0, 8);
+    if (!t) return ['unknown', 'Tests: Jenkins didn’t answer, so whether they passed isn’t known.'];
+    return {
+      passed: ['passed', `✓ Its tests passed at ${at}.`],
+      failed: ['failed', `✗ Its tests failed at ${at}.`],
+      testing: ['testing', `… Its tests are still running at ${at}.`],
+      stopped: ['stopped', `Its tests were stopped before they finished at ${at}.`],
+      'no ci/test': ['none', 'This branch has no ci/test, so nothing was tested.'],
+    }[t.state] || ['none', `No test run of ${at} is known.`];
+  }
+  function drawTests(s, body) {
+    const [kind, words] = testsSay(body.tests, body.commit), el = s.$('.tests');
+    el.className = 'tests ' + kind;
+    el.textContent = words;
+    if (body.tests && body.tests.url) {
+      const a = document.createElement('a');
+      a.href = body.tests.url + 'console'; a.target = '_blank'; a.rel = 'noopener';
+      a.textContent = `branch-tests #${body.tests.number}`;
+      el.append(' ', a);
+    }
+    s.$('.go').textContent = kind === 'failed' ? 'Merge anyway' : 'Merge now';
+  }
+
   // Fetched before the press (Justin, 9 Nov: "Can we prefetch everything needed for this to be instant?"): a
   // Merge button drawn, hovered or touched asks for its preview, kept KEPT_MS; the sheet opens on it at once and
   // asks again behind it, redrawn if githouse moved meanwhile. The press is checked against githouse's copy
@@ -135,6 +162,7 @@ window.magentaMerge = (() => {
     s.seen = body;
     s.$('.sub').textContent = `${body.repo}:${body.branch} at ${body.commit.slice(0, 12)} → ${body.into} at ${body.tip.slice(0, 12)}`;
     drawWho(s, body);
+    drawTests(s, body);
     // What it is, before what it changes (Justin, 10 Nov): its title and the start of its description. Its commits
     // are on its page.
     s.$('.about .title').textContent = body.title || '';
@@ -177,6 +205,7 @@ window.magentaMerge = (() => {
     s.$('.what').textContent = isPromotion(work) ? `Promote ${work.repo}: main up to production?` : `Merge ${nameOf(work)}?`;
     s.$('.sub').textContent = '';
     s.$('.who').innerHTML = '';
+    s.$('.tests').textContent = ''; s.$('.go').textContent = 'Merge now';
     s.$('.about').hidden = s.$('.stat').hidden = s.$('.full').hidden = true;
     s.$('.go').hidden = true; s.$('.go').disabled = false;
     s.$('.drop').hidden = s.$('.why').hidden = true; s.$('.reason').value = ''; s.$('.dropGo').disabled = true;
@@ -196,7 +225,7 @@ window.magentaMerge = (() => {
     const now = await prefetch(work);
     if (mine !== s.gen || !s.alive) return;
     if (!s.seen || !now.ok || now.body.commit !== s.seen.commit || now.body.tip !== s.seen.tip
-        || JSON.stringify([now.body.asks, now.body.thumbs]) !== JSON.stringify([s.seen.asks, s.seen.thumbs])) draw(s, now);
+        || JSON.stringify([now.body.asks, now.body.thumbs, now.body.tests]) !== JSON.stringify([s.seen.asks, s.seen.thumbs, s.seen.tests])) draw(s, now);
   }
 
   // Shown if its Mood is on screen (or nobody said which is); kept, out of sight, while another is.

@@ -25,6 +25,11 @@
   .mergeSheet .who .stale { opacity: .6; }
   .mergeSheet pre { margin: 0 14px 8px; padding: 8px 10px; background: var(--code, #f3efe8); border-radius: 6px;
                     font-size: 12px; overflow: auto; white-space: pre; max-height: 30vh; }
+  .mergeSheet .tests { padding: 0 14px 8px; font-size: 13px; color: var(--muted, #6b6560); }
+  .mergeSheet .tests:empty { display: none; }
+  .mergeSheet .tests a { color: inherit; }
+  .mergeSheet .tests.failed { color: var(--err, #c0392b); font-weight: 600; }
+  .mergeSheet .tests.passed { color: var(--ok, #2e9e5b); }
   .mergeSheet .say { padding: 0 14px 8px; font-size: 13px; white-space: pre-wrap; }
   .mergeSheet .say.err { color: var(--err, #c0392b); }
   .mergeSheet .say.ok { color: var(--ok, #2e9e5b); }

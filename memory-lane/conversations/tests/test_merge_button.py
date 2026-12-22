@@ -4,11 +4,13 @@ signed with memory-lane's own key for whoever pressed, and left in the mailbox f
 import base64
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 import unittest.mock
+from unittest import mock
 from unittest import skipUnless
 
 from django.core.cache import cache
@@ -83,6 +85,39 @@ class MergeButtonTest(TestCase):
         self.assertIn('re: the fix', seen['log'])
         self.assertIn('fix.py | 1 +', seen['stat'])
         self.assertEqual(seen['conflicts'], [])  # clean: the sheet offers Merge now
+
+    def sheet_with(self, runs):
+        with mock.patch('conversations.services.ramp.test_runs_fast', return_value=runs):
+            return self.preview().json()
+
+    def test_the_sheet_says_what_the_tests_said_of_this_commit(self):
+        """30 of magenta's 41 merges, 17 to 22 Dec 2026, were of commits whose tests had failed; the sheet was silent."""
+        self.as_('justin')
+        failed = {'state': 'failed', 'number': 1023, 'url': 'https://maybelle.pickipedia.xyz/job/branch-tests/1023/'}
+        seen = self.sheet_with({('magenta', self.head): failed})
+        self.assertEqual(seen['tests'], failed)
+        self.assertTrue(seen['can'])  # said, not enforced
+        # An older commit's run, or another repository's, isn't this one's; and Jenkins silent isn't "never run".
+        self.assertEqual(self.sheet_with({('magenta', 'd' * 40): failed, ('arthel', self.head): failed})['tests'],
+                         {'state': 'none'})
+        self.assertIsNone(self.sheet_with({})['tests'])
+        with mock.patch('conversations.services.ramp.test_runs_fast', side_effect=RuntimeError('cache down')):
+            self.assertIsNone(self.preview().json()['tests'])
+
+    @skipUnless(shutil.which('node'), 'needs node')
+    def test_the_sheet_s_words_for_each_state(self):
+        from django.template.loader import render_to_string
+        sheet = render_to_string('conversations/_merge_sheet.html')
+        start = sheet.index('  function testsSay(')
+        code = sheet[start:sheet.index('  function drawTests(', start)]
+        states = ['passed', 'failed', 'testing', 'stopped', 'no ci/test', 'none']
+        said = json.loads(subprocess.run(
+            ['node', '-e', code + f"console.log(JSON.stringify([...{json.dumps(states)}.map(state => testsSay({{state}}, "
+             "'abcdef0123456')), testsSay(null, 'abcdef0123456')]))"],
+            capture_output=True, text=True, check=True).stdout)
+        self.assertEqual([kind for kind, _ in said], ['passed', 'failed', 'testing', 'stopped', 'none', 'none', 'unknown'])
+        self.assertEqual(said[1][1], '✗ Its tests failed at abcdef01.')
+        self.assertIn("kind === 'failed' ? 'Merge anyway' : 'Merge now'", sheet)
 
     def test_the_sheet_names_a_conflict_githouse_would_refuse(self):
         # main changes a.txt one way, re/clash the other (Justin, 13 Nov: clips-page-row refused, the sheet silent).

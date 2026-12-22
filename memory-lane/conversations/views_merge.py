@@ -101,7 +101,8 @@ def _presser(request, doing):
 @require_GET
 def api_merge_preview(request):
     """GET ?repo=&branch=&number=: what merging it would bring, from githouse's copy, for the confirm sheet.
-    {"commit", "into", "tip", "log", "stat"}; and "can": whether this device's person may press."""
+    {"commit", "into", "tip", "log", "stat"}; "tests": what branch-tests said of that commit; and "can": whether
+    this device's person may press."""
     from .services import mood_auth
     device = mood_auth.device_for(request)
     if device is None:
@@ -114,8 +115,22 @@ def api_merge_preview(request):
     except merge_orders.Invalid as e:
         return JsonResponse({'error': str(e)}, status=400)
     who = _promoting(seen) if seen.get('promote') else _who_wants(seen)
-    return JsonResponse({**seen, 'can': device.tier == 'key' and merge_orders.can_press(device.entity_id),
+    return JsonResponse({**seen, 'tests': _tests(seen), 'can': device.tier == 'key' and merge_orders.can_press(device.entity_id),
                          'mergers': list(merge_orders.mergers()), **who})
+
+
+def _tests(seen):
+    """What branch-tests said of the commit about to merge, for the sheet: {'state', 'url', 'number'} as
+    ramp.test_runs gives it; state 'none' if no run of it is known, None if Jenkins didn't answer. The sheet says it
+    and never holds a merge on it (magent, #docs-tests-qa, 22 Dec 2026: from 17 to 22 Dec, 30 of magenta's 41 merges
+    were of commits whose own tests failed, and the sheet had said nothing)."""
+    from .services import ramp
+    try:
+        runs = ramp.test_runs_fast()
+    except Exception as e:  # noqa: BLE001 -- the sheet merges without it
+        log.warning('merge preview: tests: %s', e)
+        return None
+    return (runs.get((seen['repo'], seen['commit'])) or {'state': 'none'}) if runs else None
 
 
 def _promoting(seen):
