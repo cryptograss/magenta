@@ -138,6 +138,18 @@ class SafeArtTest(TestCase):
         ok = self.look(client, art='▓justin▓', colours='0ffffff0', backs='0000000' + '0')
         self.assertEqual(ok.status_code, 200, ok.content)
 
+    def test_a_fifth_looser_and_the_page_agrees_with_the_server(self):
+        # Justin, #interfaces, 22 Dec 2026: "a little less strict? Maybe 20% less?"
+        from pathlib import Path
+        from conversations.services import settings as knobs
+        client = self.client_for(self.justin)
+        # dark red on the page (1.42 at its worst), and white on cyan (2.4 to 3): refused before, fine now
+        self.assertEqual(self.look(client, art='justin', colours=','.join(['#701010'] * 6)).status_code, 200)
+        self.assertTrue(2.4 <= knobs.contrast('#ffffff', '#00aaaa') < 3)
+        self.assertEqual(self.look(client, art='justin', colours='f' * 6, backs='3' * 6).status_code, 200)
+        page = (Path(knobs.__file__).parents[1] / 'templates/conversations/moods.html').read_text()
+        self.assertIn(f'const ON_ITS_BACK = {knobs.ON_ITS_BACK}, ON_THE_PAGE = {knobs.ON_THE_PAGE};', page)
+
     def test_one_set_before_the_rules_is_their_name_as_it_is(self):
         from conversations.services import settings as knobs
         knobs.change('name_art', 'justin', agent=self.justin, by=self.justin)
