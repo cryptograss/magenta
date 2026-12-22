@@ -84,6 +84,12 @@ class RetractTest(TestCase):
         self.assertFalse(Media.objects.filter(sha256=reading.sha256).exists())
         self.assertFalse(Message.objects.filter(source_file='voice', content__message=str(oops.id)).exists())
 
+    def test_a_pdf_goes_with_the_message_that_held_it(self):
+        pdf = media.store_pdf(b'%PDF-1.7 a contract')
+        oops = self.post(self.justin, f'oops {media.pdf_markdown(pdf, "contract.pdf")}')
+        self.act(self.client_for(self.justin), oops, 'delete')
+        self.assertFalse(Media.objects.filter(sha256=pdf.sha256).exists())
+
     def test_whose_to_delete(self):
         theirs = self.post(self.skyler, 'mine to take back')
         agents = Message.objects.create(id=uuid.uuid4(), sender=self.magent, mood=self.mood, timestamp=1,

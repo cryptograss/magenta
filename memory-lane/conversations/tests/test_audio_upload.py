@@ -204,7 +204,7 @@ class SortingWhatWasDroppedTest(TestCase):
         body = ('const sorted = sortFiles(' + json.dumps(files) + ');\n'
                 'console.log(JSON.stringify({pictures: sorted.pictures.map(f => f.name), '
                 'videos: sorted.videos.map(f => f.name), recordings: sorted.recordings.map(f => f.name), '
-                'left: sorted.left.map(f => f.name), says: sorted.left.length ? leftOutSays(sorted.left) : ""}));')
+                'pdfs: sorted.pdfs.map(f => f.name), left: sorted.left.map(f => f.name), says: sorted.left.length ? leftOutSays(sorted.left) : ""}));')
         return self.run_js(body, dk=dk)
 
     def test_a_recording_goes_in_by_its_type_or_by_its_name(self):
@@ -226,15 +226,19 @@ class SortingWhatWasDroppedTest(TestCase):
         self.assertEqual((sorted_files['pictures'], sorted_files['videos'], sorted_files['recordings']),
                          (['foot.png'], ['station-inn.mov'], ['reubens-train.mp3']))
 
+    def test_a_pdf_goes_in_by_its_type_or_by_its_name(self):
+        sorted_files = self.sorted_files([{'name': 'poster.pdf', 'type': 'application/pdf'}, {'name': 'rider.PDF', 'type': ''}])
+        self.assertEqual((sorted_files['pdfs'], sorted_files['left']), (['poster.pdf', 'rider.PDF'], []))
+
     def test_an_mp4_is_read_as_a_video_not_a_recording(self):
         sorted_files = self.sorted_files([{'name': 'set.mp4', 'type': ''}])
         self.assertEqual((sorted_files['videos'], sorted_files['recordings']), (['set.mp4'], []))
 
     def test_what_cannot_go_is_named_rather_than_dropped_in_silence(self):
-        sorted_files = self.sorted_files([{'name': 'chart.pdf', 'type': 'application/pdf'},
+        sorted_files = self.sorted_files([{'name': 'chart.docx', 'type': 'application/msword'},
                                           {'name': 'foot.png', 'type': 'image/png'}])
-        self.assertEqual((sorted_files['pictures'], sorted_files['left']), (['foot.png'], ['chart.pdf']))
-        self.assertIn('chart.pdf (application/pdf)', sorted_files['says'])
+        self.assertEqual((sorted_files['pictures'], sorted_files['left']), (['foot.png'], ['chart.docx']))
+        self.assertIn('chart.docx (application/msword)', sorted_files['says'])
         self.assertIn('recordings', sorted_files['says'])
 
     def test_where_videos_do_not_go_a_video_is_named_too(self):

@@ -1613,7 +1613,8 @@ class Media(models.Model):
                   'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3',
                   'audio/wav': 'wav',
                   # A Yarn clip, kept here (services/yarn_kept.py).
-                  'video/mp4': 'mp4'}
+                  'video/mp4': 'mp4',
+                  'application/pdf': 'pdf'}
 
     @property
     def url(self):

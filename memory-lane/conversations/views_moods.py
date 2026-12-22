@@ -661,7 +661,12 @@ def media_file(request, sha256, ext):
         response['Accept-Ranges'] = 'bytes'
     response['Cache-Control'] = 'public, max-age=31536000, immutable'
     response['X-Content-Type-Options'] = 'nosniff'
-    response['Content-Security-Policy'] = "default-src 'none'; sandbox"
+    if item.mime == 'application/pdf':
+        # No sandbox here: Chrome won't open a PDF in one. Its type is fixed and never sniffed, and a
+        # browser's PDF viewer runs apart from the page's origin.
+        response['Content-Disposition'] = f'inline; filename="{sha256[:12]}.pdf"'
+    else:
+        response['Content-Security-Policy'] = "default-src 'none'; sandbox"
     if item.mime == 'image/heic':  # an original kept whole: most browsers can't show it, so it's a download
         response['Content-Disposition'] = f'attachment; filename="{sha256[:12]}.heic"'
     return response
@@ -1747,7 +1752,7 @@ def app_manifest(request):
         'share_target': {
             'action': SHARE_ACTION, 'method': 'POST', 'enctype': 'multipart/form-data',
             'params': {'title': 'title', 'text': 'text', 'url': 'url',
-                       'files': [{'name': 'files', 'accept': ['image/*', 'video/*', 'audio/*']}]},
+                       'files': [{'name': 'files', 'accept': ['image/*', 'video/*', 'audio/*', 'application/pdf']}]},
         },
     }, content_type='application/manifest+json')
 
