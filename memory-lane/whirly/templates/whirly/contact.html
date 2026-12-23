@@ -33,6 +33,10 @@
     {% for m in mail %}<div class="item"><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)" }}</a> · {% if m.direction == 'out' %}sent{% else %}from them{% endif %} · {{ m.received_at|date:"j M Y" }}</div>
     {% empty %}<p class="muted">None.</p>{% endfor %}
     {% if person.email %}<p><a href="{% url 'whirly:mail' %}?write={{ person.email|urlencode }}">Write to {{ person.name }}</a></p>{% endif %}
+    <h2>Texts</h2>
+    {% for t in texts %}<div class="item"><a href="{% url 'whirly:text_thread' t.theirs %}">{{ t.text|default:"(a picture)"|truncatechars:80 }}</a> · {% if t.direction == 'out' %}sent{% else %}from them{% endif %} · {{ t.at|date:"j M Y" }}</div>
+    {% empty %}<p class="muted">None.</p>{% endfor %}
+    {% for n, words in numbers %}<p><a href="{% url 'whirly:texts' %}?write={{ n|urlencode }}">Text {{ person.name }} at {{ words }}</a></p>{% endfor %}
     <h2>Shows</h2>
     {% for s in shows %}<div class="item"><a href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a> · {{ s.get_status_display|lower }}{% if s.date %} · {{ s.date|date:"j M Y" }}{% endif %}</div>
     {% empty %}<p class="muted">None.</p>{% endfor %}

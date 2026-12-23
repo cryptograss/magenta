@@ -1,0 +1,46 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{% if contact %}{{ contact.name }}{% else %}{{ shown }}{% endif %}{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .err { color: var(--err); font-weight: 600; }
+  .said { display: flex; flex-direction: column; gap: 8px; }
+  .one { max-width: 82%; align-self: flex-start; }
+  .one.out { align-self: flex-end; text-align: right; }
+  .one .words { display: inline-block; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; padding: 7px 11px;
+                border-radius: 12px; border: 1px solid var(--line); background: var(--panel); font-size: 14px; }
+  .one.out .words { background: var(--accent-soft); border-color: transparent; }
+  .one img { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; margin: 2px 0; }
+  .one .meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:texts' %}">← Texts</a>{% if show %} · <a href="{% url 'whirly:show' show.pk %}">{{ show.place }}</a>{% endif %}</p>
+<h1>{% if contact %}<a href="{% url 'whirly:contact' contact.pk %}">{{ contact.name }}</a> <span class="muted" style="font-weight:400; font-size:14px">{{ shown }}</span>{% else %}{{ shown }}{% endif %}</h1>
+<div class="grid">
+  <section>
+    <div class="said">
+    {% for t in said %}<div class="one{% if t.direction == 'out' %} out{% endif %}">
+      {% for f in t.files.all %}{% if f.is_picture %}<a href="{% url 'whirly:text_file' f.pk %}" target="_blank" rel="noopener"><img src="{% url 'whirly:text_file' f.pk %}" alt="A picture they sent" loading="lazy"></a>{% else %}<a href="{% url 'whirly:text_file' f.pk %}">📎 {{ f.mime|default:"a file" }}</a>{% endif %}{% endfor %}
+      {% if t.text %}<div class="words">{{ t.text }}</div>{% endif %}
+      <div class="meta">{{ t.at|date:"j M, H:i" }}{% if t.sent_by %} · {{ t.sent_by }}{% endif %}{% if t.others %} · a group text, also to {{ t.others_shown }}{% endif %}{% if t.failed %} · <span class="err">not delivered{% if t.error %}: {{ t.error }}{% endif %}</span>{% elif t.status == 'delivered' %} · delivered{% endif %}</div>
+    </div>{% endfor %}
+    </div>
+    {% if error %}<p class="err">{{ error }}</p>{% endif %}
+    <form class="box" method="post" id="answer" style="margin-top:14px">{% csrf_token %}<input type="hidden" name="form" value="send">
+      {% include "whirly/_text_box.html" with words=text %}
+    </form>
+  </section>
+  <section>
+    <h2 style="margin-top:0">File it</h2>
+    <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="file">
+      <label for="f-contact">Contact</label>
+      <select id="f-contact" name="contact"><option value="">—</option>{% for c in contacts %}<option value="{{ c.pk }}"{% if contact.pk == c.pk %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+      <label for="f-show">Show <span class="muted">(what's said next goes with it too)</span></label>
+      <select id="f-show" name="show"><option value="">—</option>{% for s in shows %}<option value="{{ s.pk }}"{% if show.pk == s.pk %} selected{% endif %}>{{ s.place }}{% if s.date %}, {{ s.date|date:"j M Y" }}{% endif %}</option>{% endfor %}</select>
+      <p style="margin-bottom:0"><button type="submit">File</button></p>
+    </form>
+    <form method="post" style="margin-top:14px">{% csrf_token %}<input type="hidden" name="form" value="unseen"><button type="submit" class="quiet">Mark as new</button></form>
+  </section>
+</div>
+<script>if ({{ said|length }} > 6) document.getElementById('answer').scrollIntoView({ block: 'end' });</script>
+{% endblock %}

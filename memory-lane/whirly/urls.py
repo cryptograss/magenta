@@ -35,4 +35,10 @@ urlpatterns = [
     path('mail/', views.mailbox, name='mail'),
     path('mail/<int:pk>/', views.mail_item, name='mail_item'),
     path('mail/<int:pk>/file/<int:n>/', views.mail_file, name='mail_file'),
+    path('texts/', views.texts_page, name='texts'),
+    path('texts/hook/', views.texts_hook, name='texts_hook'),
+    path('texts/file/<int:pk>/', views.text_file, name='text_file'),
+    path('texts/with/<str:number>/', views.text_thread, name='text_thread'),
+    path('texting/', views.texting, name='texting'),
+    path('texting/privacy/', views.texting, {'which': 'privacy'}, name='texting_privacy'),
 ]

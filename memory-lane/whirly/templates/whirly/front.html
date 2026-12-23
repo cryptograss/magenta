@@ -120,6 +120,13 @@
         <span class="gist">{% if m.contact %}{{ m.contact.name }}{% else %}{{ m.sender|truncatechars:44 }}{% endif %} → {{ m.ours }}</span></div>
       {% empty %}<p class="muted" style="margin:4px 0">{% if mail_on %}Nothing has come in yet.{% else %}Mail is off here: no Fastmail token.{% endif %}</p>{% endfor %}
     </div>
+    {% if texts_on or text_talks %}<h2>Texts{% if unseen_texts %} <span class="pill confirmed">{{ unseen_texts }} new</span>{% endif %} <a class="more" href="{% url 'whirly:texts' %}">all texts →</a></h2>
+    <div class="box">
+      {% for t in text_talks %}<div class="item{% if t.new %} new{% endif %}"><a href="{% url 'whirly:text_thread' t.theirs %}">{% if t.contact %}{{ t.contact.name }}{% else %}{{ t.number }}{% endif %}</a>
+        <span class="when">· {{ t.at|date:"j M, H:i" }}</span><br>
+        <span class="gist">{% if t.direction == 'out' %}us: {% endif %}{{ t.text|default:"(a picture)"|truncatechars:70 }}</span></div>
+      {% empty %}<p class="muted" style="margin:4px 0">None yet.</p>{% endfor %}
+    </div>{% endif %}
     <h2>Mail out</h2>
     <div class="box">
       {% for m in mail_out %}<div class="item"><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)"|truncatechars:60 }}</a>

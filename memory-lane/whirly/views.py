@@ -7,19 +7,22 @@ nothing private is in it. The public page shows only what the contemplation call
 we want, the venues in them we're after, confirmed dates, and the EPKs marked public.
 """
 
+import json
+import mimetypes
 import re
 import secrets
 from datetime import date, timedelta
 from functools import wraps
 
 from django.db import OperationalError
-from django.db.models import Count, F, Max, Q
+from django.db.models import Count, F, Max, Prefetch, Q
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import content_disposition_header
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from conversations.services import mood_auth
@@ -27,11 +30,11 @@ from conversations.services import mood_auth
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
-from . import instagram, jmap, mail, marks, pictures, prefs, showpage
+from . import instagram, jmap, mail, marks, pictures, prefs, showpage, telnyx, texts
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailState, MediaItem,
-                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Venue, instagram_handle)
+                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Venue, instagram_handle)
 from . import reading
 from .routers import has_own
 
@@ -232,6 +235,7 @@ def _show_page(request, show, error=''):
         'onward': show.ONWARD.get(show.status, []),
         'notes': show.whirly_notes.order_by(Coalesce('happened_at', 'created_at').desc(), '-id'),
         'pitches': show.pitches.select_related('contact', 'epk'),
+        'texts': show.texts.select_related('contact')[:30],
         'contacts': Contact.objects.order_by('name'),
         'epks': EPK.objects.all(),
         'kinds': [k for k in Note.KINDS if k[0] != Note.STATUS],
@@ -341,6 +345,7 @@ def contact(request, pk):
         'shows': person.shows.select_related('venue', 'scene'),
         'media': person.media.select_related('press_release'),
         'mail': person.mail.order_by('-received_at')[:50],
+        'texts': person.texts.all()[:20], 'numbers': [(n, texts.shown(n)) for n in texts.numbers(person.phone)],
         'notes': person.whirly_notes.order_by('-created_at')[:50],
         'error': error,
         'reader': request.whirly_reader,
@@ -1015,6 +1020,143 @@ def mail_file(request, pk, n):
     return response
 
 
+# --- texts: Whirly's own number, at Telnyx (Justin, 23 Dec 2026) ---
+
+@csrf_exempt                    # Telnyx's, and known by its signature
+@require_POST
+@own_database
+def texts_hook(request):
+    """Telnyx tells us a text came in, or where one we sent got to. Anything it didn't sign is refused."""
+    if not texts.on() or not telnyx.signed(request.body, request.headers.get('Telnyx-Signature-Ed25519', ''),
+                                           request.headers.get('Telnyx-Timestamp', '')):
+        return HttpResponse('Not signed by Telnyx.', status=403, content_type='text/plain')
+    try:
+        data = json.loads(request.body)['data']
+        kind, payload = data['event_type'], data['payload']
+    except (ValueError, KeyError, TypeError):
+        return HttpResponseBadRequest('Not an event.')
+    if kind == 'message.received':
+        texts.keep({**payload, 'direction': 'inbound'})
+    elif kind in ('message.sent', 'message.finalized'):
+        texts.keep({**payload, 'direction': 'outbound'})
+    return HttpResponse(status=204)
+
+
+def _text_from(request, to):
+    """Send what the form says to a number; returns (Text or None, error)."""
+    words = (request.POST.get('text') or '').strip()
+    if not texts.on():
+        return None, 'Texts are off: Whirly has no number yet.'
+    if not words:
+        return None, 'Nothing to send: the text is empty.'
+    if len(words) > texts.MOST:
+        return None, f"That's {len(words)} characters; a text takes {texts.MOST} at most."
+    try:
+        return texts.send(to, words, request.whirly_reader), ''
+    except telnyx.TelnyxError as e:
+        if e.code == telnyx.STOPPED:
+            return None, "Not sent: they've texted STOP, so nothing may be sent to them unless they text START."
+        if e.maybe:
+            return None, f"It may or may not have gone: {e}. If it did, it shows up here in a minute, so look before sending it again."
+        return None, f"Telnyx didn't send it: {e}"
+
+
+@private
+def texts_page(request):
+    """Every conversation, newest first; and a text to someone new."""
+    error = ''
+    form = {'to': request.GET.get('write', ''),
+            'text': f"Hi, it's {prefs.get('artists')}'s booking. \n\nReply STOP to opt out."}
+    if request.method == 'POST':
+        form = {'to': request.POST.get('to', ''), 'text': request.POST.get('text', '')}
+        found = texts.numbers(form['to'])
+        if len(found) != 1:
+            error = 'One phone number, with its area code.' if not found else 'One number at a time.'
+        else:
+            sent, error = _text_from(request, found[0])
+            if sent:
+                return redirect('whirly:text_thread', number=sent.theirs)
+    return render(request, 'whirly/texts.html', {
+        'here': 'texts', 'talks': texts.conversations(), 'on': texts.on(), 'ours': texts.shown(telnyx.number()),
+        'state': MailState.objects.filter(name='texts').first(), 'error': error, 'form': form, 'most': texts.MOST,
+        'open': bool(error or request.GET.get('write')),
+        'contacts': Contact.objects.exclude(phone='').order_by('name'), 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@private
+def text_thread(request, number):
+    """Everything said with one number, oldest first, and the next thing to say."""
+    talk = Text.objects.filter(theirs=number)
+    last = talk.select_related('contact', 'show').order_by('-at', '-id').first()
+    if last is None:
+        raise Http404('No texts with that number.')
+    error = ''
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        if form == 'send':
+            sent, error = _text_from(request, number)
+            if sent:
+                return redirect('whirly:text_thread', number=number)
+        elif form == 'file':
+            contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
+            show = Show.objects.filter(pk=request.POST.get('show') or None).first()
+            talk.update(contact=contact)
+            # What was said about an earlier show stays with it: only the texts since, and the unfiled, move.
+            talk.filter(Q(show=last.show) | Q(show=None)).update(show=show)
+            if contact and not contact.phone:
+                contact.phone = texts.shown(number)
+                contact.save(update_fields=['phone', 'updated_at'])
+            return redirect('whirly:text_thread', number=number)
+        elif form == 'unseen':
+            newest = talk.filter(direction=Text.IN).order_by('-at', '-id').first()
+            if newest:
+                Text.objects.filter(pk=newest.pk).update(seen=False)
+            return redirect('whirly:texts')
+        else:
+            return HttpResponseBadRequest('Which form?')
+    else:
+        talk.filter(direction=Text.IN, seen=False).update(seen=True)
+        if last.contact is None and (known := texts.whose(number)):         # added to the contacts since
+            talk.filter(contact=None).update(contact=known)
+            last.contact = known
+    said = list(talk.select_related('show').prefetch_related(
+        Prefetch('files', TextFile.objects.defer('data'))).order_by('-at', '-id')[:300])
+    return render(request, 'whirly/text_thread.html', {
+        'here': 'texts', 'number': number, 'shown': texts.shown(number), 'contact': last.contact, 'show': last.show,
+        'said': said[::-1], 'on': texts.on(), 'error': error, 'text': request.POST.get('text', '') if error else '',
+        'most': texts.MOST, 'contacts': Contact.objects.order_by('name'),
+        'shows': Show.objects.select_related('venue').order_by('-date')[:300], 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@require_GET
+@private
+def text_file(request, pk):
+    """A picture that came with a text. As with mail (mail_file), only plain pictures and PDFs open in the browser."""
+    file = get_object_or_404(TextFile, pk=pk)
+    try:
+        data = texts.data_of(file)
+    except telnyx.TelnyxError as e:
+        return HttpResponse(f"Telnyx didn't give the file: {e}", status=502, content_type='text/plain; charset=utf-8')
+    kind = mail.file_type(file.mime)
+    response = HttpResponse(data, content_type=kind)
+    name = f'text-{file.text_id}-{file.n + 1}{mimetypes.guess_extension(kind) or ""}'
+    response['Content-Disposition'] = content_disposition_header(kind not in SHOWN_FILES, name)
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=86400'
+    return response
+
+
+@require_GET
+@own_database
+def texting(request, which='terms'):
+    """The public word on our texts: what they are, how to stop them, and what becomes of a number. The carriers'
+    registration (10DLC) asks for the address of each."""
+    return render(request, 'whirly/texting.html', {'which': which, 'artists': prefs.get('artists'),
+                                                   'ours': texts.shown(telnyx.number())})
+
+
 # --- the front page: paste anything, and what's coming (Justin, 19 Dec 2026) ---
 
 FRONT_DAYS = 5
@@ -1083,6 +1225,8 @@ def front(request):
         'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),
         'rows': rows, 'coming': coming,
         'counts': [(label, counts[status]) for status, label in Show.STATUSES if status in OPEN],
+        'texts_on': texts.on(), 'text_talks': texts.conversations(5),
+        'unseen_texts': Text.objects.filter(direction=Text.IN, seen=False).count(),
         'mail_on': mail.on(),
         'mail_in': letters.filter(direction=Mail.IN)[:6], 'mail_out': letters.filter(direction=Mail.OUT)[:4],
         'unseen': Mail.objects.filter(direction=Mail.IN, seen=False).count(),

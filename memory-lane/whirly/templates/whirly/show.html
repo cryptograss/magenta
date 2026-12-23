@@ -68,6 +68,8 @@
       <div class="body">{{ n.body }}</div>
     </div>
     {% empty %}<p class="muted">Nothing yet.</p>{% endfor %}
+    {% if texts %}<h2>Texts</h2>
+    {% for t in texts %}<div class="note"><div class="meta"><a href="{% url 'whirly:text_thread' t.theirs %}">{% if t.contact %}{{ t.contact.name }}{% else %}{{ t.number }}{% endif %}</a> · {% if t.direction == 'out' %}sent{% if t.sent_by %} by {{ t.sent_by }}{% endif %}{% else %}from them{% endif %} · {{ t.at|date:"j M Y, H:i" }}</div><div class="body">{{ t.text|default:"(a picture)" }}</div></div>{% endfor %}{% endif %}
   </section>
 
   <section>

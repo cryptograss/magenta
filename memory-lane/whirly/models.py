@@ -774,6 +774,68 @@ class MailState(models.Model):
         return f'{self.name}: {self.value}'
 
 
+class Text(models.Model):
+    """A text to or from Whirly's own number, at Telnyx (Justin, #interfaces.other-web, 23 Dec 2026). A conversation
+    is every text with one number (`theirs`)."""
+
+    IN = 'in'
+    OUT = 'out'
+    DIRECTIONS = [(IN, 'Received'), (OUT, 'Sent')]
+
+    telnyx_id = models.CharField(max_length=100, unique=True)
+    direction = models.CharField(max_length=3, choices=DIRECTIONS, default=IN)
+    theirs = models.CharField(max_length=40, db_index=True, help_text='Their number, as +16155550100, or a short code.')
+    ours = models.CharField(max_length=40, blank=True)
+    others = models.JSONField(default=list, blank=True, help_text='Who else a group text went to.')
+    text = models.TextField(blank=True)
+    status = models.CharField(max_length=40, blank=True, help_text="Where one we sent got to, in Telnyx's words.")
+    error = models.CharField(max_length=500, blank=True)
+    at = models.DateTimeField(db_index=True)
+    contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='texts')
+    show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.SET_NULL, related_name='texts')
+    seen = models.BooleanField(default=False)
+    sent_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+    def __str__(self):
+        return f'{self.theirs}: {self.text[:60]}'
+
+    @property
+    def number(self):
+        from .texts import shown
+        return shown(self.theirs)
+
+    @property
+    def others_shown(self):
+        from .texts import shown
+        return ', '.join(shown(n) for n in self.others)
+
+    @property
+    def failed(self):
+        return self.status in ('delivery_failed', 'sending_failed')
+
+
+class TextFile(models.Model):
+    """A picture (or another file) that came with a text. Telnyx's address for it lasts thirty days, so it's kept here."""
+
+    text = models.ForeignKey(Text, on_delete=models.CASCADE, related_name='files')
+    n = models.PositiveIntegerField(default=0)
+    url = models.TextField(blank=True)
+    mime = models.CharField(max_length=100, blank=True)
+    data = models.BinaryField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['n']
+
+    @property
+    def is_picture(self):
+        return self.mime in ('image/jpeg', 'image/png', 'image/gif', 'image/webp')
+
+
 class Pref(models.Model):
     """One of Whirly's own settings, set on its settings page by whoever may open Whirly: which model reads what's
     pasted in public, whose name goes on a Show page (whirly/prefs.py lists them, with what each is when unset)."""
