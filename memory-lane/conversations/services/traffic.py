@@ -2,8 +2,9 @@
 
 Each box that serves one of our sites keeps its own count, from its own Caddy access log
 (maybelle-config, roles/goaccess: traffic-rollup.py, once a minute), and writes it where Caddy
-already serves /stats/ from. This fetches both, together, and keeps the answer so nobody waits on
-two other hosts to draw a page (Justin, #performance, 22 Nov).
+already serves /stats/ from. This fetches both, and keeps the answer so the page isn't two fetches
+each time it's drawn (Justin, #performance, 22 Nov). A copy older than OLDEST is never shown: it was,
+however old, and the real numbers took its place a minute or two later (Justin, #ops.performance, 23 Dec).
 
 The rollup is what decides what a window holds and what is left out of it; this only carries it.
 Nothing here is per-reader, so one copy serves everyone.
@@ -17,6 +18,7 @@ from conversations.services import mood_cache
 
 KEY = 'traffic:windows'
 KEPT = 60          # seconds before one thread fetches again; the rollups write once a minute
+OLDEST = 150       # seconds past which a copy isn't shown: the first to look after a quiet spell gets a fresh one
 MISS_KEPT = 20     # a site that didn't answer isn't asked again at once
 TIMEOUT = 6
 
@@ -31,12 +33,10 @@ WINDOWS = (('3h', 'the last 3 hours'), ('24h', 'the last 24 hours'), ('7d', 'the
 
 def state(http=None):
     """{'sites': [...], 'windows': [[key, words], ...]}, each site with its rollup's windows, or why
-    it has none. Kept KEPT seconds and served as it is while one thread fetches again."""
-    return mood_cache.kept(KEY, lambda: _fetch(http), KEPT, on_error=_nothing, miss_fresh=MISS_KEPT)
-
-
-def forget():
-    mood_cache.stale(KEY)
+    it has none. Kept KEPT seconds, then served as it is while one thread fetches again; past OLDEST,
+    whoever asks waits for the fetch."""
+    return mood_cache.kept(KEY, lambda: _fetch(http), KEPT, on_error=_nothing, miss_fresh=MISS_KEPT,
+                           oldest=OLDEST)
 
 
 def _nothing():

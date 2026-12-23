@@ -152,7 +152,8 @@
 {{ traffic|json_script:"trafficNow" }}
 <script>
 // The windows come from /api/traffic/, which memory-lane fetches from each box and keeps a minute. Drawn from
-// what the page was rendered with, then asked again every 60 s while this section is the one on screen.
+// what the page was rendered with, then asked again every 60 s while this section is the one on screen, and at
+// once when it comes back on screen with numbers older than that (Justin, #ops.performance, 23 Dec).
 (function () {
   const EVERY_MS = 60000;
   const state = JSON.parse(document.getElementById('trafficNow').textContent);
@@ -161,7 +162,10 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const shown = () => {
     if (document.visibilityState !== 'visible') return false;
-    try { return !(window.frameElement && window.frameElement.hidden); } catch (e) { return true; }
+    try {
+      const f = window.frameElement, box = f && f.closest('#sectionFrames');  // the box is hidden while a Mood shows
+      return !(f && (f.hidden || (box && box.hidden)));
+    } catch (e) { return true; }
   };
 
   // A page or a followed link is on the site itself, so it links there; where someone came from is somewhere
@@ -272,7 +276,9 @@
     draw();
   }));
 
+  let askedAt = Date.now();
   async function again() {
+    askedAt = Date.now();
     try {
       const r = await fetch('/api/traffic/');
       if (!r.ok) return;
@@ -281,7 +287,11 @@
     } catch (e) { /* the next one */ }
   }
   draw();
-  setInterval(() => { if (shown()) again(); }, EVERY_MS);
+  // Looked at every second, not every minute: a frame isn't told when it's shown again, and a minute's timer
+  // left the old numbers up until it next came round.
+  const look = () => { if (shown() && Date.now() - askedAt >= EVERY_MS) again(); };
+  setInterval(look, 1000);
+  document.addEventListener('visibilitychange', look);
 })();
 </script>
 </body>
