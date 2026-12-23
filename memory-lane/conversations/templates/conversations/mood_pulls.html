@@ -172,6 +172,7 @@
         {% if i.tests %}<a class="tests {{ i.tests.state|slugify }}" href="{{ i.tests.url }}console" target="_blank" rel="noopener" title="branch-tests #{{ i.tests.number }} on Jenkins, for this head">{% if i.tests.state == 'passed' %}✓ tests{% elif i.tests.state == 'failed' %}✗ tests{% elif i.tests.state == 'testing' %}… testing{% else %}{{ i.tests.state }}{% endif %}</a>{% endif %}
         {% if i.conflicts %}<span class="clash base" title="Merging it into {{ i.base|default:'its base' }} as githouse has it now conflicts in: {{ i.conflicts|join:', ' }}. Its author merges or rebases onto it first.">⚠ conflicts with {{ i.base|default:'its base' }}</span>{% endif %}
         {% for c in i.clashes %}<span class="clash" title="If both merged, {{ c.ref }}{% if c.branch %} ({{ c.branch }}){% endif %} would conflict with this in: {{ c.files|join:', ' }}. Whichever merges second rebases.">⇄ {{ c.ref }}</span>{% endfor %}
+        {% include "conversations/_waiting.html" with w=i %}
         {% include "conversations/_asks.html" with w=i %}
         {% include "conversations/_thumb.html" with w=i %}
         <br><span class="ref">{{ i.repo }}:{{ i.branch|default:"?" }}</span>{% if i.base %}<span class="branch"> → {{ i.base }}</span>{% endif %}{% if i.number %} <a class="gh" href="{{ i.url }}" target="_blank" rel="noopener" title="GitHub's pull request page for it">PR #{{ i.number }} ↗</a>{% endif %}
