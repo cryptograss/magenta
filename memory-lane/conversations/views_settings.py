@@ -284,7 +284,7 @@ def ramp_page(request):
     githouse branch across our repositories, the last few merged, the names used, githouse's log.
     Justin, 7 Nov: "Does githouse have a UI that I can see?" -- "build the ramp view"."""
     from django.core.cache import cache
-    from .services import merge_orders, mood_auth, ramp, thumbs, work_pages as work
+    from .services import deploy_watches, merge_orders, mood_auth, ramp, thumbs, work_pages as work
     # Serve the last board at once and rebuild behind the scenes when it only aged past BOARD_FOR (11.1 s on
     # maybelle, 15 Nov); build fresh only on first boot or right after ramp.changed() marked a merge ('built': 0).
     board = ramp.board(stale_ok=bool((cache.get(ramp.KEY) or {}).get('built')))
@@ -294,6 +294,7 @@ def ramp_page(request):
     can_merge = bool(device) and device.tier == 'key' and merge_orders.can_press(device.entity_id)
     open_ = ramp.with_people(work.with_pages(thumbs.with_thumbs(ramp.with_tests(ramp.ordered(board['open'], ''), fast=True))))
     ramp.with_blocks(open_)
+    deploy_watches.with_waiting(open_)  # 🔔 who waits to be told it's deployed
     return render(request, 'conversations/mood_pulls.html',
                   {'board': board, 'open': open_,
                    # Who's on each, for the buttons that show or hide them (Justin, 9 Nov, #ramp).
@@ -411,12 +412,13 @@ def tidings_page(request):
 def _work_context(tiding_id, device):
     """{'work', 'can_merge', 'can_thumb', 'me'} for a piece of work's page; {} for any other tiding."""
     from .models import WorkTiding
-    from .services import merge_orders, ramp, thumbs, tiding_links, work_pages as work
+    from .services import deploy_watches, merge_orders, ramp, thumbs, tiding_links, work_pages as work
     page = WorkTiding.objects.filter(tiding_id=tiding_id).first()
     if page is None:
         return {}
     panel = work.panel(page)
     if panel['item']:
+        deploy_watches.with_waiting([panel['item']])
         thumbs.with_thumbs([panel['item']])  # its 👍s; its open merge asks came with it (ramp.asks)
     panel['tests'] = ramp.test_runs_fast().get((panel['repo'], panel['head'])) if panel['head'] else None
     panel['description_html'] = tiding_links.said_html(panel['description']) if panel['description'] else ''

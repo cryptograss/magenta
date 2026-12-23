@@ -68,7 +68,7 @@
     {% if work.tests %}<a class="tests {{ work.tests.state|slugify }}" href="{{ work.tests.url }}console" target="_blank" rel="noopener" title="branch-tests #{{ work.tests.number }} on Jenkins, for this head">{% if work.tests.state == 'passed' %}✓ tests{% elif work.tests.state == 'failed' %}✗ tests{% elif work.tests.state == 'testing' %}… testing{% else %}{{ work.tests.state }}{% endif %}</a>{% endif %}
     {% if work.conflicts %}<span class="clash base" title="Merging it into {{ work.base }} as githouse has it now conflicts in: {{ work.conflicts|join:', ' }}. Its author merges or rebases onto {{ work.base }} first.">⚠ conflicts with {{ work.base }}</span>{% endif %}
     {% for c in work.clashes %}{% if c.branch %}<a class="clash" href="/ramp/{{ work.repo|urlencode:'' }}/{{ c.branch|urlencode }}/"{% else %}<span class="clash"{% endif %} title="If both merged, {{ c.ref }} would conflict with this in: {{ c.files|join:', ' }}. Whichever merges second rebases.">⇄ {{ c.ref }}{% if c.branch %}</a>{% else %}</span>{% endif %}{% endfor %}
-    {% if work.item %}{% include "conversations/_asks.html" with w=work.item %}{% include "conversations/_thumb.html" with w=work.item %}{% endif %}
+    {% if work.item %}{% include "conversations/_waiting.html" with w=work.item %}{% include "conversations/_asks.html" with w=work.item %}{% include "conversations/_thumb.html" with w=work.item %}{% endif %}
     {% if can_thumb %}<button type="button" class="watch" id="workWatch" hidden aria-pressed="false">🔔 Tell me when it's deployed</button>{% endif %}
     {% if can_merge and work.item and work.state != 'merged' %}<button type="button" class="merge" id="workMerge" title="Look at what it brings, then merge it, as you">Merge…</button>{% endif %}
   </div>

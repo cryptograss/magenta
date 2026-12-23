@@ -138,6 +138,23 @@ def watching(person):
             for w in DeployWatch.objects.filter(person=person, done_at__isnull=True).order_by('created_at')]
 
 
+def with_waiting(works):
+    """The works ({'repo', 'branch', ...}), each someone waits on given 'waiting': [{'by', 'at'}], first to ask first.
+    Shown on its pill, on the ramp and on its page, so whoever merges sees where a person is held up (Justin,
+    #interfaces, 23 Dec 2026: "those are often going to be where I want to lend my attention first")."""
+    from conversations.models import DeployWatch
+    branches = {(w.get('repo'), w['branch']) for w in works if w.get('branch')}
+    found = {}
+    if branches:
+        for row in DeployWatch.objects.filter(done_at__isnull=True, repo__in={r for r, _ in branches},
+                                              branch__in={b for _, b in branches}).order_by('created_at'):
+            found.setdefault((row.repo, row.branch), []).append({'by': row.person, 'at': row.created_at.isoformat()})
+    for w in works:
+        if waiting := found.get((w.get('repo'), w.get('branch'))):
+            w['waiting'] = waiting
+    return works
+
+
 # --- settling ----------------------------------------------------------------------------------------------
 
 def _outcome(w):

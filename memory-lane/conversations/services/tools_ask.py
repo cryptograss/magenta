@@ -207,7 +207,7 @@ def unmerged(purpose):
     emergent asking for it (Justin, 9 Nov: an ask naming #451 and #449 kept a Merge for #449 after #449 merged);
     the Mood list shows each by its branch's name (Justin, 9 Nov), a pull request's as the ramp last had it (''
     if it hasn't). One it can't say about counts as not merged."""
-    from . import githouse
+    from . import deploy_watches, githouse
     from .ramp import branch_of, pull_done
     out, seen = [], set()
     for _, repo, number in named_pulls(purpose) or []:
@@ -227,7 +227,7 @@ def unmerged(purpose):
         if not (githouse.branch_merged(repo, branch) or githouse.branch_closed(repo, branch)
                 or githouse.branch_gone(repo, branch)):
             out.append({'repo': repo, 'branch': branch})
-    return with_thumbs(out)
+    return deploy_watches.with_waiting(with_thumbs(out))
 
 
 def with_thumbs(works):

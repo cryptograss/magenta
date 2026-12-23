@@ -151,6 +151,25 @@ class ApiTest(NeedsTest):
         self.assertFalse(self.post(sky, {'repo': 'magenta', 'branch': 'magent/api', 'on': False}).json()['watching'])
         self.assertEqual(sky.get('/api/ramp/watch/').json()['watching'], [])
 
+    def test_who_waits_is_on_the_work_for_everyone_to_see(self):
+        """Justin, 23 Dec 2026: "see at a glance when someone has subscribed to merge-deploy notifications"."""
+        from conversations.services import tools_ask
+        repo = deploy_repo_or_main(self.mount)
+        open_branch(repo, 'magent/api', repo.deploys_from, 'memory-lane/a.py', 'a')
+        open_branch(repo, 'magent/other', repo.deploys_from, 'memory-lane/b.py', 'b')
+        for name in ('skyler', 'justin'):
+            cache.set_many({tools_ask.KEY: {}, 'moods-live': {}}, 60)
+            self.post(self.client_for(name), {'repo': 'magenta', 'branch': 'magent/api', 'on': True, 'mood': 'ramp'})
+            self.assertEqual(cache.get_many([tools_ask.KEY, 'moods-live']), {})   # said at the next poll
+        api, other = tools_ask.unmerged('magenta:magent/api and magenta:magent/other')
+        self.assertEqual([p['by'] for p in api['waiting']], ['skyler', 'justin'])
+        self.assertNotIn('waiting', other)
+        page = Client().get('/ramp/', {'embed': 1}, HTTP_SEC_FETCH_DEST='iframe').content.decode()
+        self.assertEqual(page.count('🔔 skyler, justin waiting'), 1)
+        self.post(self.client_for('skyler'), {'repo': 'magenta', 'branch': 'magent/api', 'on': False})
+        [api] = tools_ask.unmerged('magenta:magent/api')
+        self.assertEqual([p['by'] for p in api['waiting']], ['justin'])
+
     def test_signed_out_emergents_and_nonsense_refused(self):
         deploy_repo_or_main(self.mount)
         self.assertEqual(Client().get('/api/ramp/watch/').status_code, 401)
