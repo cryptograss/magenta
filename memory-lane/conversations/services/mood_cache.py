@@ -50,17 +50,19 @@ def moods_list(build):
         cache.delete(BUILDING_KEY)
 
 
-def kept(key, build, fresh, lock_ttl=BUILD_LOCK_TTL, on_error=None, miss_fresh=0):
+def kept(key, build, fresh, lock_ttl=BUILD_LOCK_TTL, on_error=None, miss_fresh=0, oldest=None):
     """The value under `key`, built by `build()` and served however old it is: past `fresh` seconds one
     thread (the lock) builds the next in the background while everyone keeps getting this one. Only an
     empty cache builds in line, so a slow build lands on a thread, not on whoever asks (the Tidings
     release and picture scans: 5-30 s on maybelle, hug-watch, 11 Nov). A build that raises with nothing
     kept raises too, unless `on_error()` gives what to keep instead, counted fresh for `miss_fresh`
     seconds so a broken source isn't asked again at once; one that raises in the background keeps the
-    old value and logs. `stale(key)` says the value is old without dropping it."""
+    old value and logs. `stale(key)` says the value is old without dropping it. `oldest`: past this many
+    seconds a value isn't served at all, as if nothing were kept -- for a quick build of something that
+    moves by the minute, where whoever comes first after a quiet night waits a moment for today's."""
     entry = cache.get(key)
     now = time.time()
-    if entry is not None:
+    if entry is not None and (oldest is None or now - entry['at'] < oldest):
         if now - entry['at'] >= fresh and cache.add(key + ':building', 1, lock_ttl):
             spawn(_rebuild, key, build)
         return entry['value']
@@ -82,7 +84,8 @@ def keep(key, value, at=None):
 
 
 def stale(key):
-    """What's kept under `key` is old: still served, and rebuilt on the next ask. Nothing kept: nothing to do."""
+    """What's kept under `key` is old: still served, and rebuilt on the next ask (kept with an
+    `oldest`, it's past it, so not served). Nothing kept: nothing to do."""
     entry = cache.get(key)
     if entry is not None:
         cache.set(key, {'value': entry['value'], 'at': 0}, None)

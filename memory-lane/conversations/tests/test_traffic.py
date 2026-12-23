@@ -127,11 +127,29 @@ class TrafficServiceTest(TestCase):
         traffic.state(http=http)
         self.assertEqual(len(http.asked), 2)          # kept: the second ask fetched nothing
         spawned = []
-        with mock.patch.object(mood_cache, 'spawn', lambda fn, *a: spawned.append((fn, a))):
-            traffic.forget()
+        later = mood_cache.time.time() + traffic.KEPT + 1
+        with mock.patch.object(mood_cache, 'spawn', lambda fn, *a: spawned.append((fn, a))), \
+                mock.patch.object(mood_cache.time, 'time', lambda: later):
             self.assertEqual(len(traffic.state(http=http)['sites']), 2)   # the old copy, at once
         self.assertEqual(len(http.asked), 2)          # ...while one thread fetches again
         self.assertEqual(len(spawned), 1)
+
+    def test_the_first_to_look_after_a_quiet_spell_gets_todays_numbers(self):
+        """Justin, #ops.performance, 23 Dec: "it has stats, but then after quite a while (like 2 minutes?) it
+        loads new stats, different numbers ... Sometimes the numbers are dramatically different." The copy
+        kept from the last time anyone looked was drawn first, however old it was."""
+        old, new = rollup(), rollup()
+        new['windows']['24h'] = window(people=55)
+        http = FakeHttp({'magenta.pickipedia.xyz': FakeAnswer(old), 'pickipedia.xyz': FakeAnswer(old)})
+        with mock.patch.object(mood_cache, 'spawn', lambda fn, *a: None):   # the thread behind: not yet done
+            def people(): return traffic.state(http=http)['sites'][1]['windows']['24h']['requests']['people']
+            self.assertEqual(people(), 900)
+            http.by_host = {host: FakeAnswer(new) for host in http.by_host}
+            now = mood_cache.time.time()
+            with mock.patch.object(mood_cache.time, 'time', lambda: now + traffic.KEPT + 1):
+                self.assertEqual(people(), 900)      # a minute old: drawn at once, fetched again behind
+            with mock.patch.object(mood_cache.time, 'time', lambda: now + traffic.OLDEST + 1):
+                self.assertEqual(people(), 55)       # older than that: never shown
 
 
 class TrafficSectionTest(TestCase):
@@ -205,6 +223,13 @@ class TrafficSectionTest(TestCase):
         body = self.client.get('/api/traffic/').json()
         self.assertEqual([s['host'] for s in body['sites']], ['magenta.pickipedia.xyz', 'pickipedia.xyz'])
         self.assertEqual(body['sites'][0]['windows']['7d']['requests']['people'], 6000)
+
+    def test_back_on_screen_it_asks_at_once(self):
+        """...and not when a minute's timer next comes round (Justin, #ops.performance, 23 Dec)."""
+        html = self.client.get('/traffic/', {'embed': '1'}).content.decode()
+        self.assertIn('setInterval(look, 1000)', html)
+        self.assertIn("addEventListener('visibilitychange', look)", html)
+        self.assertIn('box && box.hidden', html)      # a Mood on screen: the section isn't
 
     def test_it_is_a_section_of_the_one_page_under_the_chevron(self):
         page = self.client.get('/traffic/')
