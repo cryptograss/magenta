@@ -1,5 +1,6 @@
 """Keep reading Whirly's Fastmail mailbox: read what changed, then wait for Fastmail to say something else did,
-or five minutes, whichever comes first (whirly/mail.py). Runs as maybelle's whirly-mail container.
+or five minutes, whichever comes first (whirly/mail.py). Runs as maybelle's whirly-mail container. Each time round
+it also looks for texts whose webhook never got here (texts.catch_up, every ten minutes at most).
 
 Without WHIRLY_JMAP_TOKEN it says so once an hour and reads nothing."""
 
@@ -8,7 +9,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
-from whirly import jmap, mail
+from whirly import jmap, mail, texts
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,12 @@ class Command(BaseCommand):
         failures = 0
         client = None
         while True:
+            try:
+                missing = texts.catch_up()
+                if missing:
+                    self.stdout.write(f'whirly texts: kept {missing} whose webhook never got here')
+            except Exception:                                 # whatever goes wrong with texts, mail is still read
+                logger.exception('whirly texts: catching up')
             if not mail.on():
                 self.stdout.write('whirly mail: no WHIRLY_JMAP_TOKEN, so nothing is read')
                 if once:

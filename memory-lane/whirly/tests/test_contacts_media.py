@@ -212,6 +212,14 @@ class MediaTest(TestCase):
         # and on the contact's page
         self.assertIn('WSMP: Sunday Sample Hour', self.client.get(f'/whirly/contacts/{self.jo.pk}/').content.decode())
 
+    def test_approached_by_press(self):
+        page = self.client.get('/whirly/media/').content.decode()
+        self.assertIn('<option value="approached">Approached by press</option>', page)
+        self.assertLess(page.index('value="pitched"'), page.index('value="approached"'))   # a new one starts as pitched
+        self.client.post('/whirly/media/', {'kind': 'press', 'status': 'approached', 'outlet': 'The Sample Times'})
+        self.assertEqual(MediaItem.objects.get().get_status_display(), 'Approached by press')
+        self.assertContains(self.client.get('/whirly/media/'), 'Approached by press <span class="muted">1</span>')
+
     def test_a_press_release_sent_to_people(self):
         self.client.post('/whirly/press/', {'title': 'Sample Record Out Now', 'body': 'Words.'})
         release = PressRelease.objects.get()

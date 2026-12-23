@@ -7,19 +7,22 @@ nothing private is in it. The public page shows only what the contemplation call
 we want, the venues in them we're after, confirmed dates, and the EPKs marked public.
 """
 
+import json
+import mimetypes
 import re
 import secrets
 from datetime import date, timedelta
 from functools import wraps
 
 from django.db import OperationalError
-from django.db.models import Count, F, Max, Q
+from django.db.models import Count, F, Max, Prefetch, Q
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import content_disposition_header
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from conversations.services import mood_auth
@@ -27,11 +30,11 @@ from conversations.services import mood_auth
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
-from . import instagram, jmap, mail, marks, pictures, prefs, showpage
+from . import instagram, jmap, mail, marks, pictures, prefs, showpage, telnyx, texts
 from . import wiki
 from .importing import import_contacts
-from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailState, MediaItem,
-                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Venue, instagram_handle)
+from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailFolder, MailState, MediaItem,
+                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Venue, instagram_handle)
 from . import reading
 from .routers import has_own
 
@@ -232,6 +235,7 @@ def _show_page(request, show, error=''):
         'onward': show.ONWARD.get(show.status, []),
         'notes': show.whirly_notes.order_by(Coalesce('happened_at', 'created_at').desc(), '-id'),
         'pitches': show.pitches.select_related('contact', 'epk'),
+        'texts': show.texts.select_related('contact')[:30],
         'contacts': Contact.objects.order_by('name'),
         'epks': EPK.objects.all(),
         'kinds': [k for k in Note.KINDS if k[0] != Note.STATUS],
@@ -340,7 +344,8 @@ def contact(request, pk):
         'mine': set(person.tags.values_list('name', flat=True)),
         'shows': person.shows.select_related('venue', 'scene'),
         'media': person.media.select_related('press_release'),
-        'mail': person.mail.order_by('-received_at')[:50],
+        'mail': person.mail.here().order_by('-received_at')[:50],
+        'texts': person.texts.all()[:20], 'numbers': [(n, texts.shown(n)) for n in texts.numbers(person.phone)],
         'notes': person.whirly_notes.order_by('-created_at')[:50],
         'error': error,
         'reader': request.whirly_reader,
@@ -923,33 +928,109 @@ def _send_from(request, answering=None):
         return None, f"Fastmail didn't send it: {e}.{again}"
 
 
+def _folder_from(request):
+    """The folder a form names: a new one typed in, or one picked ('inbox' is none). Returns (folder or None, error)."""
+    name = ' '.join((request.POST.get('new_folder') or '').split())[:60]
+    if name:
+        return (MailFolder.objects.filter(name__iexact=name).first()
+                or MailFolder.objects.create(name=name, created_by=request.whirly_reader)), ''
+    picked = request.POST.get('folder') or ''
+    if picked == 'inbox':
+        return None, ''
+    folder = MailFolder.objects.filter(pk=picked).first() if picked.isdecimal() else None
+    return folder, '' if folder else 'Pick a folder, or name a new one.'
+
+
+def _trash_or_back(items, back, by):
+    """Delete emails, or put them back; returns what went wrong, in words."""
+    try:
+        error = mail.put_back(items) if back else mail.trash(items, by)
+    except jmap.JMAPError as e:
+        error = str(e)
+    return f"Fastmail wouldn't {'put back' if back else 'delete'} all of that: {error}. Try again." if error else ''
+
+
+def _sort_mail(request):
+    """The mail page's forms about emails already here: tick some and move, delete or put them back; add, rename or
+    remove a folder. Returns (where to go next, error)."""
+    form, do = request.POST['form'], request.POST.get('do')
+    if form == 'ticked':
+        items = Mail.objects.filter(pk__in=[pk for pk in request.POST.getlist('mail') if pk.isdecimal()])
+        if not items:
+            return None, 'Tick an email first.'
+        if do in ('delete', 'back'):
+            return request.get_full_path(), _trash_or_back(items, do == 'back', request.whirly_reader)
+        folder, error = _folder_from(request)
+        if not error:
+            items.update(folder=folder)
+        return request.get_full_path(), error
+    if form == 'folder_add':
+        folder, error = _folder_from(request)
+        return folder and f"{reverse('whirly:mail')}?folder={folder.pk}", error
+    pk = request.POST.get('pk') or ''
+    folder = MailFolder.objects.filter(pk=pk).first() if pk.isdecimal() else None
+    if folder is None:
+        return None, 'That folder is gone.'
+    if do == 'remove':
+        folder.delete()                                  # its emails go back to the inbox
+        return reverse('whirly:mail'), ''
+    name = ' '.join((request.POST.get('name') or '').split())[:60]
+    if not name:
+        return None, 'A folder needs a name.'
+    if MailFolder.objects.filter(name__iexact=name).exclude(pk=folder.pk).exists():
+        return None, f"There's already a folder called {name}."
+    folder.name = name
+    folder.save(update_fields=['name'])
+    return request.get_full_path(), ''
+
+
 @private
 def mailbox(request):
-    """What's come in to booking@, media@ and the rest, newest first; and a new email."""
-    error, sent = '', None
-    if request.method == 'POST':
+    """Whirly's mail, newest first: the inbox (what's come in and isn't in a folder), a folder, what we sent, one
+    address of ours, everything, or the trash; and a new email."""
+    error, wrong, sent = '', '', None
+    if request.method == 'POST' and request.POST.get('form') in ('ticked', 'folder_add', 'folder_edit'):
+        onward, wrong = _sort_mail(request)
+        if not wrong:
+            return redirect(onward)
+    elif request.method == 'POST':
         sent, error = _send_from(request)
         if sent:
             return redirect('whirly:mail_item', pk=sent.pk)
-    which = request.GET.get('to', '')
-    items = Mail.objects.select_related('contact', 'show')
-    if which:
-        items = items.filter(ours=which)
-    if request.GET.get('dir') in (Mail.IN, Mail.OUT):
-        items = items.filter(direction=request.GET['dir'])
+    which, picked = request.GET.get('to', ''), request.GET.get('folder', '')
+    folder = get_object_or_404(MailFolder, pk=picked) if picked.isdecimal() else None
+    here = Mail.objects.here()
+    items = here.select_related('contact', 'show', 'folder')
+    if request.GET.get('trash'):
+        view = 'trash'
+        items = Mail.objects.exclude(trashed_at=None).select_related('contact', 'show', 'folder').order_by('-trashed_at')
+    elif folder:
+        view, items = 'folder', items.filter(folder=folder)
+    elif which:
+        view, items = 'to', items.filter(ours=which)
+    elif request.GET.get('dir') == Mail.OUT:
+        view, items = 'sent', items.filter(direction=Mail.OUT)
+    elif request.GET.get('all'):
+        view = 'all'
+    else:
+        view, items = 'inbox', items.filter(direction=Mail.IN, folder=None)
     state = MailState.objects.filter(name='email').first()
     return render(request, 'whirly/mail.html', {
-        'here': 'mail', 'items': items[:300], 'which': which, 'dir': request.GET.get('dir', ''),
-        'addresses': Mail.objects.exclude(ours='').values('ours').annotate(n=Count('id')).order_by('ours'),
-        'on': mail.on(), 'state': state, 'senders': mail.senders(), 'error': error,
+        'here': 'mail', 'items': items[:300], 'which': which, 'view': view, 'folder': folder,
+        'folders': MailFolder.objects.annotate(n=Count('mail', filter=Q(mail__trashed_at=None)),
+                                               fresh=Count('mail', filter=Q(mail__trashed_at=None, mail__seen=False))),
+        'inbox': here.filter(direction=Mail.IN, folder=None).count(),
+        'trashed': Mail.objects.exclude(trashed_at=None).count(),
+        'addresses': here.exclude(ours='').values('ours').annotate(n=Count('id')).order_by('ours'),
+        'on': mail.on(), 'state': state, 'senders': mail.senders(), 'error': error, 'wrong': wrong,
         'form': request.POST if error else {'sender': 'booking@justinholmes.com', 'to': request.GET.get('write', '')},
         'contacts': Contact.objects.exclude(email='').order_by('name'),
-    }, status=400 if error else 200)
+    }, status=400 if error or wrong else 200)
 
 
 @private
 def mail_item(request, pk):
-    item = get_object_or_404(Mail.objects.select_related('contact', 'show'), pk=pk)
+    item = get_object_or_404(Mail.objects.select_related('contact', 'show', 'folder'), pk=pk)
     error = ''
     if request.method == 'POST':
         form = request.POST.get('form')
@@ -960,8 +1041,21 @@ def mail_item(request, pk):
         elif form == 'file':
             item.contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
             item.show = Show.objects.filter(pk=request.POST.get('show') or None).first()
-            item.save(update_fields=['contact', 'show'])
-            return redirect('whirly:mail_item', pk=item.pk)
+            fields = ['contact', 'show']
+            if request.POST.get('folder') or request.POST.get('new_folder'):
+                folder, error = _folder_from(request)
+                if not error:
+                    item.folder = folder
+                    fields.append('folder')
+            item.save(update_fields=fields)
+            if not error:
+                return redirect('whirly:mail_item', pk=item.pk)
+        elif form in ('delete', 'back'):
+            error = _trash_or_back([item], form == 'back', request.whirly_reader)
+            if not error and form == 'back':
+                return redirect('whirly:mail_item', pk=item.pk)
+            if not error:                                       # on to the list it was in
+                return redirect(reverse('whirly:mail') + (f'?folder={item.folder_id}' if item.folder_id else ''))
         elif form == 'unseen':
             item.seen = False
             item.save(update_fields=['seen'])
@@ -971,7 +1065,7 @@ def mail_item(request, pk):
     elif not item.seen:
         item.seen = True
         item.save(update_fields=['seen'])
-    thread = Mail.objects.filter(thread_id=item.thread_id).exclude(pk=item.pk).order_by('received_at') \
+    thread = Mail.objects.here().filter(thread_id=item.thread_id).exclude(pk=item.pk).order_by('received_at') \
         if item.thread_id else Mail.objects.none()
     subject = item.subject if item.subject.lower().startswith('re:') else f'Re: {item.subject}'.strip()
     quoted = '\n'.join('> ' + line for line in item.text.splitlines()[:200])
@@ -982,7 +1076,7 @@ def mail_item(request, pk):
         'here': 'mail', 'item': item, 'thread': thread, 'error': error, 'senders': mail.senders(item.ours),
         'reply': {'sender': item.ours if mail.ours(item.ours) else '', 'to': item.answer_to, 'subject': subject,
                   'text': text},
-        'contacts': Contact.objects.order_by('name'),
+        'contacts': Contact.objects.order_by('name'), 'folders': MailFolder.objects.all(),
         'shows': Show.objects.select_related('venue').order_by('-date')[:300],
     }, status=400 if error else 200)
 
@@ -1013,6 +1107,143 @@ def mail_file(request, pk, n):
     response['X-Content-Type-Options'] = 'nosniff'
     response['Cache-Control'] = 'private, max-age=300'
     return response
+
+
+# --- texts: Whirly's own number, at Telnyx (Justin, 23 Dec 2026) ---
+
+@csrf_exempt                    # Telnyx's, and known by its signature
+@require_POST
+@own_database
+def texts_hook(request):
+    """Telnyx tells us a text came in, or where one we sent got to. Anything it didn't sign is refused."""
+    if not texts.on() or not telnyx.signed(request.body, request.headers.get('Telnyx-Signature-Ed25519', ''),
+                                           request.headers.get('Telnyx-Timestamp', '')):
+        return HttpResponse('Not signed by Telnyx.', status=403, content_type='text/plain')
+    try:
+        data = json.loads(request.body)['data']
+        kind, payload = data['event_type'], data['payload']
+    except (ValueError, KeyError, TypeError):
+        return HttpResponseBadRequest('Not an event.')
+    if kind == 'message.received':
+        texts.keep({**payload, 'direction': 'inbound'})
+    elif kind in ('message.sent', 'message.finalized'):
+        texts.keep({**payload, 'direction': 'outbound'})
+    return HttpResponse(status=204)
+
+
+def _text_from(request, to):
+    """Send what the form says to a number; returns (Text or None, error)."""
+    words = (request.POST.get('text') or '').strip()
+    if not texts.on():
+        return None, 'Texts are off: Whirly has no number yet.'
+    if not words:
+        return None, 'Nothing to send: the text is empty.'
+    if len(words) > texts.MOST:
+        return None, f"That's {len(words)} characters; a text takes {texts.MOST} at most."
+    try:
+        return texts.send(to, words, request.whirly_reader), ''
+    except telnyx.TelnyxError as e:
+        if e.code == telnyx.STOPPED:
+            return None, "Not sent: they've texted STOP, so nothing may be sent to them unless they text START."
+        if e.maybe:
+            return None, f"It may or may not have gone: {e}. If it did, it shows up here in a minute, so look before sending it again."
+        return None, f"Telnyx didn't send it: {e}"
+
+
+@private
+def texts_page(request):
+    """Every conversation, newest first; and a text to someone new."""
+    error = ''
+    form = {'to': request.GET.get('write', ''),
+            'text': f"Hi, it's {prefs.get('artists')}'s booking. \n\nReply STOP to opt out."}
+    if request.method == 'POST':
+        form = {'to': request.POST.get('to', ''), 'text': request.POST.get('text', '')}
+        found = texts.numbers(form['to'])
+        if len(found) != 1:
+            error = 'One phone number, with its area code.' if not found else 'One number at a time.'
+        else:
+            sent, error = _text_from(request, found[0])
+            if sent:
+                return redirect('whirly:text_thread', number=sent.theirs)
+    return render(request, 'whirly/texts.html', {
+        'here': 'texts', 'talks': texts.conversations(), 'on': texts.on(), 'ours': texts.shown(telnyx.number()),
+        'state': MailState.objects.filter(name='texts').first(), 'error': error, 'form': form, 'most': texts.MOST,
+        'open': bool(error or request.GET.get('write')),
+        'contacts': Contact.objects.exclude(phone='').order_by('name'), 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@private
+def text_thread(request, number):
+    """Everything said with one number, oldest first, and the next thing to say."""
+    talk = Text.objects.filter(theirs=number)
+    last = talk.select_related('contact', 'show').order_by('-at', '-id').first()
+    if last is None:
+        raise Http404('No texts with that number.')
+    error = ''
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        if form == 'send':
+            sent, error = _text_from(request, number)
+            if sent:
+                return redirect('whirly:text_thread', number=number)
+        elif form == 'file':
+            contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
+            show = Show.objects.filter(pk=request.POST.get('show') or None).first()
+            talk.update(contact=contact)
+            # What was said about an earlier show stays with it: only the texts since, and the unfiled, move.
+            talk.filter(Q(show=last.show) | Q(show=None)).update(show=show)
+            if contact and not contact.phone:
+                contact.phone = texts.shown(number)
+                contact.save(update_fields=['phone', 'updated_at'])
+            return redirect('whirly:text_thread', number=number)
+        elif form == 'unseen':
+            newest = talk.filter(direction=Text.IN).order_by('-at', '-id').first()
+            if newest:
+                Text.objects.filter(pk=newest.pk).update(seen=False)
+            return redirect('whirly:texts')
+        else:
+            return HttpResponseBadRequest('Which form?')
+    else:
+        talk.filter(direction=Text.IN, seen=False).update(seen=True)
+        if last.contact is None and (known := texts.whose(number)):         # added to the contacts since
+            talk.filter(contact=None).update(contact=known)
+            last.contact = known
+    said = list(talk.select_related('show').prefetch_related(
+        Prefetch('files', TextFile.objects.defer('data'))).order_by('-at', '-id')[:300])
+    return render(request, 'whirly/text_thread.html', {
+        'here': 'texts', 'number': number, 'shown': texts.shown(number), 'contact': last.contact, 'show': last.show,
+        'said': said[::-1], 'on': texts.on(), 'error': error, 'text': request.POST.get('text', '') if error else '',
+        'most': texts.MOST, 'contacts': Contact.objects.order_by('name'),
+        'shows': Show.objects.select_related('venue').order_by('-date')[:300], 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@require_GET
+@private
+def text_file(request, pk):
+    """A picture that came with a text. As with mail (mail_file), only plain pictures and PDFs open in the browser."""
+    file = get_object_or_404(TextFile, pk=pk)
+    try:
+        data = texts.data_of(file)
+    except telnyx.TelnyxError as e:
+        return HttpResponse(f"Telnyx didn't give the file: {e}", status=502, content_type='text/plain; charset=utf-8')
+    kind = mail.file_type(file.mime)
+    response = HttpResponse(data, content_type=kind)
+    name = f'text-{file.text_id}-{file.n + 1}{mimetypes.guess_extension(kind) or ""}'
+    response['Content-Disposition'] = content_disposition_header(kind not in SHOWN_FILES, name)
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=86400'
+    return response
+
+
+@require_GET
+@own_database
+def texting(request, which='terms'):
+    """The public word on our texts: what they are, how to stop them, and what becomes of a number. The carriers'
+    registration (10DLC) asks for the address of each."""
+    return render(request, 'whirly/texting.html', {'which': which, 'artists': prefs.get('artists'),
+                                                   'ours': texts.shown(telnyx.number())})
 
 
 # --- the front page: paste anything, and what's coming (Justin, 19 Dec 2026) ---
@@ -1075,7 +1306,7 @@ def front(request):
     counts = {status: 0 for status in OPEN}
     for status in shows.filter(status__in=OPEN).values_list('status', flat=True):
         counts[status] += 1
-    letters = Mail.objects.select_related('contact')
+    letters = Mail.objects.here().select_related('contact')
     waiting = [i for i in Intake.objects.all()[:40] if i.state == Intake.ASKED or i.open_proposals][:8]
     return render(request, 'whirly/front.html', {
         'here': 'front', 'error': error, 'pasted': pasted, 'public': public,
@@ -1083,9 +1314,11 @@ def front(request):
         'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),
         'rows': rows, 'coming': coming,
         'counts': [(label, counts[status]) for status, label in Show.STATUSES if status in OPEN],
+        'texts_on': texts.on(), 'text_talks': texts.conversations(5),
+        'unseen_texts': Text.objects.filter(direction=Text.IN, seen=False).count(),
         'mail_on': mail.on(),
         'mail_in': letters.filter(direction=Mail.IN)[:6], 'mail_out': letters.filter(direction=Mail.OUT)[:4],
-        'unseen': Mail.objects.filter(direction=Mail.IN, seen=False).count(),
+        'unseen': Mail.objects.here().filter(direction=Mail.IN, seen=False).count(),
         'waiting': waiting,
         'pitched_media': MediaItem.objects.filter(status=MediaItem.PITCHED).count(),
         'reader': request.whirly_reader,

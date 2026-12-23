@@ -663,14 +663,15 @@ class MediaItem(models.Model):
     KINDS = [(RADIO, 'Radio play'), (PODCAST, 'Podcast'), (PRESS, 'Press'), (VIDEO, 'TV or video'),
              (SOCIAL, 'Social post'), (OTHER, 'Other')]
 
+    APPROACHED = 'approached'        # they came to us (auntrhonda, 23 Dec 2026)
     PITCHED = 'pitched'
     BOOKED = 'booked'
     OUT = 'out'
     DECLINED = 'declined'
     QUIET = 'quiet'
-    STATUSES = [(PITCHED, 'Pitched'), (BOOKED, 'Booked'), (OUT, 'Aired or out'), (DECLINED, 'Declined'),
-                (QUIET, 'No answer')]
-    OPEN = [PITCHED, BOOKED]
+    STATUSES = [(PITCHED, 'Pitched'), (APPROACHED, 'Approached by press'), (BOOKED, 'Booked'), (OUT, 'Aired or out'),
+                (DECLINED, 'Declined'), (QUIET, 'No answer')]
+    OPEN = [PITCHED, APPROACHED, BOOKED]
 
     kind = models.CharField(max_length=20, choices=KINDS, default=PRESS)
     status = models.CharField(max_length=20, choices=STATUSES, default=PITCHED, db_index=True)
@@ -708,6 +709,27 @@ class MediaItem(models.Model):
         return MediaItem.PRESS
 
 
+class MailFolder(models.Model):
+    """A folder for Whirly's mail (auntrhonda, #interfaces.other-web, 23 Dec 2026). An email is in one folder or in
+    none, which is the inbox. Folders are Whirly's own: at Fastmail the email stays where it was."""
+
+    name = models.CharField(max_length=60, unique=True)
+    created_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class MailQuerySet(models.QuerySet):
+    def here(self):
+        """What hasn't been deleted."""
+        return self.filter(trashed_at=None)
+
+
 class Mail(models.Model):
     """An email in Whirly's own Fastmail mailbox (the `whirly` user: booking@, media@, and anything@booking. or
     @media.justinholmes.com), read over JMAP as it arrives, or one Whirly sent from there (Justin,
@@ -738,9 +760,15 @@ class Mail(models.Model):
     received_at = models.DateTimeField(null=True, blank=True, db_index=True)
     contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
     show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
+    folder = models.ForeignKey(MailFolder, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
+    trashed_at = models.DateTimeField(null=True, blank=True, db_index=True,
+                                      help_text="When it was deleted: it's in the trash, here and at Fastmail.")
+    trashed_by = models.CharField(max_length=100, blank=True)
     seen = models.BooleanField(default=False)
     sent_by = models.CharField(max_length=100, blank=True, help_text='Who sent it from Whirly, if Whirly did.')
     created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = MailQuerySet.as_manager()
 
     class Meta:
         ordering = ['-received_at', '-id']
@@ -772,6 +800,68 @@ class MailState(models.Model):
 
     def __str__(self):
         return f'{self.name}: {self.value}'
+
+
+class Text(models.Model):
+    """A text to or from Whirly's own number, at Telnyx (Justin, #interfaces.other-web, 23 Dec 2026). A conversation
+    is every text with one number (`theirs`)."""
+
+    IN = 'in'
+    OUT = 'out'
+    DIRECTIONS = [(IN, 'Received'), (OUT, 'Sent')]
+
+    telnyx_id = models.CharField(max_length=100, unique=True)
+    direction = models.CharField(max_length=3, choices=DIRECTIONS, default=IN)
+    theirs = models.CharField(max_length=40, db_index=True, help_text='Their number, as +16155550100, or a short code.')
+    ours = models.CharField(max_length=40, blank=True)
+    others = models.JSONField(default=list, blank=True, help_text='Who else a group text went to.')
+    text = models.TextField(blank=True)
+    status = models.CharField(max_length=40, blank=True, help_text="Where one we sent got to, in Telnyx's words.")
+    error = models.CharField(max_length=500, blank=True)
+    at = models.DateTimeField(db_index=True)
+    contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='texts')
+    show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.SET_NULL, related_name='texts')
+    seen = models.BooleanField(default=False)
+    sent_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+    def __str__(self):
+        return f'{self.theirs}: {self.text[:60]}'
+
+    @property
+    def number(self):
+        from .texts import shown
+        return shown(self.theirs)
+
+    @property
+    def others_shown(self):
+        from .texts import shown
+        return ', '.join(shown(n) for n in self.others)
+
+    @property
+    def failed(self):
+        return self.status in ('delivery_failed', 'sending_failed')
+
+
+class TextFile(models.Model):
+    """A picture (or another file) that came with a text. Telnyx's address for it lasts thirty days, so it's kept here."""
+
+    text = models.ForeignKey(Text, on_delete=models.CASCADE, related_name='files')
+    n = models.PositiveIntegerField(default=0)
+    url = models.TextField(blank=True)
+    mime = models.CharField(max_length=100, blank=True)
+    data = models.BinaryField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['n']
+
+    @property
+    def is_picture(self):
+        return self.mime in ('image/jpeg', 'image/png', 'image/gif', 'image/webp')
 
 
 class Pref(models.Model):
