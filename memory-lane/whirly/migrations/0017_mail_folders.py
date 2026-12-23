@@ -39,4 +39,10 @@ class Migration(migrations.Migration):
             name='folder',
             field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='mail', to='whirly.mailfolder'),
         ),
+        # Not mail: 'Approached by press' among where a media item stands (auntrhonda, the same day).
+        migrations.AlterField(
+            model_name='mediaitem',
+            name='status',
+            field=models.CharField(choices=[('pitched', 'Pitched'), ('approached', 'Approached by press'), ('booked', 'Booked'), ('out', 'Aired or out'), ('declined', 'Declined'), ('quiet', 'No answer')], db_index=True, default='pitched', max_length=20),
+        ),
     ]

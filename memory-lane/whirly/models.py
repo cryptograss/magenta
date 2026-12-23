@@ -663,14 +663,15 @@ class MediaItem(models.Model):
     KINDS = [(RADIO, 'Radio play'), (PODCAST, 'Podcast'), (PRESS, 'Press'), (VIDEO, 'TV or video'),
              (SOCIAL, 'Social post'), (OTHER, 'Other')]
 
+    APPROACHED = 'approached'        # they came to us (auntrhonda, 23 Dec 2026)
     PITCHED = 'pitched'
     BOOKED = 'booked'
     OUT = 'out'
     DECLINED = 'declined'
     QUIET = 'quiet'
-    STATUSES = [(PITCHED, 'Pitched'), (BOOKED, 'Booked'), (OUT, 'Aired or out'), (DECLINED, 'Declined'),
-                (QUIET, 'No answer')]
-    OPEN = [PITCHED, BOOKED]
+    STATUSES = [(PITCHED, 'Pitched'), (APPROACHED, 'Approached by press'), (BOOKED, 'Booked'), (OUT, 'Aired or out'),
+                (DECLINED, 'Declined'), (QUIET, 'No answer')]
+    OPEN = [PITCHED, APPROACHED, BOOKED]
 
     kind = models.CharField(max_length=20, choices=KINDS, default=PRESS)
     status = models.CharField(max_length=20, choices=STATUSES, default=PITCHED, db_index=True)
