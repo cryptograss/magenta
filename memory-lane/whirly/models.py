@@ -708,6 +708,27 @@ class MediaItem(models.Model):
         return MediaItem.PRESS
 
 
+class MailFolder(models.Model):
+    """A folder for Whirly's mail (auntrhonda, #interfaces.other-web, 23 Dec 2026). An email is in one folder or in
+    none, which is the inbox. Folders are Whirly's own: at Fastmail the email stays where it was."""
+
+    name = models.CharField(max_length=60, unique=True)
+    created_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class MailQuerySet(models.QuerySet):
+    def here(self):
+        """What hasn't been deleted."""
+        return self.filter(trashed_at=None)
+
+
 class Mail(models.Model):
     """An email in Whirly's own Fastmail mailbox (the `whirly` user: booking@, media@, and anything@booking. or
     @media.justinholmes.com), read over JMAP as it arrives, or one Whirly sent from there (Justin,
@@ -738,9 +759,15 @@ class Mail(models.Model):
     received_at = models.DateTimeField(null=True, blank=True, db_index=True)
     contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
     show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
+    folder = models.ForeignKey(MailFolder, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
+    trashed_at = models.DateTimeField(null=True, blank=True, db_index=True,
+                                      help_text="When it was deleted: it's in the trash, here and at Fastmail.")
+    trashed_by = models.CharField(max_length=100, blank=True)
     seen = models.BooleanField(default=False)
     sent_by = models.CharField(max_length=100, blank=True, help_text='Who sent it from Whirly, if Whirly did.')
     created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = MailQuerySet.as_manager()
 
     class Meta:
         ordering = ['-received_at', '-id']

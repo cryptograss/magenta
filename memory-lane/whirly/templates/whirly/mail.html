@@ -7,9 +7,20 @@
   .list tr.new td { font-weight: 600; }
   .list .when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
   .list .gist { color: var(--muted); font-weight: 400; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; align-items: center; }
   .chips a { font-size: 12.5px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); text-decoration: none; }
   .chips a[aria-current] { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .chips .lab { font-size: 12px; color: var(--muted); }
+  .chips details { font-size: 12.5px; } .chips summary { cursor: pointer; color: var(--accent); }
+  .chips form { display: flex; gap: 6px; margin-top: 4px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 12px 0 4px; font-size: 13px; }
+  .bar select, .bar input[type=text], .chips input[type=text] { width: auto; max-width: 180px; }
+  .bar .gap { flex: 1; }
+  button.del { border-color: var(--err); background: var(--panel); color: var(--err); }
+  .list .tick { width: 30px; } .list .tick input { width: 17px; height: 17px; margin: 1px 0 0; }
+  @media (max-width: 640px) { .list th:not(.tick), .list td:nth-child(4) { display: none; }
+    .list tr { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+    .list td { border: 0; padding: 1px 0; } .list td:nth-child(5) { flex-basis: 100%; padding-left: 38px; } .list td:nth-child(6) { padding-left: 38px; } }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .err { color: var(--err); font-weight: 600; }
   details.write { margin: 12px 0 18px; max-width: 760px; }
@@ -36,24 +47,62 @@
   </form>
 </details>
 
-<div class="chips"><a href="?"{% if not which and not dir %} aria-current="page"{% endif %}>everything</a>
-  <a href="?dir=out"{% if dir == 'out' %} aria-current="page"{% endif %}>sent</a>
-  {% for a in addresses %}<a href="?to={{ a.ours|urlencode }}"{% if which == a.ours %} aria-current="page"{% endif %}>{{ a.ours }} <span class="muted">{{ a.n }}</span></a>{% endfor %}</div>
+{% if wrong %}<p class="err">{{ wrong }}</p>{% endif %}
+<div class="chips"><a href="?"{% if view == 'inbox' %} aria-current="page"{% endif %}>Inbox <span class="muted">{{ inbox }}</span></a>
+  <a href="?dir=out"{% if view == 'sent' %} aria-current="page"{% endif %}>Sent</a>
+  {% for f in folders %}<a href="?folder={{ f.pk }}"{% if folder.pk == f.pk %} aria-current="page"{% endif %}>📁 {{ f.name }} <span class="muted">{{ f.n }}{% if f.fresh %}, {{ f.fresh }} new{% endif %}</span></a>
+  {% endfor %}<a href="?all=1"{% if view == 'all' %} aria-current="page"{% endif %}>Everything</a>
+  <a href="?trash=1"{% if view == 'trash' %} aria-current="page"{% endif %}>🗑️ Trash{% if trashed %} <span class="muted">{{ trashed }}</span>{% endif %}</a>
+  <details><summary>+ New folder</summary><form method="post">{% csrf_token %}<input type="hidden" name="form" value="folder_add">
+    <input type="text" name="new_folder" maxlength="60" aria-label="The new folder's name" required><button type="submit">Add</button></form></details></div>
+{% if addresses %}<div class="chips"><span class="lab">To or from</span>
+  {% for a in addresses %}<a href="?to={{ a.ours|urlencode }}"{% if view == 'to' and which == a.ours %} aria-current="page"{% endif %}>{{ a.ours }} <span class="muted">{{ a.n }}</span></a>{% endfor %}</div>{% endif %}
+{% if folder %}<div class="chips"><details><summary>Rename or remove “{{ folder.name }}”</summary>
+  <form method="post">{% csrf_token %}<input type="hidden" name="form" value="folder_edit"><input type="hidden" name="pk" value="{{ folder.pk }}">
+    <input type="text" name="name" value="{{ folder.name }}" maxlength="60" aria-label="The folder's name"><button type="submit" name="do" value="rename">Rename</button>
+    <button type="submit" name="do" value="remove" class="quiet">Remove the folder, keep its emails</button></form></details></div>{% endif %}
 
 {% if items %}
+<form method="post">{% csrf_token %}<input type="hidden" name="form" value="ticked">
+<div class="bar">
+  {% if view == 'trash' %}<button type="submit" name="do" value="back">Put back</button>
+  <span class="muted">Tick emails, then put them back where they were.</span>
+  {% else %}<span class="muted" id="ticked">Tick emails, then</span>
+  <select name="folder" aria-label="Move to"><option value="">move to…</option><option value="inbox">Inbox</option>{% for f in folders %}<option value="{{ f.pk }}">{{ f.name }}</option>{% endfor %}</select>
+  <input type="text" name="new_folder" maxlength="60" placeholder="or a new folder" aria-label="Or a new folder">
+  <button type="submit" name="do" value="move">Move</button>
+  <span class="gap"></span><button type="submit" name="do" value="delete" class="del">Delete</button>{% endif %}
+</div>
 <table class="list">
-  <thead><tr><th>When</th><th>Who</th><th>To</th><th>Subject</th><th>Filed</th></tr></thead>
+  <thead><tr><th class="tick"><input type="checkbox" id="tick-all" aria-label="Tick them all" hidden></th><th>When</th><th>Who</th><th>To</th><th>Subject</th><th>Filed</th></tr></thead>
   <tbody>
   {% for m in items %}
   <tr{% if not m.seen %} class="new"{% endif %}>
+    <td class="tick"><input type="checkbox" name="mail" value="{{ m.pk }}" aria-label="{{ m.subject|default:"(no subject)" }}"></td>
     <td class="when">{{ m.received_at|date:"j M, H:i" }}</td>
     <td>{% if m.direction == 'out' %}<span class="t">sent</span> {{ m.to|truncatechars:40 }}{% else %}{{ m.sender|truncatechars:48 }}{% endif %}</td>
     <td>{{ m.ours }}</td>
     <td><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)" }}</a> <span class="gist">{{ m.text|truncatechars:90 }}</span>{% if m.attachments %} 📎{% endif %}</td>
-    <td>{% if m.contact %}<a href="{% url 'whirly:contact' m.contact.pk %}">{{ m.contact.name }}</a>{% endif %}{% if m.show %}{% if m.contact %}<br>{% endif %}<a href="{% url 'whirly:show' m.show.pk %}">{{ m.show.place }}</a>{% endif %}</td>
+    <td>{% if m.folder and view != 'folder' %}<div>📁 {{ m.folder.name }}</div>{% endif %}{% if m.contact %}<a href="{% url 'whirly:contact' m.contact.pk %}">{{ m.contact.name }}</a>{% endif %}{% if m.show %}{% if m.contact %}<br>{% endif %}<a href="{% url 'whirly:show' m.show.pk %}">{{ m.show.place }}</a>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
-{% else %}<p class="muted">Nothing yet.</p>{% endif %}
+</form>
+<script>
+(() => {
+  const all = document.getElementById('tick-all'), boxes = [...document.querySelectorAll('input[name=mail]')];
+  const says = document.getElementById('ticked');
+  const count = () => {
+    const n = boxes.filter(b => b.checked).length;
+    all.checked = n === boxes.length; all.indeterminate = n > 0 && n < boxes.length;
+    if (says) says.textContent = n ? n + ' ticked:' : 'Tick emails, then';
+  };
+  all.hidden = false;
+  all.addEventListener('change', () => { boxes.forEach(b => { b.checked = all.checked; }); count(); });
+  boxes.forEach(b => b.addEventListener('change', count));
+  count();
+})();
+</script>
+{% else %}<p class="muted">{% if view == 'inbox' and on %}The inbox is empty.{% elif view == 'trash' %}The trash is empty.{% else %}Nothing here yet.{% endif %}</p>{% endif %}
 {% endblock %}

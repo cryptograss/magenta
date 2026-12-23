@@ -9,7 +9,7 @@ from django.test import Client, TestCase
 from conversations.models import ThinkingEntity
 from conversations.services import mood_auth
 from whirly import jmap, mail
-from whirly.models import Contact, Mail, MailState, Show, Venue
+from whirly.models import Contact, Mail, MailFolder, MailState, Show, Venue
 from whirly.tests import DATABASES
 
 SESSION = {
@@ -20,7 +20,8 @@ SESSION = {
     'primaryAccounts': {jmap.MAIL: 'u1', jmap.SUBMISSION: 'u1'},
 }
 BOXES = [{'id': 'b-in', 'name': 'Inbox', 'role': 'inbox'}, {'id': 'b-sent', 'name': 'Sent', 'role': 'sent'},
-         {'id': 'b-drafts', 'name': 'Drafts', 'role': 'drafts'}, {'id': 'b-junk', 'name': 'Spam', 'role': 'junk'}]
+         {'id': 'b-drafts', 'name': 'Drafts', 'role': 'drafts'}, {'id': 'b-junk', 'name': 'Spam', 'role': 'junk'},
+         {'id': 'b-trash', 'name': 'Trash', 'role': 'trash'}]
 
 
 def email(id, box='b-in', sender='buyer@galax.example', to='galax@booking.justinholmes.com', subject='Avails?',
@@ -49,6 +50,7 @@ class Fastmail:
         self.blobs = {'blob-rider': b'%PDF sample'}
         self.uploads = []
         self.upload_status = 201
+        self.stuck = set()                       # ids it won't move
 
     def get(self, url, headers=None, timeout=None, **kw):
         assert headers['Authorization'] == 'Bearer sample-token'
@@ -89,6 +91,15 @@ class Fastmail:
             elif name == 'Identity/get':
                 assert jmap.SUBMISSION in json['using']
                 out.append([name, {'list': self.identities}, tag])
+            elif name == 'Email/set' and 'update' in args:
+                done, failed = {}, {}
+                for i, patch in args['update'].items():
+                    if i in self.stuck or i not in self.emails:
+                        failed[i] = {'type': 'forbidden' if i in self.stuck else 'notFound'}
+                    else:
+                        self.emails[i].update(patch)
+                        done[i] = None
+                out.append([name, {'updated': done, 'notUpdated': failed or None}, tag])
             elif name == 'Email/set':
                 out.append([name, {'created': {'draft': {'id': 'e-sent'}}}, tag])
             elif name == 'EmailSubmission/set':
@@ -322,3 +333,104 @@ class MailTest(TestCase):
         self.assertEqual(len(fm.uploads), 1)                                     # too big: not even given to Fastmail
         self.assertFalse([c for c in fm.calls if c[0] == 'Email/set'])
         self.assertFalse(Mail.objects.exists())
+
+    # --- deleting, and folders (auntrhonda, 23 Dec 2026) ---
+
+    def rows(self, query=''):
+        """The subjects listed on the mail page, in this view."""
+        return [m.subject for m in self.client.get(f'/whirly/mail/{query}').context['items']]
+
+    def two(self):
+        fm = Fastmail([email('e1', subject='One'), email('e2', subject='Two')])
+        with self.fastmail(fm):
+            mail.read()
+        return fm, Mail.objects.get(jmap_id='e1'), Mail.objects.get(jmap_id='e2')
+
+    def test_delete_one_and_put_it_back(self):
+        fm, one, _ = self.two()
+        with self.fastmail(fm):
+            r = self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'delete'})
+            self.assertRedirects(r, '/whirly/mail/')
+            self.assertEqual(fm.emails['e1']['mailboxIds'], {'b-trash': True})
+            self.assertEqual((self.rows(), self.rows('?all=1'), self.rows('?trash=1')), (['Two'], ['Two'], ['One']))
+            self.assertEqual([m.subject for m in self.client.get(f'/whirly/contacts/{self.sam.pk}/').context['mail']], ['Two'])
+            front = self.client.get('/whirly/').context
+            self.assertEqual(([m.subject for m in front['mail_in']], front['unseen']), (['Two'], 1))
+            self.assertContains(self.client.get(f'/whirly/mail/{one.pk}/'), 'justin deleted it')
+            fm.refuse_changes = True                                             # everything read again: still deleted
+            mail.read()
+            self.assertEqual(self.rows(), ['Two'])
+            self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'back'})
+        self.assertEqual(fm.emails['e1']['mailboxIds'], {'b-in': True})
+        self.assertEqual((sorted(self.rows()), self.rows('?trash=1')), (['One', 'Two'], []))
+
+    def test_delete_several(self):
+        fm, one, two = self.two()
+        fm.emails.pop('e2')                                                      # gone from Fastmail already
+        with self.fastmail(fm):
+            r = self.client.post('/whirly/mail/?all=1', {'form': 'ticked', 'do': 'delete', 'mail': [one.pk, two.pk]})
+            self.assertRedirects(r, '/whirly/mail/?all=1')
+            self.assertEqual(self.rows(), [])
+            self.client.post('/whirly/mail/?trash=1', {'form': 'ticked', 'do': 'back', 'mail': [one.pk, two.pk]})
+            self.assertEqual(len(self.rows()), 2)
+
+    def test_one_we_sent_goes_back_to_sent(self):
+        fm = Fastmail([email('e3', box='b-sent', sender='booking@justinholmes.com', to='buyer@galax.example')])
+        with self.fastmail(fm):
+            mail.read()
+            self.assertEqual((self.rows(), self.rows('?dir=out')), ([], ['Avails?']))
+            sent = Mail.objects.get()
+            self.client.post(f'/whirly/mail/{sent.pk}/', {'form': 'delete'})
+            self.assertEqual(self.rows('?dir=out'), [])
+            self.client.post(f'/whirly/mail/{sent.pk}/', {'form': 'back'})
+        self.assertEqual(fm.emails['e3']['mailboxIds'], {'b-sent': True})
+
+    def test_what_fastmail_wont_delete_stays(self):
+        fm, one, two = self.two()
+        fm.stuck = {'e1'}
+        with self.fastmail(fm):
+            r = self.client.post('/whirly/mail/', {'form': 'ticked', 'do': 'delete', 'mail': [one.pk, two.pk]})
+            self.assertContains(r, 'delete all of that: forbidden', status_code=400)
+            self.assertEqual(self.rows(), ['One'])
+        with mock.patch('whirly.jmap.requests.get', return_value=mock.Mock(status_code=401)):
+            r = self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'delete'})
+            self.assertContains(r, 'unauthorized', status_code=400)
+        one.refresh_from_db()
+        self.assertIsNone(one.trashed_at)
+
+    def test_folders(self):
+        fm, one, two = self.two()
+        with self.fastmail(fm):
+            tick = {'form': 'ticked', 'do': 'move', 'mail': [one.pk]}
+            self.assertContains(self.client.post('/whirly/mail/', tick), 'Pick a folder', status_code=400)
+            self.assertContains(self.client.post('/whirly/mail/', {**tick, 'mail': []}), 'Tick an email', status_code=400)
+            self.client.post('/whirly/mail/', {**tick, 'new_folder': ' Festivals '})
+            folder = MailFolder.objects.get()
+            self.assertEqual((folder.name, folder.created_by), ('Festivals', 'justin'))
+            self.assertEqual((self.rows(), self.rows(f'?folder={folder.pk}'), len(self.rows('?all=1'))), (['Two'], ['One'], 2))
+            self.assertContains(self.client.get('/whirly/mail/'), 'Festivals <span class="muted">1, 1 new</span>')
+            self.client.post(f'/whirly/mail/{two.pk}/', {'form': 'file', 'folder': '', 'new_folder': 'festivals'})
+            self.assertEqual((MailFolder.objects.count(), self.rows()), (1, []))   # the same folder, whatever the capitals
+            self.client.post(f'/whirly/mail/{two.pk}/', {'form': 'file', 'folder': 'inbox'})
+            self.assertEqual(self.rows(), ['Two'])
+            r = self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'delete'})
+            self.assertRedirects(r, f'/whirly/mail/?folder={folder.pk}')
+            self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'back'})
+            self.assertEqual(self.rows(f'?folder={folder.pk}'), ['One'])          # back in the folder it was in
+        self.assertFalse([c for c in fm.calls if c[0] == 'Email/set' and folder.name in str(c)])
+
+    def test_add_rename_and_remove_a_folder(self):
+        fm, one, _ = self.two()
+        with self.fastmail(fm):
+            self.client.post('/whirly/mail/', {'form': 'folder_add', 'new_folder': 'Venues'})
+            self.client.post('/whirly/mail/', {'form': 'folder_add', 'new_folder': 'Press'})
+            venues = MailFolder.objects.get(name='Venues')
+            at, edit = f'/whirly/mail/?folder={venues.pk}', {'form': 'folder_edit', 'pk': venues.pk}
+            r = self.client.post(at, {**edit, 'do': 'rename', 'name': 'press'})
+            self.assertContains(r, 'already a folder', status_code=400)
+            self.assertRedirects(self.client.post(at, {**edit, 'do': 'rename', 'name': 'Rooms'}), at)
+            Mail.objects.filter(pk=one.pk).update(folder=venues)
+            self.assertRedirects(self.client.post(at, {**edit, 'do': 'remove'}), '/whirly/mail/')
+            self.assertEqual(sorted(self.rows()), ['One', 'Two'])
+            self.assertEqual(self.client.get(at).status_code, 404)
+        self.assertEqual(list(MailFolder.objects.values_list('name', flat=True)), ['Press'])

@@ -186,6 +186,33 @@ def read(client=None):
     return kept
 
 
+# --- deleting, and putting back (auntrhonda, #interfaces.other-web, 23 Dec 2026) ---
+
+def _move(items, role, client):
+    """Move them at Fastmail; returns (those moved, the first error's type). One Fastmail hasn't got any more counts
+    as moved, since Whirly's copy is then the only one."""
+    failed = client.move([m.jmap_id for m in items], role) if items else {}
+    failed = {i: why for i, why in failed.items() if why != 'notFound'}
+    return [m for m in items if m.jmap_id not in failed], next(iter(failed.values()), '')
+
+
+def trash(items, by, client=None):
+    """Delete: into Fastmail's Trash, and out of sight here but for Whirly's own trash. Returns an error's type, or ''."""
+    moved, error = _move(list(items), 'trash', client or jmap.Client())
+    Mail.objects.filter(pk__in=[m.pk for m in moved]).update(trashed_at=datetime.now(timezone.utc), trashed_by=by)
+    return error
+
+
+def put_back(items, client=None):
+    """Out of the trash, to the inbox (or Sent, for one we sent) and the folder it was in. Returns an error's type, or ''."""
+    client, items, error = client or jmap.Client(), list(items), ''
+    for direction, role in ((Mail.IN, 'inbox'), (Mail.OUT, 'sent')):
+        moved, wrong = _move([m for m in items if m.direction == direction], role, client)
+        Mail.objects.filter(pk__in=[m.pk for m in moved]).update(trashed_at=None, trashed_by='')
+        error = error or wrong
+    return error
+
+
 # --- sending ---
 
 def identities(client=None):

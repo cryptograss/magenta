@@ -10,10 +10,16 @@
   .err { color: var(--err); font-weight: 600; }
   .item { border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
   .t { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 12px; }
+  button.del { border-color: var(--err); background: var(--panel); color: var(--err); }
 {% endblock %}
 {% block main %}
-<p class="muted"><a href="{% url 'whirly:mail' %}">← Mail</a>{% if item.contact %} · <a href="{% url 'whirly:contact' item.contact.pk %}">{{ item.contact.name }}</a>{% endif %}{% if item.show %} · <a href="{% url 'whirly:show' item.show.pk %}">{{ item.show.place }}</a>{% endif %}</p>
+<p class="muted"><a href="{% url 'whirly:mail' %}">← Mail</a>{% if item.folder %} · <a href="{% url 'whirly:mail' %}?folder={{ item.folder.pk }}">📁 {{ item.folder.name }}</a>{% endif %}{% if item.contact %} · <a href="{% url 'whirly:contact' item.contact.pk %}">{{ item.contact.name }}</a>{% endif %}{% if item.show %} · <a href="{% url 'whirly:show' item.show.pk %}">{{ item.show.place }}</a>{% endif %}</p>
 <h1>{{ item.subject|default:"(no subject)" }}{% if item.direction == 'out' %} <span class="t">sent{% if item.sent_by %} by {{ item.sent_by }}{% endif %}</span>{% endif %}</h1>
+<form class="acts" method="post">{% csrf_token %}{% if item.trashed_at %}<button type="submit" name="form" value="back">Put back</button>
+  <span class="muted">In the trash{% if item.trashed_by %}: {{ item.trashed_by }} deleted it{% endif %}, {{ item.trashed_at|date:"j M, H:i" }}.</span>
+  {% else %}<button type="submit" name="form" value="delete" class="del">Delete</button>{% endif %}</form>
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
 <div class="grid">
   <section>
     <div class="box">
@@ -28,7 +34,6 @@
       <div class="words">{{ item.text|default:"(no words)" }}</div>
     </div>
     <h2>Answer</h2>
-    {% if error %}<p class="err">{{ error }}</p>{% endif %}
     <form class="box" method="post" enctype="multipart/form-data">{% csrf_token %}<input type="hidden" name="form" value="reply">
       {% include "whirly/_mail_send.html" with f=reply %}
       <p style="margin-bottom:0"><button type="submit">Send</button></p>
@@ -37,6 +42,9 @@
   <section>
     <h2 style="margin-top:0">File it</h2>
     <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="file">
+      <label for="f-folder">Folder</label>
+      <div class="row"><select id="f-folder" name="folder"><option value="inbox">None (inbox)</option>{% for f in folders %}<option value="{{ f.pk }}"{% if item.folder_id == f.pk %} selected{% endif %}>{{ f.name }}</option>{% endfor %}</select>
+        <input type="text" name="new_folder" maxlength="60" placeholder="or a new folder" aria-label="Or a new folder"></div>
       <label for="f-contact">Contact</label>
       <select id="f-contact" name="contact"><option value="">—</option>{% for c in contacts %}<option value="{{ c.pk }}"{% if item.contact_id == c.pk %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
       <label for="f-show">Show</label>

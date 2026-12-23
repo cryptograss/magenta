@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('whirly', '0016_press_images'),
+        ('whirly', '0017_mail_folders'),
     ]
 
     operations = [
