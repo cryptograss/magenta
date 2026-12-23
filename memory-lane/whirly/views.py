@@ -303,7 +303,7 @@ def _contacts_page(request, read=None, error=''):
         'contacts': people,
         'tags': Tag.objects.annotate(n=Count('contacts')).order_by('name'),
         'tag': tag,
-        'read': read, 'error': error,
+        'read': read, 'error': error, 'can_read': bool(reading.key()),
         'reader': request.whirly_reader,
     }, status=400 if error else 200)
 

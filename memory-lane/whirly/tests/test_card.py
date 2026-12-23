@@ -85,8 +85,18 @@ class ScanTest(Base):
         self.assertEqual(item.how, 'plain')
         self.assertIn('couldn&#x27;t read the photo', self.client.get(f'/whirly/read/{item.pk}/').content.decode())
 
-    def test_the_button_is_on_the_front_page(self):
-        with mock.patch.dict('os.environ', KEY):
-            page = self.client.get('/whirly/').content.decode()
-        self.assertIn('accept="image/*" capture="environment"', page)
-        self.assertIn('enctype="multipart/form-data"', page)
+    def test_the_buttons_are_on_the_front_page_and_with_the_contacts(self):
+        """Justin, with two cards in hand, couldn't find it when it was on the front page alone (23 Dec 2026)."""
+        for path in ('/whirly/', '/whirly/contacts/'):
+            with mock.patch.dict('os.environ', KEY):
+                page = self.client.get(path).content.decode()
+            self.assertIn('accept="image/*" capture="environment"', page)                    # the camera
+            self.assertIn('id="card-photo" name="card" accept="image/jpeg,', page)          # or one already taken
+            self.assertIn('enctype="multipart/form-data"', page)
+        self.assertIn('<form method="post" action="/whirly/" enctype="multipart/form-data"', page)
+
+    def test_without_a_key_the_contacts_page_says_why(self):
+        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': ''}):
+            page = self.client.get('/whirly/contacts/').content.decode()
+        self.assertIn('it has no model key', page)
+        self.assertNotIn('id="card"', page)
