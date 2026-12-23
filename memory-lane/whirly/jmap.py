@@ -6,7 +6,7 @@ anything@booking. or @media.justinholmes.com (Fastmail's subdomain addressing). 
 alone, so it can't read Justin's own mail. It comes from WHIRLY_JMAP_TOKEN; without one, Whirly's mail is off.
 
 Only the calls Whirly needs: the session, Mailbox/get, Email/query, Email/changes, Email/get, Identity/get,
-and Email/set with EmailSubmission/set to send; and a blob up or down, for an email's files.
+and Email/set, to move an email and (with EmailSubmission/set) to send; and a blob up or down, for an email's files.
 """
 
 import logging
@@ -129,6 +129,20 @@ class Client:
                                               'fetchTextBodyValues': True, 'maxBodyValueBytes': 256_000}))
             out += got.get('list', [])
         return out
+
+    # --- moving ---
+
+    def move(self, ids, role):
+        """Put emails in the mailbox with this role, and in no other. Returns {id: error type} for those it couldn't
+        move; 'notFound' is one the mailbox hasn't got any more."""
+        box = self.mailboxes().get(role)
+        if not box:
+            raise JMAPError('mailboxes', f'no {role} mailbox')
+        failed = {}
+        for start in range(0, len(ids), 200):
+            (got,) = self.call(('Email/set', {'update': {i: {'mailboxIds': {box: True}} for i in ids[start:start + 200]}}))
+            failed.update({i: why.get('type', 'error') for i, why in (got.get('notUpdated') or {}).items()})
+        return failed
 
     # --- files ---
 

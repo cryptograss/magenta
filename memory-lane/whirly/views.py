@@ -30,7 +30,7 @@ from . import intake as intakes
 from . import instagram, jmap, mail, marks, pictures, prefs, showpage
 from . import wiki
 from .importing import import_contacts
-from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailState, MediaItem,
+from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailFolder, MailState, MediaItem,
                      Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Venue, instagram_handle)
 from . import reading
 from .routers import has_own
@@ -340,7 +340,7 @@ def contact(request, pk):
         'mine': set(person.tags.values_list('name', flat=True)),
         'shows': person.shows.select_related('venue', 'scene'),
         'media': person.media.select_related('press_release'),
-        'mail': person.mail.order_by('-received_at')[:50],
+        'mail': person.mail.here().order_by('-received_at')[:50],
         'notes': person.whirly_notes.order_by('-created_at')[:50],
         'error': error,
         'reader': request.whirly_reader,
@@ -923,33 +923,109 @@ def _send_from(request, answering=None):
         return None, f"Fastmail didn't send it: {e}.{again}"
 
 
+def _folder_from(request):
+    """The folder a form names: a new one typed in, or one picked ('inbox' is none). Returns (folder or None, error)."""
+    name = ' '.join((request.POST.get('new_folder') or '').split())[:60]
+    if name:
+        return (MailFolder.objects.filter(name__iexact=name).first()
+                or MailFolder.objects.create(name=name, created_by=request.whirly_reader)), ''
+    picked = request.POST.get('folder') or ''
+    if picked == 'inbox':
+        return None, ''
+    folder = MailFolder.objects.filter(pk=picked).first() if picked.isdecimal() else None
+    return folder, '' if folder else 'Pick a folder, or name a new one.'
+
+
+def _trash_or_back(items, back, by):
+    """Delete emails, or put them back; returns what went wrong, in words."""
+    try:
+        error = mail.put_back(items) if back else mail.trash(items, by)
+    except jmap.JMAPError as e:
+        error = str(e)
+    return f"Fastmail wouldn't {'put back' if back else 'delete'} all of that: {error}. Try again." if error else ''
+
+
+def _sort_mail(request):
+    """The mail page's forms about emails already here: tick some and move, delete or put them back; add, rename or
+    remove a folder. Returns (where to go next, error)."""
+    form, do = request.POST['form'], request.POST.get('do')
+    if form == 'ticked':
+        items = Mail.objects.filter(pk__in=[pk for pk in request.POST.getlist('mail') if pk.isdecimal()])
+        if not items:
+            return None, 'Tick an email first.'
+        if do in ('delete', 'back'):
+            return request.get_full_path(), _trash_or_back(items, do == 'back', request.whirly_reader)
+        folder, error = _folder_from(request)
+        if not error:
+            items.update(folder=folder)
+        return request.get_full_path(), error
+    if form == 'folder_add':
+        folder, error = _folder_from(request)
+        return folder and f"{reverse('whirly:mail')}?folder={folder.pk}", error
+    pk = request.POST.get('pk') or ''
+    folder = MailFolder.objects.filter(pk=pk).first() if pk.isdecimal() else None
+    if folder is None:
+        return None, 'That folder is gone.'
+    if do == 'remove':
+        folder.delete()                                  # its emails go back to the inbox
+        return reverse('whirly:mail'), ''
+    name = ' '.join((request.POST.get('name') or '').split())[:60]
+    if not name:
+        return None, 'A folder needs a name.'
+    if MailFolder.objects.filter(name__iexact=name).exclude(pk=folder.pk).exists():
+        return None, f"There's already a folder called {name}."
+    folder.name = name
+    folder.save(update_fields=['name'])
+    return request.get_full_path(), ''
+
+
 @private
 def mailbox(request):
-    """What's come in to booking@, media@ and the rest, newest first; and a new email."""
-    error, sent = '', None
-    if request.method == 'POST':
+    """Whirly's mail, newest first: the inbox (what's come in and isn't in a folder), a folder, what we sent, one
+    address of ours, everything, or the trash; and a new email."""
+    error, wrong, sent = '', '', None
+    if request.method == 'POST' and request.POST.get('form') in ('ticked', 'folder_add', 'folder_edit'):
+        onward, wrong = _sort_mail(request)
+        if not wrong:
+            return redirect(onward)
+    elif request.method == 'POST':
         sent, error = _send_from(request)
         if sent:
             return redirect('whirly:mail_item', pk=sent.pk)
-    which = request.GET.get('to', '')
-    items = Mail.objects.select_related('contact', 'show')
-    if which:
-        items = items.filter(ours=which)
-    if request.GET.get('dir') in (Mail.IN, Mail.OUT):
-        items = items.filter(direction=request.GET['dir'])
+    which, picked = request.GET.get('to', ''), request.GET.get('folder', '')
+    folder = get_object_or_404(MailFolder, pk=picked) if picked.isdecimal() else None
+    here = Mail.objects.here()
+    items = here.select_related('contact', 'show', 'folder')
+    if request.GET.get('trash'):
+        view = 'trash'
+        items = Mail.objects.exclude(trashed_at=None).select_related('contact', 'show', 'folder').order_by('-trashed_at')
+    elif folder:
+        view, items = 'folder', items.filter(folder=folder)
+    elif which:
+        view, items = 'to', items.filter(ours=which)
+    elif request.GET.get('dir') == Mail.OUT:
+        view, items = 'sent', items.filter(direction=Mail.OUT)
+    elif request.GET.get('all'):
+        view = 'all'
+    else:
+        view, items = 'inbox', items.filter(direction=Mail.IN, folder=None)
     state = MailState.objects.filter(name='email').first()
     return render(request, 'whirly/mail.html', {
-        'here': 'mail', 'items': items[:300], 'which': which, 'dir': request.GET.get('dir', ''),
-        'addresses': Mail.objects.exclude(ours='').values('ours').annotate(n=Count('id')).order_by('ours'),
-        'on': mail.on(), 'state': state, 'senders': mail.senders(), 'error': error,
+        'here': 'mail', 'items': items[:300], 'which': which, 'view': view, 'folder': folder,
+        'folders': MailFolder.objects.annotate(n=Count('mail', filter=Q(mail__trashed_at=None)),
+                                               fresh=Count('mail', filter=Q(mail__trashed_at=None, mail__seen=False))),
+        'inbox': here.filter(direction=Mail.IN, folder=None).count(),
+        'trashed': Mail.objects.exclude(trashed_at=None).count(),
+        'addresses': here.exclude(ours='').values('ours').annotate(n=Count('id')).order_by('ours'),
+        'on': mail.on(), 'state': state, 'senders': mail.senders(), 'error': error, 'wrong': wrong,
         'form': request.POST if error else {'sender': 'booking@justinholmes.com', 'to': request.GET.get('write', '')},
         'contacts': Contact.objects.exclude(email='').order_by('name'),
-    }, status=400 if error else 200)
+    }, status=400 if error or wrong else 200)
 
 
 @private
 def mail_item(request, pk):
-    item = get_object_or_404(Mail.objects.select_related('contact', 'show'), pk=pk)
+    item = get_object_or_404(Mail.objects.select_related('contact', 'show', 'folder'), pk=pk)
     error = ''
     if request.method == 'POST':
         form = request.POST.get('form')
@@ -960,8 +1036,21 @@ def mail_item(request, pk):
         elif form == 'file':
             item.contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
             item.show = Show.objects.filter(pk=request.POST.get('show') or None).first()
-            item.save(update_fields=['contact', 'show'])
-            return redirect('whirly:mail_item', pk=item.pk)
+            fields = ['contact', 'show']
+            if request.POST.get('folder') or request.POST.get('new_folder'):
+                folder, error = _folder_from(request)
+                if not error:
+                    item.folder = folder
+                    fields.append('folder')
+            item.save(update_fields=fields)
+            if not error:
+                return redirect('whirly:mail_item', pk=item.pk)
+        elif form in ('delete', 'back'):
+            error = _trash_or_back([item], form == 'back', request.whirly_reader)
+            if not error and form == 'back':
+                return redirect('whirly:mail_item', pk=item.pk)
+            if not error:                                       # on to the list it was in
+                return redirect(reverse('whirly:mail') + (f'?folder={item.folder_id}' if item.folder_id else ''))
         elif form == 'unseen':
             item.seen = False
             item.save(update_fields=['seen'])
@@ -971,7 +1060,7 @@ def mail_item(request, pk):
     elif not item.seen:
         item.seen = True
         item.save(update_fields=['seen'])
-    thread = Mail.objects.filter(thread_id=item.thread_id).exclude(pk=item.pk).order_by('received_at') \
+    thread = Mail.objects.here().filter(thread_id=item.thread_id).exclude(pk=item.pk).order_by('received_at') \
         if item.thread_id else Mail.objects.none()
     subject = item.subject if item.subject.lower().startswith('re:') else f'Re: {item.subject}'.strip()
     quoted = '\n'.join('> ' + line for line in item.text.splitlines()[:200])
@@ -982,7 +1071,7 @@ def mail_item(request, pk):
         'here': 'mail', 'item': item, 'thread': thread, 'error': error, 'senders': mail.senders(item.ours),
         'reply': {'sender': item.ours if mail.ours(item.ours) else '', 'to': item.answer_to, 'subject': subject,
                   'text': text},
-        'contacts': Contact.objects.order_by('name'),
+        'contacts': Contact.objects.order_by('name'), 'folders': MailFolder.objects.all(),
         'shows': Show.objects.select_related('venue').order_by('-date')[:300],
     }, status=400 if error else 200)
 
@@ -1075,7 +1164,7 @@ def front(request):
     counts = {status: 0 for status in OPEN}
     for status in shows.filter(status__in=OPEN).values_list('status', flat=True):
         counts[status] += 1
-    letters = Mail.objects.select_related('contact')
+    letters = Mail.objects.here().select_related('contact')
     waiting = [i for i in Intake.objects.all()[:40] if i.state == Intake.ASKED or i.open_proposals][:8]
     return render(request, 'whirly/front.html', {
         'here': 'front', 'error': error, 'pasted': pasted, 'public': public,
@@ -1085,7 +1174,7 @@ def front(request):
         'counts': [(label, counts[status]) for status, label in Show.STATUSES if status in OPEN],
         'mail_on': mail.on(),
         'mail_in': letters.filter(direction=Mail.IN)[:6], 'mail_out': letters.filter(direction=Mail.OUT)[:4],
-        'unseen': Mail.objects.filter(direction=Mail.IN, seen=False).count(),
+        'unseen': Mail.objects.here().filter(direction=Mail.IN, seen=False).count(),
         'waiting': waiting,
         'pitched_media': MediaItem.objects.filter(status=MediaItem.PITCHED).count(),
         'reader': request.whirly_reader,
