@@ -30,7 +30,7 @@
 
 <details class="write"{% if error or form.to %} open{% endif %}><summary>Write an email</summary>
   <datalist id="contact-emails">{% for c in contacts %}<option value="{{ c.email }}">{{ c.name }}</option>{% endfor %}</datalist>
-  <form class="box" method="post">{% csrf_token %}
+  <form class="box" method="post" enctype="multipart/form-data">{% csrf_token %}
     {% include "whirly/_mail_send.html" with f=form %}
     <p style="margin-bottom:0"><button type="submit"{% if not on %} disabled{% endif %}>Send</button></p>
   </form>

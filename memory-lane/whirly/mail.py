@@ -6,6 +6,7 @@ from there (Justin, #interfaces.other-web, 17 Dec 2026). jmap.py does the talkin
 
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from email.utils import formataddr
 
@@ -58,6 +59,73 @@ def _text(email):
     return '\n\n'.join(p for p in parts if p).strip()
 
 
+# --- an email's files (auntrhonda, by way of Justin, #interfaces.other-web, 22 Dec 2026) ---
+# The mailbox keeps the bytes. Whirly keeps each file's name, type and size, and fetches it when it's opened.
+
+MAX_FILES_BYTES = 18 * 1024 * 1024      # together: Gmail and many others stop at 25 MB, and email makes files a third bigger
+MIME = re.compile(r'^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$')
+
+
+def file_type(value):
+    """A MIME type fit for a header, without parameters."""
+    value = (value or '').split(';')[0].strip().lower()
+    return value if MIME.match(value) else 'application/octet-stream'
+
+
+def file_name(value, fallback='attachment'):
+    """A file's name without a path or control characters."""
+    value = re.sub(r'[\x00-\x1f\x7f]', '', value or '').replace('\\', '/').rpartition('/')[2].strip()
+    return value[:200] or fallback
+
+
+def parts(email):
+    """The JMAP parts that are files: the attachments, then the pictures and sound set among the words (as an
+    iPhone sends a photo), which JMAP lists with the body and not with the attachments (RFC 8621, 4.1.4)."""
+    found = list(email.get('attachments') or [])
+    have = {p.get('blobId') for p in found if p.get('blobId')}
+    for part in email.get('textBody') or []:
+        if (part.get('type') or '').split('/')[0] in ('image', 'audio', 'video') and part.get('blobId') not in have:
+            found.append(part)
+    return found
+
+
+def files(email):
+    """What Whirly keeps of each file, in the order parts() gives them."""
+    return [{'name': file_name(p.get('name'), p.get('type') or 'attachment'), 'type': file_type(p.get('type')),
+             'size': p.get('size')} for p in parts(email)]
+
+
+def open_file(item, n, client=None):
+    """(name, type, streaming response) for a Mail's n-th file, counted from 0; None if the mailbox hasn't got it."""
+    client = client or jmap.Client()
+    found = client.emails([item.jmap_id])
+    here = parts(found[0]) if found else []
+    if n >= len(here) or not here[n].get('blobId'):
+        return None
+    kept = files(found[0])[n]
+    return kept['name'], kept['type'], client.download(here[n]['blobId'], kept['name'], kept['type'])
+
+
+def list_files_again(client=None):
+    """Once: look again at the emails kept when only attachments' names were, for sizes and the pictures set among
+    the words. Returns how many changed, or None if it was done before."""
+    done = MailState.objects.get_or_create(name='files')[0]
+    if done.value:
+        return None
+    client = client or jmap.Client()
+    kept = {m.jmap_id: m for m in Mail.objects.only('id', 'jmap_id', 'attachments')}
+    changed = 0
+    for email in client.emails(list(kept)):
+        item, now = kept[email['id']], files(email)
+        if item.attachments != now:
+            item.attachments = now
+            item.save(update_fields=['attachments'])
+            changed += 1
+    done.value = 'done'
+    done.save()
+    return changed
+
+
 def keep(email, boxes):
     """A Mail from a JMAP Email, saved; None if it's one we leave (a draft, junk, the bin, or already kept)."""
     roles = {role for role, box in boxes.items() if box in (email.get('mailboxIds') or {})}
@@ -82,8 +150,7 @@ def keep(email, boxes):
         to=_shown(email.get('to')), cc=_shown(email.get('cc')),
         subject=(email.get('subject') or '')[:500], message_id=((email.get('messageId') or [''])[0])[:500],
         references=list(email.get('references') or []),
-        text=_text(email), attachments=[a.get('name') or a.get('type') or 'attachment'
-                                         for a in email.get('attachments') or []],
+        text=_text(email), attachments=files(email),
         received_at=_when(email.get('receivedAt')) or _when(email.get('sentAt')),
         contact=contact, seen=out or '$seen' in (email.get('keywords') or {}))
 
@@ -145,21 +212,26 @@ def identity_for(address, found):
     return (exact or wild or [None])[0]
 
 
-def send(sender, to, subject, text, written_by, answering=None, client=None):
-    """Send from one of our addresses, and keep it as Mail. Returns the Mail; JMAPError if Fastmail won't."""
+def send(sender, to, subject, text, written_by, answering=None, client=None, attached=()):
+    """Send from one of our addresses, with any files `attached` (Django's uploads), and keep it as Mail.
+    Returns the Mail; JMAPError if Fastmail won't."""
     client = client or jmap.Client()
     identity = identity_for(sender, identities(client))
     if identity is None:
         raise jmap.JMAPError('noIdentity', f"Fastmail has no sending address for {sender}")
+    ready = []
+    for f in attached:
+        kind = file_type(f.content_type)
+        ready.append({'blobId': client.upload(f, kind), 'name': file_name(f.name), 'type': kind, 'size': f.size})
     email_id = client.send(identity, sender, to, subject, text,
                            in_reply_to=answering.message_id if answering and answering.message_id else None,
-                           references=answering.references if answering else None)
+                           references=answering.references if answering else None, files=ready)
     contact = Contact.objects.filter(email__iexact=to[0]).first() if to else None
     return Mail.objects.create(
         jmap_id=email_id, thread_id=answering.thread_id if answering else '', direction=Mail.OUT,
         ours=sender.lower(), sender=sender, sender_email=sender.lower(), to=', '.join(to), subject=subject[:500],
         references=(list(answering.references) + [answering.message_id]) if answering and answering.message_id else [],
-        text=text, received_at=datetime.now(timezone.utc), seen=True, sent_by=written_by,
+        text=text, attachments=[{k: f[k] for k in ('name', 'type', 'size')} for f in ready], received_at=datetime.now(timezone.utc), seen=True, sent_by=written_by,
         contact=contact or (answering.contact if answering else None), show=answering.show if answering else None)
 
 

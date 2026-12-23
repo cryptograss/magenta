@@ -43,6 +43,12 @@ class Command(BaseCommand):
                 self.stdout.write(f'whirly mail: {error}')
             else:
                 failures = 0
+                try:
+                    again = mail.list_files_again(client)
+                    if again is not None:
+                        self.stdout.write(f'whirly mail: looked at the files of what was here again; {again} changed')
+                except jmap.JMAPError as e:
+                    self.stdout.write(f'whirly mail: files not looked at again yet: {e}')
                 if kept:
                     self.stdout.write(f'whirly mail: kept {kept}')
             if once:

@@ -15,10 +15,11 @@ from functools import wraps
 from django.db import OperationalError
 from django.db.models import Count, F, Max, Q
 from django.db.models.functions import Coalesce
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_GET, require_POST
 
 from conversations.services import mood_auth
@@ -911,10 +912,15 @@ def _send_from(request, answering=None):
         return None, 'Whom to? No address there.'
     if not text:
         return None, 'Nothing to send: the message is empty.'
+    attached = request.FILES.getlist('files')
+    again = ' Pick the files again before you send.' if attached else ''    # a browser won't let a page refill them
+    if sum(f.size for f in attached) > mail.MAX_FILES_BYTES:
+        return None, (f'Those files are over {mail.MAX_FILES_BYTES // 2**20} MB together, more than many mailboxes take. '
+                      f'Send a link to the big ones instead.{again}')
     try:
-        return mail.send(sender, to, subject, text, request.whirly_reader, answering=answering), ''
+        return mail.send(sender, to, subject, text, request.whirly_reader, answering=answering, attached=attached), ''
     except jmap.JMAPError as e:
-        return None, f"Fastmail didn't send it: {e}"
+        return None, f"Fastmail didn't send it: {e}.{again}"
 
 
 @private
@@ -979,6 +985,34 @@ def mail_item(request, pk):
         'contacts': Contact.objects.order_by('name'),
         'shows': Show.objects.select_related('venue').order_by('-date')[:300],
     }, status=400 if error else 200)
+
+
+SHOWN_FILES = {'application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'}
+
+
+def _streamed(got):
+    with got:
+        yield from got.iter_content(64 * 1024)
+
+
+@require_GET
+@private
+def mail_file(request, pk, n):
+    """One of an email's files, from the mailbox. Anyone can email us anything, so only a PDF or a plain picture
+    opens in the browser; the rest (a web page or an SVG could run as magenta) is only ever saved."""
+    item = get_object_or_404(Mail, pk=pk)
+    try:
+        found = mail.open_file(item, n)
+    except jmap.JMAPError as e:
+        return HttpResponse(f"Fastmail didn't give the file: {e}", status=502, content_type='text/plain; charset=utf-8')
+    if found is None:
+        raise Http404("That file isn't in the mailbox any more.")
+    name, kind, got = found
+    response = StreamingHttpResponse(_streamed(got), content_type=kind)
+    response['Content-Disposition'] = content_disposition_header(kind not in SHOWN_FILES, name)
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=300'
+    return response
 
 
 # --- the front page: paste anything, and what's coming (Justin, 19 Dec 2026) ---

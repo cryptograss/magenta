@@ -34,4 +34,5 @@ urlpatterns = [
     path('public/', views.public, name='public'),
     path('mail/', views.mailbox, name='mail'),
     path('mail/<int:pk>/', views.mail_item, name='mail_item'),
+    path('mail/<int:pk>/file/<int:n>/', views.mail_file, name='mail_file'),
 ]
