@@ -2,11 +2,6 @@
 {% block title %}Whirly{% endblock %}
 {% block style %}
   .magic textarea { min-height: 7.5em; font-size: 14px; }
-  /* Scan a card: a button, as the phone's camera opens from it (capture="environment"). */
-  .magic .scan { margin: 0; display: inline-flex; align-items: center; padding: 5px 12px; border: 1px solid var(--line);
-                 border-radius: 6px; background: var(--panel); color: var(--ink); font-size: 13px; cursor: pointer; }
-  .magic .scan:hover { border-color: var(--accent); }
-  .magic .scan.reading { opacity: .6; pointer-events: none; }
   .magic .foot { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 8px; }
   .magic .says { font-size: 12.5px; color: var(--muted); flex: 1; min-width: 16em; }
   @media (max-width: 560px) { .magic .says { flex-basis: 100%; } }
@@ -59,8 +54,7 @@
       <input type="radio" name="how" id="how-public" value="public"{% if public %} checked{% endif %}><label for="how-public">public</label>
     </span>
     <button type="submit">Read it</button>
-    {% if can_read %}<label class="scan" for="card" title="Take a photo of a business card or a flyer; it's read in private, and the photo isn't kept">📷 Scan a card</label>
-    <input type="file" id="card" name="card" accept="image/*" capture="environment" hidden>{% endif %}
+    {% if can_read %}{% include "whirly/_scan.html" %}{% endif %}
     <span class="says" id="says-private"{% if public %} hidden{% endif %}>{% if can_read %}Private: a small model reads it from Whirly's own server. It stays out of the Moods and the record, and it can't open a link: paste the words themselves.{% else %}Private, and no model key yet: only the plain parts are read (an email, a phone number, a website, Instagram, the first line as a name).{% endif %}</span>
     <span class="says" id="says-public"{% if not public %} hidden{% endif %}>Public: {{ reader_name }} reads it in #{{ reader_mood }}, on the record, and can open the websites it names. For what anyone may know: a venue's site, a festival's lineup. Not for what someone told us privately.</span>
   </div>
@@ -69,17 +63,10 @@
 <script>
 (function () {
   const says = { private: document.getElementById('says-private'), public: document.getElementById('says-public') };
-  const form = document.querySelector('form.magic'), card = document.getElementById('card');
-  // A photo is read the moment it's taken; with nothing typed and no photo there is nothing to read.
-  if (card) card.addEventListener('change', () => {
-    if (!card.files.length) return;
-    const scan = form.querySelector('.scan');
-    scan.textContent = 'Reading the card…';
-    scan.classList.add('reading');
-    form.submit();
-  });
+  const form = document.querySelector('form.magic');
+  // With nothing typed there is nothing to read; a photo goes by itself (_scan.html).
   form.addEventListener('submit', e => {
-    if (!form.pasted.value.trim() && !(card && card.files.length)) { e.preventDefault(); form.pasted.focus(); }
+    if (!form.pasted.value.trim()) { e.preventDefault(); form.pasted.focus(); }
   });
   document.querySelectorAll('.rocker input').forEach(input => input.addEventListener('change', () => {
     says.private.hidden = input.value !== 'private';

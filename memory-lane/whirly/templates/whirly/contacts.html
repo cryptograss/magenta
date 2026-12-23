@@ -25,7 +25,11 @@
 
 <div class="adds">
   <div class="box">
-    <p style="margin:0"><strong>Have something to paste?</strong> A signature, a bio, notes from a call, a venue's website:
+    <h2 style="margin-top:0">Got their card?</h2>
+    {% if can_read %}<form method="post" action="{% url 'whirly:front' %}" enctype="multipart/form-data" style="display:flex; flex-wrap:wrap; gap:8px">{% csrf_token %}{% include "whirly/_scan.html" %}</form>
+    <p class="read-note">You look over what it read, and then save the contact. The photo isn't kept.</p>
+    {% else %}<p class="read-note">Whirly can't scan a card yet: it has no model key.</p>{% endif %}
+    <p style="margin:10px 0 0"><strong>Have something to paste?</strong> A signature, a bio, notes from a call, a venue's website:
       paste it on <a href="{% url 'whirly:front' %}">Whirly's front page</a>. It reads out the contacts, and the gigs worth wanting, and
       nothing is saved until you save it.</p>
   </div>
