@@ -1,0 +1,6 @@
+{# One show's days on a tour, to change, and its way off the tour. `s` is the show. #}
+<form class="days" method="post">{% csrf_token %}<input type="hidden" name="form" value="days"><input type="hidden" name="show" value="{{ s.pk }}">
+  <input type="text" name="when" value="{% if s.date %}{{ s.date|date:'Y-m-d' }}{% else %}{{ s.maybe_text }}{% endif %}" placeholder="when? July 15 to 27" aria-label="When we play {{ s.place }}">
+  <button type="submit" class="quiet">Save</button></form>
+<form method="post">{% csrf_token %}<input type="hidden" name="form" value="off"><input type="hidden" name="show" value="{{ s.pk }}">
+  <button type="submit" class="quiet" title="{% if s.is_sketch %}Only a sketch, so it goes altogether{% else %}It stays on the board{% endif %}">Take it off</button></form>

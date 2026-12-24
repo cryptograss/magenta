@@ -64,6 +64,7 @@
   <nav>
     <a href="{% url 'whirly:calendar' %}"{% if here == 'calendar' %} aria-current="page"{% endif %}>Calendar</a>
     <a href="{% url 'whirly:board' %}"{% if here == 'board' %} aria-current="page"{% endif %}>Shows</a>
+    <a href="{% url 'whirly:tours' %}"{% if here == 'tours' %} aria-current="page"{% endif %}>Tours</a>
     <a href="{% url 'whirly:contacts' %}"{% if here == 'contacts' %} aria-current="page"{% endif %}>Contacts</a>
     <a href="{% url 'whirly:media' %}"{% if here == 'media' %} aria-current="page"{% endif %}>Media</a>
     <a href="{% url 'whirly:import' %}"{% if here == 'import' %} aria-current="page"{% endif %}>Import</a>
