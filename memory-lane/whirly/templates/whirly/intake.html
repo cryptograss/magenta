@@ -9,6 +9,11 @@
   .proposal h2 { margin-top: 0; }
   .proposal.done { opacity: .7; }
   .err { color: var(--err); font-weight: 600; }
+  fieldset.proposal { margin-left: 0; margin-right: 0; min-width: 0; }
+  label.take { display: flex; gap: 6px; align-items: center; margin: 0 0 4px; font-size: 15px; font-weight: 600; color: var(--ink); }
+  .small { font-size: 12.5px; margin: 4px 0; }
+  .infobox { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font-size: 12.5px; }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
   .foot { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; }
   .note { border-left: 3px solid var(--accent); padding-left: 10px; margin: 12px 0; max-width: 860px; white-space: pre-wrap; }
 {% endblock %}
@@ -22,7 +27,7 @@
   {% elif item.state == 'answered' %}Read by {{ item.how }} in <a href="/moods/{{ item.mood }}{% if item.line %}#m-{{ item.line }}{% endif %}">#{{ item.mood }}</a>, {{ item.answered_at|date:"j M, H:i" }}.
   {% else %}<span class="err">It wasn't read in public: {{ item.note }}.</span> What you pasted is kept below; paste it again once that's put right, or read it in private.{% endif %}</p>
 
-<details class="box" style="max-width:860px"{% if not proposals %} open{% endif %}><summary>What was pasted</summary><div class="pasted">{{ item.text }}</div></details>
+<details class="box" style="max-width:860px"{% if not cards %} open{% endif %}><summary>What was pasted</summary><div class="pasted">{{ item.text }}</div></details>
 {% if openable %}<form class="foot" method="post" action="{% url 'whirly:front' %}">{% csrf_token %}
   <input type="hidden" name="how" value="public"><input type="hidden" name="pasted" value="{{ item.text }}">
   <button type="submit" class="quiet">Have {{ reader_name }} open the link</button>
@@ -30,39 +35,53 @@
 {% if item.note and item.state == 'answered' %}<div class="note"><span class="muted">{{ item.how }} says:</span> {{ item.note }}</div>
 {% elif item.note and item.state == 'read' %}<p class="err">{{ item.note }}</p>{% endif %}
 
-{% for n, p in proposals %}
-  {% if p.saved %}
-    <div class="box proposal done">✓ Saved: {% if p.saved.kind == 'contact' %}<a href="{% url 'whirly:contact' p.saved.pk %}">{{ p.saved.name }}</a>, a contact{% else %}<a href="{% url 'whirly:show' p.saved.pk %}">{{ p.saved.name }}</a>, a wanted show{% endif %}.</div>
-  {% elif p.dropped %}
-    <div class="box proposal done muted">Dropped: {% if p.kind == 'contact' %}{{ p.name }}{% else %}{{ p.venue|default:p.scene }}{% endif %}.</div>
-  {% elif p.kind == 'contact' %}
-    <form class="box proposal" method="post" id="p-{{ n }}">{% csrf_token %}<input type="hidden" name="n" value="{{ n }}">
-      <h2>A contact: look it over, then save</h2>
-      {% if error and error_at == n %}<p class="err">{{ error }}</p>{% endif %}
-      {% with pre=n|stringformat:"s" %}{% include "whirly/_contact_fields.html" with c=p chosen=p.tags p="c"|add:pre|add:"-" %}{% endwith %}
-      <div class="foot"><button type="submit" name="form" value="contact">Save the contact</button>
-        <button type="submit" name="form" value="drop" class="quiet" formnovalidate>Drop it</button></div>
-    </form>
+{% for n, p, error in cards %}{% if p.saved %}
+  <div class="box proposal done">✓ Saved: {% if p.saved.kind == 'contact' %}<a href="{% url 'whirly:contact' p.saved.pk %}">{{ p.saved.name }}</a>, a contact{% elif p.saved.kind == 'show' %}<a href="{% url 'whirly:show' p.saved.pk %}">{{ p.saved.name }}</a>, a wanted show{% else %}{{ p.saved.name }}, a place{% endif %}.
+    {% if p.saved.kind == 'place' %}{% if p.page.page %}<a href="{{ p.page.page_url }}">Its PickiPedia page</a>.{% else %}<a href="{{ p.page.new_page_url }}" target="_blank" rel="noopener">Start its PickiPedia page ↗</a>{% if p.infobox %} with this:<pre class="infobox">{{ p.infobox }}</pre>{% endif %}{% endif %}{% endif %}</div>
+{% elif p.dropped %}
+  <div class="box proposal done muted">Left out: {% firstof p.name p.venue p.scene %}.</div>
+{% endif %}{% endfor %}
+
+{% if open %}<form method="post" id="cards">{% csrf_token %}
+{% if errors %}<p class="err">Nothing is saved yet: see below.</p>{% endif %}
+{% for n, p, error in cards %}{% if not p.saved and not p.dropped %}{% with pre=n|stringformat:"s" %}{% with f="p"|add:pre|add:"-" %}
+  <fieldset class="box proposal" id="p-{{ n }}"><input type="hidden" name="{{ f }}kind" value="{{ p.kind }}">
+    <label class="take"><input type="checkbox" name="{{ f }}take" value="yes"{% if not p.left_out %} checked{% endif %}>
+      {% if p.kind == 'contact' %}A contact{% elif p.kind == 'show' %}A show, wanted{% else %}A place{% endif %}</label>
+    {% if error %}<p class="err">{{ error }}</p>{% endif %}
+  {% if p.kind == 'contact' %}
+    {% if p.have %}<label for="{{ f }}onto">Already in Whirly?</label><select id="{{ f }}onto" name="{{ f }}onto">
+      <option value="{{ p.have.pk }}">Yes: add this to {{ p.have }}</option><option value="new"{% if p.onto == 'new' %} selected{% endif %}>No: this is someone else</option></select>
+    <p class="muted small">Adding fills in what's blank. Anything that differs goes in their notes.</p>{% endif %}
+    {% include "whirly/_contact_fields.html" with c=p chosen=p.tags p=f %}
   {% elif p.kind == 'show' %}
-    <form class="box proposal" method="post" id="p-{{ n }}">{% csrf_token %}<input type="hidden" name="n" value="{{ n }}">
-      <h2>A gig worth wanting: look it over, then save</h2>
-      {% if error and error_at == n %}<p class="err">{{ error }}</p>{% endif %}
-      <div class="row">
-        <div><label for="s{{ n }}-venue">Venue, festival or event</label><input type="text" id="s{{ n }}-venue" name="venue" value="{{ p.venue }}"></div>
-        <div><label for="s{{ n }}-scene">Scene</label><input type="text" id="s{{ n }}-scene" name="scene" value="{{ p.scene }}" placeholder="Nashville, Tampa Bay…"></div>
-        <div><label for="s{{ n }}-type">Type</label><select id="s{{ n }}-type" name="show_type"><option value="">not said</option>
-          {% for value, label in types %}<option value="{{ value }}"{% if p.show_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-        <div><label for="s{{ n }}-date">Date, if there is one</label><input type="date" id="s{{ n }}-date" name="date" value="{{ p.date }}"></div>
-      </div>
-      <label for="s{{ n }}-window">or a window, in words</label><input type="text" id="s{{ n }}-window" name="date_note" value="{{ p.date_note }}">
-      <label for="s{{ n }}-notes">Notes</label><textarea id="s{{ n }}-notes" name="notes">{{ p.notes }}</textarea>
-      <div class="foot"><button type="submit" name="form" value="show">Save it as wanted</button>
-        <button type="submit" name="form" value="drop" class="quiet" formnovalidate>Drop it</button></div>
-    </form>
+    <div class="row">
+      <div class="place"><label for="{{ f }}venue">Venue, festival or event</label><input type="text" id="{{ f }}venue" name="{{ f }}venue" value="{{ p.venue }}" list="places" autocomplete="off"><div class="says"></div></div>
+      <div><label for="{{ f }}contact">With</label><select id="{{ f }}contact" name="{{ f }}contact"><option value="">nobody yet</option>
+        {% for ref, name in people %}<option value="{{ ref }}"{% if ref == p.with %} selected{% endif %}>{{ name }} (above)</option>{% endfor %}
+        {% for c in contacts %}{% with ref=c.pk|stringformat:"s" %}<option value="{{ ref }}"{% if ref == p.with %} selected{% endif %}>{{ c }}</option>{% endwith %}{% endfor %}</select></div>
+      <div><label for="{{ f }}date">Date{% if p.day %}: {{ p.day|date:"l j F Y" }}{% endif %}</label><input type="date" id="{{ f }}date" name="{{ f }}date" value="{{ p.date }}"></div>
+      <div><label for="{{ f }}window">When, in words</label><input type="text" id="{{ f }}window" name="{{ f }}date_note" value="{{ p.date_note }}"></div>
+      <div><label for="{{ f }}scene">Scene</label><input type="text" id="{{ f }}scene" name="{{ f }}scene" value="{{ p.scene }}" placeholder="Nashville, Tampa Bay…"></div>
+      <div><label for="{{ f }}type">Type</label><select id="{{ f }}type" name="{{ f }}show_type"><option value="">not said</option>
+        {% for value, label in types %}<option value="{{ value }}"{% if p.show_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    </div>
+    <label for="{{ f }}notes">Notes</label><textarea id="{{ f }}notes" name="{{ f }}notes">{{ p.notes }}</textarea>
+  {% else %}
+    <div class="row">
+      <div class="place"><label for="{{ f }}name">Name</label><input type="text" id="{{ f }}name" name="{{ f }}name" value="{{ p.name }}" list="places" autocomplete="off"><div class="says"></div></div>
+      <div><label for="{{ f }}scene">Scene</label><input type="text" id="{{ f }}scene" name="{{ f }}scene" value="{{ p.scene }}"></div>
+    </div>
+    <label for="{{ f }}notes">Notes, private</label><textarea id="{{ f }}notes" name="{{ f }}notes">{{ p.notes }}</textarea>
+    {% if p.infobox %}<p class="muted small">The rest is public, so it's for its PickiPedia page. Once it's saved, this is here to paste there:</p><pre class="infobox">{{ p.infobox }}</pre>{% endif %}
   {% endif %}
-{% empty %}
-  {% if item.state == 'read' or item.state == 'answered' %}<p class="muted" style="margin-top:12px">Nothing was read out of it: no contact, no gig.</p>{% endif %}
-{% endfor %}
+  </fieldset>
+{% endwith %}{% endwith %}{% endif %}{% endfor %}
+  <div class="foot"><button type="submit" name="form" value="save">Save what's ticked</button>
+    <span class="muted small">All of it at once. What you untick is left out.</span></div>
+</form>
+{% include "whirly/_places.html" %}
+{% elif not cards %}{% if item.state == 'read' or item.state == 'answered' %}<p class="muted" style="margin-top:12px">Nothing was read out of it: no contact, no show, no place.</p>{% endif %}{% endif %}
 
 <form method="post" style="margin-top:22px" onsubmit="return confirm('Forget what was pasted, and what was read from it? Anything already saved stays.')">{% csrf_token %}
   <button type="submit" name="form" value="forget" class="quiet">Forget this</button></form>

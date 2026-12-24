@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from django.db import router, transaction
 
-from .models import Contact, Scene, Venue, wiki_url
+from .models import Contact, Scene, Tag, Venue, wiki_url
 
 HEADERS = {
     'name': ['name', 'contact', 'contact name', 'full name', 'talent buyer', 'buyer', 'person', 'who'],
@@ -146,20 +146,22 @@ def import_contacts(text, dry_run=False):
             notes = '\n'.join(filter(None, [row.get('notes', '')] + extra))
             if contact is None:
                 contact = Contact.objects.create(
-                    name=name, email=email, phone=phone, role=row.get('role', ''),
-                    organization=row.get('organization', ''), notes=notes,
+                    name=name, email=email, phone=phone, notes=notes,
                     how_we_know_them=row.get('how_we_know_them', ''))
                 report.contacts_made += 1
             else:
-                for f in ['email', 'phone', 'role', 'organization', 'how_we_know_them']:
+                for f in ['email', 'phone', 'how_we_know_them']:
                     if row.get(f) and not getattr(contact, f):
                         setattr(contact, f, email if f == 'email' else row[f])
                 for line in notes.split('\n'):
                     contact.notes = _append(contact.notes, line)
                 contact.save()
                 report.contacts_added_to += 1
-            if venue:
-                contact.venues.add(venue)
+            contact.tags.add(*Tag.names(row.get('role')))
+            work, made = Venue.named(row.get('organization'))
+            report.venues_made += made
+            for place in filter(None, [venue, work]):
+                contact.venues.add(place)
             if scene:
                 contact.scenes.add(scene)
 

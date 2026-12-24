@@ -2,29 +2,46 @@
 
 Public facts live on PickiPedia, not in Whirly (Justin, 16 Dec 2026: "all public data is to be kept on
 pickipedia and not duplicated"). Whirly keeps a venue's or a scene's page title, and reads the rest
-from Template:Venue's and Template:Scene's properties: two asks for every page in Category:Venues and
-Category:Scenes, kept an hour (a minute when the wiki doesn't answer, when Whirly shows no towns).
+from the properties its template writes: one ask for each category in ASKS, kept an hour (a minute when the wiki
+doesn't answer, when Whirly shows no towns). A contact's places are these too: a room, a festival, a podcast.
 """
 
 import logging
+import re
+import unicodedata
 
 from django.core.cache import cache
 
 log = logging.getLogger(__name__)
 
-KEY = 'whirly:wiki:places'
+KEY = 'whirly:wiki:places:2'
 KEEP_FOR = 3600
 MISS_FOR = 60
 
-# Category: {our name for it: the property Template:Venue or Template:Scene writes}
+# Category: {our name for it: the property its template writes}. A page in two of them is the later one's.
 ASKS = {
-    'Venues': {'city': 'Has city', 'state': 'Has state', 'lat': 'Has latitude', 'lon': 'Has longitude'},
+    'Podcasts': {'website': 'Has website'},
+    'Festivals': {'city': 'Has city', 'state': 'Has state', 'website': 'Has website', 'scene': 'Has scene'},
+    'Venues': {'city': 'Has city', 'state': 'Has state', 'lat': 'Has latitude', 'lon': 'Has longitude',
+               'website': 'Has website', 'phone': 'Has phone', 'capacity': 'Has capacity', 'scene': 'Has scene'},
     'Scenes': {'region': 'Region', 'state': 'State'},
 }
+# What a show can be at, and a contact can work at. A scene isn't one: it's where they are.
+PLACES = ('venue', 'festival', 'podcast')
 
 
 def _key(title):
     return ' '.join((title or '').replace('_', ' ').split()).lower()
+
+
+def _loose(title):
+    """A title without what people leave out or spell another way: 'The Ale & The Witch' as 'aleandthewitch'."""
+    plain = unicodedata.normalize('NFKD', _key(title)).replace('&', ' and ')
+    return re.sub(r'[^a-z0-9]+', '', re.sub(r'^the\s+', '', plain.strip()))
+
+
+def _of(facts, kind):
+    return kind is None or facts['kind'] in ((kind,) if isinstance(kind, str) else kind)
 
 
 def _value(values):
@@ -67,16 +84,34 @@ def places():
 
 
 def page(title, kind=None):
-    """What PickiPedia says of one page, or None. kind: 'venue' or 'scene', to match only that."""
+    """What PickiPedia says of one page, or None. kind: 'venue' or 'scene' (or several, as PLACES), to match only that."""
     facts = places().get(_key(title)) if title else None
-    if facts and kind and facts['kind'] != kind:
-        return None
-    return facts
+    return facts if facts and _of(facts, kind) else None
+
+
+def find(name, kind=None):
+    """The page meant by a name as someone typed it: its title, or the one title that differs only in a 'The', an
+    'and', or punctuation. None if there's none, or more than one."""
+    found = page(name, kind)
+    loose = _loose(name)
+    if found or not loose:
+        return found
+    near = [f for f in places().values() if _of(f, kind) and _loose(f['title']) == loose]
+    return near[0] if len(near) == 1 else None
+
+
+def for_forms():
+    """Every place with a page, as the contact form shows it beside the name typed (_places.html)."""
+    from .models import wiki_url
+    return [{'title': f['title'], 'loose': _loose(f['title']), 'kind': f['kind'], 'url': wiki_url(f['title']),
+             'where': where(f['title']), 'website': f.get('website', ''), 'phone': f.get('phone', ''),
+             'capacity': f.get('capacity', '')}
+            for f in sorted(places().values(), key=lambda f: f['title'].lower()) if _of(f, PLACES)]
 
 
 def titles(kind):
     """Every page title of that kind, sorted: for a list to pick from."""
-    return sorted((f['title'] for f in places().values() if f['kind'] == kind), key=str.lower)
+    return sorted((f['title'] for f in places().values() if _of(f, kind)), key=str.lower)
 
 
 def where(title, kind=None):
