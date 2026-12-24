@@ -37,6 +37,9 @@ class Scene(models.Model):
     wiki_title = models.CharField(max_length=255, blank=True,
                                   help_text="Its PickiPedia page, e.g. 'St. Pete': its region and state are read from there.")
     wanted = models.BooleanField(default=True, help_text='Do we want to play here? Public.')
+    town = models.PositiveIntegerField(null=True, blank=True,
+                                       help_text="Which town it is, by GeoNames' number, when it was named on a tour's map "
+                                                 "(whirly/atlas.py). Its PickiPedia page, once it has one, is asked first.")
     notes = models.TextField(blank=True, help_text='Private.')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -277,6 +280,25 @@ class EPK(models.Model):
         return self.name
 
 
+class Tour(models.Model):
+    """A run of shows planned together, on a map (Justin, #interfaces.other-web, 24 Dec 2026: "make a constellation of the
+    scenes and cities that i want to plan on a tour with different dates"). Its stars are shows, most of them only
+    wanted at first: a scene, and the days it might be. So whatever is on a tour is on the calendar and the board too.
+    Private."""
+
+    name = models.CharField(max_length=200, unique=True)
+    notes = models.TextField(blank=True)
+    made_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return self.name
+
+
 class Show(models.Model):
     """A show, from the moment we want it.
 
@@ -324,6 +346,7 @@ class Show(models.Model):
 
     scene = models.ForeignKey(Scene, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
     venue = models.ForeignKey(Venue, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
+    tour = models.ForeignKey(Tour, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
     status = models.CharField(max_length=20, choices=STATUSES, default=WANTED, db_index=True)
     show_type = models.CharField(max_length=20, choices=TYPES, blank=True, help_text='Festival, headline, opener or sit-in.')
     sound = models.CharField(max_length=10, choices=RUNS, blank=True, help_text='Who runs sound.')
@@ -375,6 +398,14 @@ class Show(models.Model):
             except (TypeError, ValueError):
                 pass
         return sorted(out)
+
+    @property
+    def is_sketch(self):
+        """Nothing but a place and maybe some days: put on a tour's map, and nobody has done anything about it yet."""
+        said = (self.venue_id, self.contact_id, self.date_note, self.deal, self.lodging, self.wiki_show_title, self.show_type,
+                self.sound, self.lights, self.doors_time, self.show_time, self.ticket_stubs, self.set_stones, self.notes)
+        return (self.status == self.WANTED and not any(said) and not self.pitches.exists() and not self.mail.exists()
+                and not self.texts.exists() and not self.whirly_notes.exclude(kind=Note.STATUS).exists())
 
     @property
     def maybe_text(self):

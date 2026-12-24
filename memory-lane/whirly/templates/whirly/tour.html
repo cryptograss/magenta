@@ -1,0 +1,157 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{{ tour.name }}{% endblock %}
+{% block style %}
+  .err { color: var(--err); font-weight: 600; }
+  form.add { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; }
+  form.add textarea { flex: 1; min-height: 0; height: 34px; }
+  form.add button { height: 34px; white-space: nowrap; }
+  .map { position: relative; height: 58vh; min-height: 340px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+         background: light-dark(#eef2f4, #121317); }
+  .map canvas, .map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .map svg { touch-action: none; cursor: grab; font: inherit; }
+  .map svg.dragging { cursor: grabbing; }
+  .map .name { font-size: 13px; font-weight: 700; fill: var(--ink); }
+  .map .when { font-size: 12px; fill: var(--ink); }
+  .map .gap { font-size: 11.5px; fill: var(--muted); }
+  .map .leg.on .gap { fill: var(--ink); font-weight: 600; }
+  .map text { paint-order: stroke; stroke: var(--panel); stroke-width: 3.5px; stroke-linejoin: round; }
+  .map text.num { stroke: none; font-size: 11px; font-weight: 700; text-anchor: middle; }
+  .map .star, .map .fill, .map .leg { cursor: pointer; }
+  .map .star:focus-visible, .map .fill:focus-visible, .map .leg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .map .fill text { font-size: 11.5px; fill: var(--ink); }
+  .zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; }
+  .zoom button { min-width: 34px; height: 32px; padding: 0 8px; background: var(--panel); }
+  .credit { position: absolute; right: 8px; bottom: 4px; font-size: 10.5px; color: var(--muted); }
+  .empty { position: absolute; left: 0; right: 0; bottom: 34px; text-align: center; pointer-events: none; }
+  .empty span { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; font-size: 13px; }
+  .key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); margin: 6px 2px 16px; align-items: center; }
+  .key span { display: inline-flex; gap: 6px; align-items: center; }
+  #tip { position: fixed; z-index: 5; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+         padding: 5px 9px; font-size: 12.5px; max-width: 260px; box-shadow: 0 2px 10px rgba(0,0,0,.18); white-space: pre-line; }
+  #pop { position: absolute; z-index: 4; width: 250px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+         padding: 8px 12px 12px; box-shadow: 0 3px 14px rgba(0,0,0,.22); }
+  #pop[hidden], #tip[hidden] { display: none; }
+  #pop .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+  .strip { overflow-x: auto; padding: 8px 10px; }
+  .strip svg { display: block; font: inherit; }
+  .strip text { font-size: 12px; fill: var(--ink); }
+  .strip text.quiet { fill: var(--muted); font-size: 11px; }
+  .stars { list-style: none; margin: 0; padding: 0; }
+  .stop { padding: 8px 12px; }
+  .stop.lit { background: var(--accent-soft); }
+  .stop .one { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+  .stop .one + .one { margin-top: 6px; }
+  .stop .n { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--accent); display: inline-grid; place-items: center;
+             font-size: 11.5px; font-weight: 700; flex: none; }
+  .stop .n.no { border-color: transparent; }
+  .stop .place { font-weight: 600; flex: 1; min-width: 9em; }
+  .stop form { display: inline-flex; gap: 6px; }
+  .stop form.days { flex: 0 1 320px; }
+  .between { padding: 7px 12px 9px 45px; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); font-size: 13px;
+             color: var(--muted); }
+  .between strong { color: var(--ink); }
+  .between .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .between .chips button { font-weight: 500; padding: 2px 10px; font-size: 12.5px; border-radius: 999px; }
+  .between .chips .muted { font-weight: 400; }
+  .far { color: var(--err); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+  @media (max-width: 700px) { .two { grid-template-columns: 1fr; } .between { padding-left: 12px; } .map { height: 52vh; }
+    .stop form.days { flex: 1 1 100%; } }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:tours' %}">← Tours</a></p>
+<h1>{{ tour.name }}</h1>
+{% if tour.notes %}<p class="lede" style="white-space:pre-wrap">{{ tour.notes }}</p>{% endif %}
+{% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
+<form class="add" method="post">{% csrf_token %}<input type="hidden" name="form" value="add">
+  <textarea name="lines" id="lines" rows="1" required aria-label="A place and when; a line each for several"
+            placeholder="New York, sometime between July 15 and July 27">{{ typed }}</textarea>
+  <button type="submit">Add a star</button>
+</form>
+
+<div class="map" id="map">
+  <canvas aria-hidden="true"></canvas>
+  <svg role="group" aria-label="The tour on a map. The list below says the same in words."></svg>
+  <div class="zoom"><button type="button" class="quiet" data-zoom="in" aria-label="Closer">+</button>
+    <button type="button" class="quiet" data-zoom="out" aria-label="Further">−</button>
+    <button type="button" class="quiet" data-zoom="fit" aria-label="The whole tour" title="The whole tour">⤢</button></div>
+  {% if not rows and not picture.undated %}<p class="empty"><span>Click a place on the map, or type one above</span></p>{% endif %}
+  <span class="credit">Towns: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a>, CC BY · land: Natural Earth</span>
+  <form id="pop" method="post" hidden>{% csrf_token %}<input type="hidden" name="form" value="fill">
+    <label for="pop-place">Play here</label><input type="text" id="pop-place" name="place" required autocomplete="off" list="places">
+    <label for="pop-when">When, as near as we know</label><input type="text" id="pop-when" name="when" autocomplete="off" placeholder="July 15 to 27">
+    <p class="foot" style="margin-bottom:0"><button type="button" class="quiet" data-close>Never mind</button><button type="submit">Add</button></p>
+  </form>
+</div>
+<datalist id="places">{% for p in places %}<option value="{{ p }}">{% endfor %}</datalist>
+<div class="key" aria-hidden="true">
+  <span><svg width="22" height="22"><circle cx="11" cy="11" r="8" fill="var(--ok)"/></svg>solid: the day is settled</span>
+  <span><svg width="44" height="34"><defs><radialGradient id="k"><stop offset="0" stop-color="var(--accent)" stop-opacity=".6"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></radialGradient></defs><circle cx="22" cy="17" r="17" fill="url(#k)"/><circle cx="22" cy="17" r="7" fill="var(--panel)" stroke="var(--muted)" stroke-width="2"/></svg>haze: some day in a run; the wider, the less we know</span>
+  <span><svg width="22" height="22"><circle cx="11" cy="11" r="8" fill="var(--panel)" stroke="var(--muted)" stroke-width="2" stroke-dasharray="3 3"/><text x="11" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">?</text></svg>no days yet</span>
+  <span><svg width="40" height="8"><path d="M2 4H38" stroke="var(--accent)" stroke-width="2.5" stroke-dasharray="2 5" stroke-linecap="round"/></svg>dotted: could be either way round</span>
+  <span><i class="pill wanted">wanted</i><i class="pill pitched">pitched</i><i class="pill held">held</i><i class="pill confirmed">confirmed</i></span>
+</div>
+<div id="tip" hidden></div>
+
+{% if picture.bars %}
+<h2>The days</h2>
+<div class="box strip" id="strip"></div>
+<p class="muted" style="font-size:12px; margin:6px 2px">Each show on every day it might be: the paler, the more days it's spread over. Open: days none of them can fall on.</p>
+{% endif %}
+
+{% if rows %}
+<h2>The stars, and what's between them</h2>
+<ol class="stars box" style="padding:4px 0">
+  {% for r in rows %}
+  <li class="stop" id="stop-{{ r.n }}" data-n="{{ r.n }}">
+    {% for s in r.stop.shows %}<div class="one">
+      <span class="n{% if not forloop.first %} no{% endif %}">{% if forloop.first %}{{ r.n }}{% endif %}</span>
+      <span class="place"><a href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a> <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span></span>
+      {% include "whirly/_tour_days.html" %}
+    </div>{% endfor %}
+  </li>
+  {% if r.leg %}<li class="between">
+    <strong>{{ r.open }}</strong>{% if r.open_when %} ({{ r.open_when }}){% endif %} · {{ r.leg.miles }} miles, straight
+    {% if not r.leg.order %}· either could come first{% endif %}
+    {% if r.leg.far %}· <span class="far">⚠ a long way for the days there are</span>{% endif %}
+    {% if r.fill %}<form class="chips" method="post">{% csrf_token %}<input type="hidden" name="form" value="fill"><input type="hidden" name="when" value="{{ r.days }}">
+      {% for f in r.fill %}<button type="submit" class="quiet" name="place" value="{{ f.name }}" title="{% if f.extra %}{{ f.extra }} miles out of the way{% else %}right on the way{% endif %}">+ {{ f.name }} <span class="muted">{{ f.why }}</span></button>{% endfor %}
+    </form>{% endif %}
+  </li>{% endif %}
+  {% endfor %}
+</ol>
+{% endif %}
+
+{% if off %}
+<h2>Not on the path</h2>
+<div class="box">
+  {% for s in off %}<div class="stop" id="off-{{ s.pk }}" style="padding:6px 0"><div class="one">
+    <span class="place"><a href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a> <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span>
+      <span class="muted" style="font-weight:400">{% if s.status == 'declined' or s.status == 'cancelled' %}fell through{% elif s.days %}can't tell where it is{% else %}no days yet{% endif %}</span></span>
+    {% include "whirly/_tour_days.html" %}
+  </div></div>{% endfor %}
+</div>
+{% endif %}
+
+<div class="two">
+  <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="include">
+    <label for="inc" style="margin-top:0">Put a show we already have on this tour</label>
+    <select id="inc" name="show"><option value="">which…</option>{% for s in others %}<option value="{{ s.pk }}">{{ s.place }} · {{ s.get_status_display|lower }}{% if s.date %}, {{ s.date|date:"j M Y" }}{% elif s.maybe_text %}, {{ s.maybe_text|truncatechars:40 }}{% endif %}</option>{% endfor %}</select>
+    <p style="margin-bottom:0"><button type="submit" class="quiet">Put it on</button></p>
+  </form>
+  <details class="box"><summary>Rename it, notes, or drop the tour</summary>
+    <form method="post">{% csrf_token %}<input type="hidden" name="form" value="details">
+      <label for="t-name">Name</label><input type="text" id="t-name" name="name" value="{{ tour.name }}" required maxlength="200">
+      <label for="t-notes">Notes</label><textarea id="t-notes" name="notes">{{ tour.notes }}</textarea>
+      <p><button type="submit" class="quiet">Save</button></p>
+    </form>
+    <form method="post" onsubmit="return confirm(this.dataset.ask)" data-ask="Drop this tour? {{ n_real }} of its {{ n_shows }} shows stay on the board; the rest are only sketches, and go with it.">{% csrf_token %}<input type="hidden" name="form" value="delete">
+      <button type="submit" class="quiet">Drop the tour</button></form>
+  </details>
+</div>
+
+{{ picture|json_script:"picture" }}
+<script>
+{% include "whirly/_tour_map.js" %}
+</script>
+{% endblock %}

@@ -14,7 +14,7 @@ from django.core.cache import cache
 
 log = logging.getLogger(__name__)
 
-KEY = 'whirly:wiki:places:2'
+KEY = 'whirly:wiki:places:3'
 KEEP_FOR = 3600
 MISS_FOR = 60
 
@@ -24,7 +24,7 @@ ASKS = {
     'Festivals': {'city': 'Has city', 'state': 'Has state', 'website': 'Has website', 'scene': 'Has scene'},
     'Venues': {'city': 'Has city', 'state': 'Has state', 'lat': 'Has latitude', 'lon': 'Has longitude',
                'website': 'Has website', 'phone': 'Has phone', 'capacity': 'Has capacity', 'scene': 'Has scene'},
-    'Scenes': {'region': 'Region', 'state': 'State'},
+    'Scenes': {'region': 'Region', 'state': 'State', 'lat': 'Has latitude', 'lon': 'Has longitude'},
 }
 # What a show can be at, and a contact can work at. A scene isn't one: it's where they are.
 PLACES = ('venue', 'festival', 'podcast')
@@ -107,6 +107,15 @@ def for_forms():
              'where': where(f['title']), 'website': f.get('website', ''), 'phone': f.get('phone', ''),
              'capacity': f.get('capacity', '')}
             for f in sorted(places().values(), key=lambda f: f['title'].lower()) if _of(f, PLACES)]
+
+
+def at(facts):
+    """(lat, lon) as a page says it, or None."""
+    try:
+        lat, lon = float(facts['lat']), float(facts['lon'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 else None
 
 
 def titles(kind):

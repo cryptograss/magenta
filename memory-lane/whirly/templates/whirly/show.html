@@ -19,6 +19,7 @@
   {% if show.venue.where %} · {{ show.venue.where }}{% endif %}
   {% if show.venue.wiki_title %} · <a href="{{ show.venue.wiki_url }}">the venue on PickiPedia</a>{% elif show.venue %} · no PickiPedia page for the venue yet: <a href="{{ show.venue.new_page_url }}">make one</a>{% endif %}
   · {% if show.date %}{{ show.date|date:"l j F Y" }}{% elif show.maybe_text %}maybe {{ show.maybe_text }}{% elif show.date_note %}{{ show.date_note }}{% else %}no date yet{% endif %}
+  {% if show.tour %} · on the tour <a href="{% url 'whirly:tour' show.tour_id %}">{{ show.tour.name }}</a>{% endif %}
   {% if show.wiki_show_title %} · <a href="https://pickipedia.xyz/wiki/{{ show.wiki_show_title|urlencode }}">its Show page</a>{% endif %}
 </p>
 

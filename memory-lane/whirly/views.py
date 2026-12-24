@@ -7,12 +7,13 @@ nothing private is in it. The public page shows only what the contemplation call
 we want, the venues in them we're after, confirmed dates, and the EPKs marked public.
 """
 
+import gzip
 import json
 import mimetypes
 import re
 import secrets
 from datetime import date, timedelta
-from functools import wraps
+from functools import lru_cache, wraps
 
 from django.db import OperationalError, router, transaction
 from django.db.models import Count, F, Max, Prefetch, Q
@@ -31,11 +32,11 @@ from . import app
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
-from . import instagram, jmap, mail, marks, pictures, prefs, showpage, telnyx, texts
+from . import atlas, instagram, jmap, mail, marks, pictures, prefs, showpage, telnyx, texts, tours
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailFolder, MailState, MediaItem,
-                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Venue, instagram_handle)
+                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Tour, Venue, instagram_handle)
 from . import reading
 from .routers import has_own
 
@@ -1574,3 +1575,133 @@ def settings_page(request):
         'here': 'settings', 'error': error, 'prefs': shown,
         'reader': request.whirly_reader,
     }, status=400 if error else 200)
+
+
+# --- tours: planned on a map (Justin, 24 Dec 2026; tours.py) ---
+
+@private
+def tours_page(request):
+    """The tours, and a new one: a name, and as many stars as you know already."""
+    error, typed = '', {}
+    if request.method == 'POST':
+        typed = {'name': (request.POST.get('name') or '').strip()[:200], 'lines': request.POST.get('lines') or ''}
+        if not typed['name']:
+            error = 'A tour needs a name.'
+        elif Tour.objects.filter(name__iexact=typed['name']).exists():
+            error = f"There's a tour called {typed['name']} already."
+        else:
+            try:
+                with transaction.atomic(using=router.db_for_write(Tour)):
+                    made = Tour.objects.create(name=typed['name'], made_by=request.whirly_reader)
+                    if typed['lines'].strip():
+                        tours.add_lines(made, typed['lines'], request.whirly_reader)
+                return redirect('whirly:tour', pk=made.pk)
+            except tours.TourError as e:
+                error = f'{e}.'
+    listed = []
+    for t in Tour.objects.prefetch_related('shows__venue', 'shows__scene'):
+        days = [d for s in t.shows.all() if s.status not in tours.FELL_THROUGH for d in s.days()]
+        listed.append((t, len(t.shows.all()), tours.say(min(days), max(days)) if days else ''))
+    return render(request, 'whirly/tours.html', {
+        'here': 'tours', 'tours': listed, 'error': error, 'typed': typed, 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@private
+def tour(request, pk):
+    """A tour's map, its strip of days, and the list of its stars with what's open between them."""
+    one = get_object_or_404(Tour, pk=pk)
+    error, typed = '', ''
+    if request.method == 'POST':
+        try:
+            with transaction.atomic(using=router.db_for_write(Tour)):
+                gone = _change_tour(one, request.POST, request.whirly_reader)
+            return redirect('whirly:tours') if gone else redirect('whirly:tour', pk=one.pk)
+        except (tours.TourError, ValueError) as e:
+            error = f'{e}.'
+            typed = request.POST.get('lines') or ''
+            one.refresh_from_db()
+    shows = list(one.shows.select_related('venue__scene', 'scene'))
+    picture, rows, off = tours.picture(one, shows)
+    others = [s for s in Show.objects.select_related('venue', 'scene').filter(tour=None, status__in=OPEN) if s.place != 'somewhere']
+    return render(request, 'whirly/tour.html', {
+        'here': 'tours', 'tour': one, 'picture': picture, 'rows': rows, 'off': off, 'others': others,
+        'n_shows': len(shows), 'n_real': sum(1 for s in shows if not s.is_sketch),
+        'places': sorted({*wiki.titles(('scene', 'venue', 'festival')), *Scene.objects.values_list('name', flat=True)}),
+        'error': error, 'typed': typed, 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+def _change_tour(one, post, who):
+    """What a form on a tour's page asks for. True if the tour is gone after it."""
+    form = post.get('form')
+    if form == 'add':
+        tours.add_lines(one, post.get('lines'), who)
+    elif form == 'fill':
+        place = (post.get('place') or '').strip()
+        if not place:
+            raise tours.TourError('Name a place first')
+        tours.add(one, place, tours.read_days(post.get('when')), who)
+    elif form == 'include':
+        show = Show.objects.filter(pk=_int(post.get('show'), 0, 0, 2 ** 31), tour=None).first()
+        if show is None:
+            raise tours.TourError('Choose a show first')
+        show.tour = one
+        show.save(update_fields=['tour', 'updated_at'])
+    elif form in ('days', 'off'):
+        show = get_object_or_404(Show, pk=_int(post.get('show'), 0, 0, 2 ** 31), tour=one)
+        if form == 'off':
+            tours.take_off(show)
+            return False
+        days = tours.read_days(post.get('when'))
+        if show.confirmed and len(days) != 1:
+            raise tours.TourError(f'{show.place} is {show.status}, so it needs its one day')
+        tours.set_days(show, days)
+        show.save(update_fields=['date', 'maybe_dates', 'updated_at'])
+    elif form == 'details':
+        name = (post.get('name') or '').strip()[:200]
+        if not name:
+            raise tours.TourError('A tour needs a name')
+        if Tour.objects.filter(name__iexact=name).exclude(pk=one.pk).exists():
+            raise tours.TourError(f"There's a tour called {name} already")
+        one.name, one.notes = name, (post.get('notes') or '').strip()
+        one.save()
+    elif form == 'delete':
+        for show in one.shows.all():
+            tours.take_off(show)
+        one.delete()
+        return True
+    else:
+        raise tours.TourError('Which form?')
+    return False
+
+
+@lru_cache(maxsize=1)
+def _land():
+    """The map itself, zipped: coastlines, state lines and the names of towns. The same for everyone, so made once."""
+    land = json.loads(gzip.decompress((atlas.GEO / 'land.json.gz').read_bytes()))
+    land['towns'] = atlas.names_for_the_map()
+    return gzip.compress(json.dumps(land, separators=(',', ':')).encode(), mtime=0)
+
+
+@require_GET
+@private
+def tour_land(request):
+    response = HttpResponse(_land(), content_type='application/json')
+    response['Content-Encoding'] = 'gzip'
+    response['Cache-Control'] = 'private, max-age=604800'
+    return response
+
+
+@require_GET
+@private
+def tour_towns(request):
+    """Towns whose names start as typed (?q=), or the one a click on the map means (?lat=&lon=)."""
+    if 'q' in request.GET:
+        return JsonResponse({'towns': [atlas.label(t) for t in atlas.like(request.GET['q'])]})
+    try:
+        lat, lon = float(request.GET['lat']), float(request.GET['lon'])
+    except (KeyError, ValueError):
+        return HttpResponseBadRequest('Where?')
+    town = atlas.nearest((lat, lon), _int(request.GET.get('within'), 60, 5, 200))
+    return JsonResponse({'towns': [atlas.label(town)] if town else []})
