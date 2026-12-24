@@ -51,6 +51,10 @@
   .scan.reading { opacity: .6; pointer-events: none; }
   {% block style %}{% endblock %}
 </style>
+{# On its own hostname, every page is the app's, so the browser's menu can install it from any of them (whirly/app.py). #}
+{% if request.whirly_app %}<link rel="manifest" href="{% url 'whirly:app_manifest' %}">
+<meta name="theme-color" content="#b8106b">
+<link rel="apple-touch-icon" href="{% url 'whirly:app_icon' 180 %}">{% endif %}
 {% block head %}{% endblock %}
 </head>
 <body>

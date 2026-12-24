@@ -81,7 +81,9 @@ class SigningInTest(AppBase):
 
     def test_only_for_those_whirly_is_open_to(self):
         at = self.asked()
-        self.assertEqual(Client(headers={'host': MAGENTA}).get(at).status_code, 403)       # signed out there too
+        out = Client(headers={'host': MAGENTA}).get(at)                                    # signed out there too
+        self.assertEqual(out.status_code, 403)
+        self.assertIn(f'<a href="https://{HOST}/whirly/">open Whirly', out.content.decode())
         stranger = ThinkingEntity.objects.create(name='stranger', is_biological_human=True)
         client = Client(headers={'host': MAGENTA})
         client.cookies[mood_auth.COOKIE] = mood_auth.enrol_device(stranger, 'x')[1]
@@ -115,16 +117,22 @@ class OwnHostTest(AppBase):
         page = self.phone.get('/whirly/').content.decode()
         self.assertIn('rel="manifest"', page)
         self.assertNotIn('Whirly is an app too', page)
+        self.assertNotIn('class="getapp"', page)
+        for path in ('/whirly/calendar/', '/whirly/contacts/'):      # installable from any of its pages
+            self.assertEqual(self.phone.get(path).content.decode().count('rel="manifest"'), 1)
 
     def test_magenta_points_to_it_and_has_none_of_it(self):
         page = self.magenta.get('/whirly/').content.decode()
-        self.assertIn(f'href="https://{HOST}/whirly/"', page)
+        self.assertIn(f'<p class="getapp"><a href="https://{HOST}/whirly/">', page)
+        self.assertNotIn('rel="manifest"', self.magenta.get('/whirly/calendar/').content.decode())
         self.assertNotIn('rel="manifest"', page)
         self.assertEqual(self.magenta.get('/whirly/manifest.webmanifest').status_code, 404)
 
     def test_without_a_hostname_there_is_no_app(self):
         with override_settings(WHIRLY_APP_HOST=''):
-            self.assertNotIn('Whirly is an app too', self.magenta.get('/whirly/').content.decode())
+            page = self.magenta.get('/whirly/').content.decode()
+            self.assertNotIn('Whirly is an app too', page)
+            self.assertNotIn('class="getapp"', page)
             self.assertEqual(self.magenta.get('/whirly/app/hand/?state=' + 'a' * 32).status_code, 404)
 
     def test_a_press_releases_address_is_magentas_from_either(self):

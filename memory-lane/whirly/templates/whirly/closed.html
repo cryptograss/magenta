@@ -7,6 +7,6 @@
 {% elif signed_in %}
 <p>You're signed in, but not as one of them. If you ought to be, ask someone who is: they can let you in.</p>
 {% else %}
-<p><a href="/moods/">Sign in to magenta</a>, then come back.</p>
+<p><a href="/moods/">Sign in to magenta</a>, then {% if app_url %}<a href="{{ app_url }}">open Whirly's app again</a>{% else %}come back{% endif %}.</p>
 {% endif %}
 {% endblock %}
