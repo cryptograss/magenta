@@ -53,10 +53,13 @@ import hashlib
 import json
 import logging
 import re
+import statistics
 import time
 
 import requests
 from django.conf import settings as django_settings
+
+from . import syllables
 
 logger = logging.getLogger(__name__)
 
@@ -833,11 +836,41 @@ def _said(body):
 def _spoken(mood, by, voice_id, body, script, http, extra=None, who='agent', **details):
     """The URL of `body` spoken in `voice_id`: the kept one if it's been made, else made now (sent with
     `extra` too: what it's stitched onto, not part of what it is). Its fragment says how many words it
-    says, and whose they are (`who`: 'agent', the narrator's too, or 'person'): the page plays each clip
-    at the listener's own words a minute for one or the other, whatever the voice's own pace (Justin,
-    22 Oct). A fragment never reaches the server, so the file and its caching are the same."""
-    return _spoken_file(mood, by, voice_id, _said(body), script, http, extra, **details) + \
-        f"#words={len((script or '').split())}&who={'person' if who == 'person' else 'agent'}"
+    says, counted by syllables (syllables.words), whose they are (`who`: 'agent', the narrator's too, or
+    'person'), and the voice's own pace, once known (`own`): the page plays each clip at the listener's own
+    words a minute for one or the other, whatever the voice's own pace (Justin, 22 Oct). A fragment never
+    reaches the server, so the file and its caching are the same."""
+    said = _said(body)
+    url = _spoken_file(mood, by, voice_id, said, script, http, extra, **details)
+    own = own_pace(voice_id)
+    return (f"{url}#words={syllables.words(said.get('text')):g}&who={'person' if who == 'person' else 'agent'}"
+            + (f'&own={own}' if own else ''))
+
+
+OWN_FROM, OWN_LEAST, OWN_WORDS = 30, 4, 12   # its newest clips, the fewest that say, and a clip long enough to
+
+
+def own_pace(voice_id):
+    """How fast a voice reads, in words a minute: the middle one of its latest clips; None till a few are made.
+
+    One pace for the voice, not one for each clip: measured in syllables and pauses, a voice keeps within 5 to 7%
+    of itself from clip to clip, about what the count itself is out by. Each piece of a message brought to
+    the listener's pace by its own word count went from 0.81 to 1.35 times in one message, and that was the
+    variation heard (Justin, #interfaces, 24 Dec 2026)."""
+    from django.core.cache import cache
+    from conversations.models import Message
+    kept = cache.get(f'voice:own:{voice_id}')
+    if kept:
+        return kept
+    rows = (Message.objects.filter(source_file=SOURCE, content__type='spoken', content__voice=voice_id,
+                                   content__words__gte=OWN_WORDS)
+            .order_by('-created_at').values_list('content', flat=True)[:OWN_FROM])
+    paces = [row['words'] * 60 / (row['seconds'] - 0.35) for row in rows if (row.get('seconds') or 0) > 2]  # its ends' quiet
+    if len(paces) < OWN_LEAST:
+        return None
+    own = round(min(260, max(90, statistics.median(paces))))
+    cache.set(f'voice:own:{voice_id}', own, 3600)
+    return own
 
 
 def _spoken_file(mood, by, voice_id, body, script, http, extra=None, **details):
@@ -905,6 +938,7 @@ def _make(mood, by, key, voice_id, body, script, http, details):
     # ran within 1% -- so a Mood's speed is gone; each listener's words a minute, in the browser, is the pace.)
     # took: how long ElevenLabs was making it, in seconds -- what a listener waits for, the first time a line's said.
     record(mood, 'spoken', by, **details, key=key, media=stored.sha256, voice=voice_id, chars=len(script), usd=usd,
+           words=syllables.words(body.get('text')),
            seconds=round(len(response.content) / BYTES_A_SECOND, 2), took=round(time.monotonic() - asked_at, 2), **({'speed': speed} if speed is not None else {}),
            **({'request_id': request_id} if request_id else {}))
     return stored.url
