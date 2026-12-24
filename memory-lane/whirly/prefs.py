@@ -5,6 +5,12 @@ from .models import Pref
 
 # key: (what it is when unset, its label, a word on it)
 PREFS = {
+    # Sonnet, not Haiku: given 8 blurry pictures of made-up business cards, 3 times each, Sonnet 5.6 got the name,
+    # number and email right all 24 times, Mistral 5 Flash and Gemini Helium 18, Haiku 5.5 10 (magent, 24 Dec 2026).
+    # About a cent a card.
+    'small_model': ('anthropic/claude-sonnet-5.6', 'The model',
+                    "Reads what is pasted in private, and scanned cards, through OpenRouter: any model on "
+                    "openrouter.ai/models that sees pictures and gives structured outputs."),
     'reader': ('magent', 'Who reads what is pasted in public',
                'An emergent, by name. It is woken in the Mood below, as a task of its own.'),
     'reader_mood': ('jams-and-events.whirly-ingest', 'The Mood it reads in',

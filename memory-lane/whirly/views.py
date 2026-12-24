@@ -1400,7 +1400,7 @@ def intake(request, pk):
 
 @private
 def settings_page(request):
-    """Whirly's own settings: who reads what's pasted in public, with which model and whose instructions; and
+    """Whirly's own settings: the small model that reads in private; who reads what's pasted in public, with which model and whose instructions; and
     the name and title a Show page made from here carries."""
     from conversations.models import Mood, ThinkingEntity
     from conversations.services import settings as knobs
@@ -1408,6 +1408,11 @@ def settings_page(request):
     if request.method == 'POST':
         values = {key: (request.POST.get(key) or '').strip()[:300] for key in prefs.PREFS}
         try:
+            small = values['small_model']
+            if small and small != prefs.get('small_model'):
+                wrong = reading.unfit(small)
+                if wrong:
+                    raise knobs.Invalid(wrong)
             if values['reader_model']:
                 knobs.clean('model', values['reader_model'])
             if values['reader_effort']:

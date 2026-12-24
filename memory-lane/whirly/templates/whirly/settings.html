@@ -11,7 +11,7 @@
 {% if error %}<p class="err">{{ error }}</p>{% endif %}
 <form class="box" method="post">{% csrf_token %}
   {% for key, value, label, word, default in prefs %}
-    {% if key == 'reader' %}<h2 style="margin-top:0">Reading in public</h2>{% elif key == 'artists' %}<h2>Show pages</h2>{% endif %}
+    {% if key == 'small_model' %}<h2 style="margin-top:0">Reading in private</h2>{% elif key == 'reader' %}<h2>Reading in public</h2>{% elif key == 'artists' %}<h2>Show pages</h2>{% endif %}
     <label for="s-{{ key }}">{{ label }}</label>
     <input type="text" id="s-{{ key }}" name="{{ key }}" value="{{ value }}" placeholder="{{ default|default:'(blank)' }}">
     <p class="word">{{ word }}</p>

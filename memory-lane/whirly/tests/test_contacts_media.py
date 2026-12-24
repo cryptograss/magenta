@@ -107,7 +107,7 @@ class ContactsTest(TestCase):
         with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'sample-key'}), patch:
             r = self.client.post('/whirly/', {'pasted': PASTED, 'how': 'private'}, follow=True)
         sent = client.messages.create.call_args.kwargs
-        self.assertEqual(sent['model'], 'anthropic/claude-haiku-5.5')
+        self.assertEqual(sent['model'], 'anthropic/claude-sonnet-5.6')
         self.assertEqual(sent['extra_body']['provider'], {'only': ['anthropic'], 'data_collection': 'deny'})
         with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'sample-key'}):
             real = reading._client()
