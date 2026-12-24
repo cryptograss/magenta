@@ -27,6 +27,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from conversations.services import mood_auth
 
+from . import app
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
@@ -77,6 +78,8 @@ def private(view):
         who = reader_of(request)
         if who is None:
             signed_in = mood_auth.device_for(request) is not None
+            if not signed_in and app.here(request) and request.method == 'GET':
+                return app.start(request)          # its app, on its own hostname: signed in by way of magenta
             return render(request, 'whirly/closed.html', {'signed_in': signed_in}, status=403)
         request.whirly_reader = who
         return view(request, *args, **kwargs)
@@ -876,9 +879,12 @@ def _press_release_page(request, release, status=200, theirs=None, error=''):
         'today': date.today(), 'reader': request.whirly_reader,
         'shown': marks.to_html(release.body, images), 'images': list(images.values()), 'error': error,
         'wikitext': marks.to_wikitext(release.body, _press_images(release, public=True,
-                                                                  absolute=request.build_absolute_uri)
+                                                                  absolute=app.at_magenta if app.here(request)
+                                                                  else request.build_absolute_uri)
                                       if release.token else None),
-        'public_url': request.build_absolute_uri(reverse('whirly:press_public', args=[release.token])) if release.token else '',
+        # One address for the press, magenta's, whichever hostname it's read off.
+        'public_url': (app.at_magenta if app.here(request) else request.build_absolute_uri)(
+            reverse('whirly:press_public', args=[release.token])) if release.token else '',
         'theirs': theirs}, status=status)
 
 
@@ -1262,6 +1268,8 @@ def front(request):
     or in public (an emergent, in a Mood, on the record); the next five days; what's come in and gone out by
     mail; our next shows; and what waits for someone."""
     error, pasted, public = '', '', False
+    if request.method == 'POST' and (item := app.seen(request)):
+        return redirect('whirly:intake', pk=item.pk)
     if request.method == 'POST':
         pasted, public = _shown(request.POST.get('pasted')), request.POST.get('how') == 'public'
         card = request.FILES.get('card')
@@ -1276,6 +1284,7 @@ def front(request):
             else:
                 item = Intake.objects.create(text=pasted or '(a photo of a card)', public=False,
                                              by=request.whirly_reader)
+                app.remember(request, item)
                 item.proposals, item.how = reading.read(pasted, list(Tag.objects.values_list('name', flat=True)), photo)
                 if item.how == 'plain':
                     item.note = "The model couldn't read the photo just now; try again, or type what's on it."
@@ -1291,6 +1300,7 @@ def front(request):
             # A post linked in it is read from Instagram first, and kept under what was pasted (whirly/instagram.py).
             pasted = instagram.with_captions(pasted, room=intakes.MAX_PUBLIC if public else reading.MAX_CHARS)
             item = Intake.objects.create(text=pasted, public=public, by=request.whirly_reader)
+            app.remember(request, item)
             if public:
                 device = mood_auth.device_for(request)
                 intakes.ask(item, request.whirly_reader, key_holder=getattr(device, 'tier', '') == 'key')
@@ -1321,8 +1331,11 @@ def front(request):
         'unseen': Mail.objects.here().filter(direction=Mail.IN, seen=False).count(),
         'waiting': waiting,
         'pitched_media': MediaItem.objects.filter(status=MediaItem.PITCHED).count(),
-        'reader': request.whirly_reader,
+        'reader': request.whirly_reader, 'in_app': app.here(request), 'app_url': app.address(),
     }, status=400 if error else 200)
+
+
+LINK = re.compile(r'https?://\S')
 
 
 @private
@@ -1376,6 +1389,9 @@ def intake(request, pk):
         'proposals': list(enumerate(item.proposals or [])),
         'tags': Tag.objects.all(), 'types': Show.TYPES,
         'waiting': item.state == Intake.ASKED,
+        # A link read in private wasn't opened: one press has the emergent open it, in public.
+        'openable': not item.public and bool(LINK.search(item.text)) and len(item.text) <= intakes.MAX_PUBLIC,
+        'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),
         'reader': request.whirly_reader,
     }, status=400 if error else 200)
 

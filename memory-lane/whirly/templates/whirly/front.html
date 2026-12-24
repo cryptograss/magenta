@@ -1,5 +1,8 @@
 {% extends "whirly/_base.html" %}
 {% block title %}Whirly{% endblock %}
+{% block head %}{% if in_app %}<link rel="manifest" href="{% url 'whirly:app_manifest' %}">
+<meta name="theme-color" content="#b8106b">
+<link rel="apple-touch-icon" href="{% url 'whirly:app_icon' 180 %}">{% endif %}{% endblock %}
 {% block style %}
   .magic textarea { min-height: 7.5em; font-size: 14px; }
   .magic .foot { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 8px; }
@@ -44,6 +47,7 @@
   .next .place { font-weight: 600; }
 {% endblock %}
 {% block main %}
+{% if in_app %}{% include "whirly/_app.html" %}{% endif %}
 <form class="box magic" method="post" enctype="multipart/form-data">{% csrf_token %}
   <label for="pasted" style="margin-top:0; font-size:13px; color:var(--ink); font-weight:600">Paste anything: a signature, notes from a call, a festival's page, a venue's website</label>
   <textarea id="pasted" name="pasted" placeholder="Jo Sample, talent buyer at the Sample Room · jo@example.org&#10;or  https://samplefest.example/apply">{{ pasted }}</textarea>
@@ -58,7 +62,7 @@
     <span class="says" id="says-private"{% if public %} hidden{% endif %}>{% if can_read %}Private: a small model reads it from Whirly's own server. It stays out of the Moods and the record, and it can't open a link: paste the words themselves.{% else %}Private, and no model key yet: only the plain parts are read (an email, a phone number, a website, Instagram, the first line as a name).{% endif %}</span>
     <span class="says" id="says-public"{% if not public %} hidden{% endif %}>Public: {{ reader_name }} reads it in #{{ reader_mood }}, on the record, and can open the websites it names. For what anyone may know: a venue's site, a festival's lineup. Not for what someone told us privately.</span>
   </div>
-  <p class="muted" style="font-size:12px; margin:8px 0 0">Either way nothing is saved from it until you look each thing over and save it: contacts, and gigs worth wanting.</p>
+  <p class="muted" style="font-size:12px; margin:8px 0 0">Either way nothing is saved from it until you look each thing over and save it: contacts, and gigs worth wanting.{% if app_url and not in_app %} <a href="{{ app_url }}">📲 Whirly is an app too</a>: its own icon on your phone, and in Android's share sheet.{% endif %}</p>
 </form>
 <script>
 (function () {

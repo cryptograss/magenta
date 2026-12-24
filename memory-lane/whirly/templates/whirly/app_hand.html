@@ -1,0 +1,11 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Signing in{% endblock %}
+{% block header %}<a class="brand" href="{% url 'whirly:front' %}">🌀 Whirly</a>{% endblock %}
+{% block main %}
+<form method="post" action="{{ to }}" id="hand">
+  <input type="hidden" name="word" value="{{ word }}"><input type="hidden" name="next" value="{{ next }}">
+  <p class="lede">Signing you in to Whirly's app…</p>
+  <button type="submit">Go on</button>
+</form>
+<script>document.getElementById('hand').submit();</script>
+{% endblock %}
