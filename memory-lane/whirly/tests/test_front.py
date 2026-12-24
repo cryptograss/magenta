@@ -87,7 +87,7 @@ class FrontPageTest(Base):
 class PrivateReadingTest(Base):
 
     def read(self):
-        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'sample-key'}), model(FOUND):
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'sample-key'}), model(FOUND):
             return self.client.post('/whirly/', {'pasted': PASTED, 'how': 'private'}, follow=True)
 
     def test_a_contact_and_a_wanted_gig_are_proposed_and_nothing_is_saved(self):
@@ -157,7 +157,7 @@ class JottedLineTest(Base):
         return self.client.post('/whirly/', {'pasted': text, 'how': 'private'}, follow=True).content.decode()
 
     def test_without_a_key(self):
-        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': ''}):
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': ''}):
             page = self.paste()
         self.check(Intake.objects.get())
         self.assertIn('Whirly has no model key', page)
@@ -169,13 +169,13 @@ class JottedLineTest(Base):
             401, request=httpx2.Request('POST', 'https://api.example')))
         client = mock.Mock()
         client.messages.create.side_effect = refused
-        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'k'}), mock.patch('whirly.reading._client', return_value=client):
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'k'}), mock.patch('whirly.reading._client', return_value=client):
             page = self.paste()
         self.check(Intake.objects.get())
         self.assertIn('HTTP 401', page)
 
     def test_when_the_model_finds_nothing(self):
-        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'k'}), model({'contacts': [], 'shows': []}):
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'k'}), model({'contacts': [], 'shows': []}):
             self.paste()
             self.check(Intake.objects.get())
             Intake.objects.all().delete()
