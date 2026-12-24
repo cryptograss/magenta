@@ -17,7 +17,7 @@
 <p class="muted"><a href="{% url 'whirly:front' %}">← Whirly</a></p>
 <h1>What was read <span class="pill">{% if item.public %}public{% else %}private{% endif %}</span></h1>
 <p class="lede">Pasted by {{ item.by|default:"someone" }}, {{ item.created_at|date:"j M Y, H:i" }}.
-  {% if item.state == 'read' %}Read {% if item.how == 'model' %}by the small model{% else %}plainly: an email, a phone number, a website and the first line as a name{% endif %}.
+  {% if item.state == 'read' %}Read {% if item.how == 'model' %}by the small model{% else %}plainly, without the model{% endif %}.
   {% elif item.state == 'asked' %}{{ item.how }} is reading it in <a href="/moods/{{ item.mood }}">#{{ item.mood }}</a>. This page looks again every 15 seconds.
   {% elif item.state == 'answered' %}Read by {{ item.how }} in <a href="/moods/{{ item.mood }}{% if item.line %}#m-{{ item.line }}{% endif %}">#{{ item.mood }}</a>, {{ item.answered_at|date:"j M, H:i" }}.
   {% else %}<span class="err">It wasn't read in public: {{ item.note }}.</span> What you pasted is kept below; paste it again once that's put right, or read it in private.{% endif %}</p>
