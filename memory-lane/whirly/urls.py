@@ -1,11 +1,18 @@
 from django.urls import path
 
-from . import views
+from . import app, views
 
 app_name = 'whirly'
 
 urlpatterns = [
     path('', views.front, name='front'),
+    # Its app, on its own hostname (app.py).
+    path('manifest.webmanifest', app.manifest, name='app_manifest'),
+    path('sw.js', app.worker, name='app_worker'),
+    path('icon-<int:size>.png', app.icon, name='app_icon'),
+    path('share/', app.share, name='app_share'),
+    path('app/hand/', app.hand, name='app_hand'),
+    path('app/enter/', app.enter, name='app_enter'),
     path('read/<int:pk>/', views.intake, name='intake'),
     path('settings/', views.settings_page, name='settings'),
     path('calendar/', views.calendar, name='calendar'),

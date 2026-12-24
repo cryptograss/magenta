@@ -23,6 +23,10 @@
   {% else %}<span class="err">It wasn't read in public: {{ item.note }}.</span> What you pasted is kept below; paste it again once that's put right, or read it in private.{% endif %}</p>
 
 <details class="box" style="max-width:860px"{% if not proposals %} open{% endif %}><summary>What was pasted</summary><div class="pasted">{{ item.text }}</div></details>
+{% if openable %}<form class="foot" method="post" action="{% url 'whirly:front' %}">{% csrf_token %}
+  <input type="hidden" name="how" value="public"><input type="hidden" name="pasted" value="{{ item.text }}">
+  <button type="submit" class="quiet">Have {{ reader_name }} open the link</button>
+  <span class="muted" style="font-size:12.5px">in public: all of what was pasted goes on the record, in #{{ reader_mood }}</span></form>{% endif %}
 {% if item.note and item.state == 'answered' %}<div class="note"><span class="muted">{{ item.how }} says:</span> {{ item.note }}</div>
 {% elif item.note and item.state == 'read' %}<p class="err">{{ item.note }}</p>{% endif %}
 

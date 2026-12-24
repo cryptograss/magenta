@@ -1,0 +1,65 @@
+{# Whirly's app (whirly/app.py), on its own hostname: what's been shared to it, sent to be read in private and let go of only once Whirly has it; and Install, where the browser offers it. The box's own form, on the same page, lends its CSRF token. #}
+<div class="box" id="shared" role="status" hidden style="margin-bottom:12px"><span class="what"></span>
+  <button type="button" class="quiet" hidden>Try again</button></div>
+<p id="install" hidden style="margin:0 0 12px"><button type="button">📲 Install Whirly</button></p>
+<script>
+(() => {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/whirly/sw.js', { scope: '/whirly/' }).catch(() => {});
+  const install = document.getElementById('install');
+  let offer = null;
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; install.hidden = false; });
+  addEventListener('appinstalled', () => { install.hidden = true; });
+  install.querySelector('button').addEventListener('click', () => { install.hidden = true; if (offer) offer.prompt(); offer = null; });
+
+  const box = document.getElementById('shared'), what = box.querySelector('.what'), again = box.querySelector('button');
+  const say = (words, retry) => { box.hidden = !words; what.textContent = words; again.hidden = !retry; };
+  if (new URLSearchParams(location.search).get('shared') === 'lost') say("That share didn't come through. Share it again, or paste it below.");
+  history.replaceState(null, '', location.pathname);
+  function things(mode, ask) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open('whirly-shared', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('things', { keyPath: 'id' });
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('things', mode), asked = ask(tx.objectStore('things'));
+        tx.oncomplete = () => { open.result.close(); resolve(asked.result); };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  }
+  async function send() {
+    const waiting = (await things('readonly', s => s.getAll())).sort((a, b) => a.at - b.at);
+    if (!waiting.length) return;
+    let last = '', wrong = '';
+    for (const [n, t] of waiting.entries()) {
+      say(`Reading what you shared${waiting.length > 1 ? ` (${n + 1} of ${waiting.length})` : ''}…`);
+      const body = new FormData();
+      body.append('csrfmiddlewaretoken', document.querySelector('form.magic [name=csrfmiddlewaretoken]').value);
+      body.append('how', 'private');
+      body.append('shared', t.id);
+      body.append('pasted', t.text);
+      if (t.file) body.append('card', t.file, t.file.name || 'photo.jpg');
+      let r;
+      try { r = await fetch('/whirly/', { method: 'POST', body }); }
+      catch (e) { say("What you shared is kept on this phone: there's no connection. It goes when there is one.", true); return; }
+      if (r.status === 403) { location.href = '/whirly/'; return; }  // signed out: in again, and it goes then
+      if (r.status === 400) {  // it can't be read, now or later: say why, and leave its words in the box
+        wrong = new DOMParser().parseFromString(await r.text(), 'text/html').querySelector('form.magic .err')?.textContent || "It couldn't be read.";
+        const pasted = document.getElementById('pasted');
+        if (t.text) pasted.value = [pasted.value, t.text].filter(Boolean).join('\n\n');
+      } else if (r.ok && /\/whirly\/read\/\d+\/$/.test(new URL(r.url).pathname)) last = r.url;
+      else { say(`What you shared is kept on this phone: Whirly answered ${r.status}.`, true); return; }
+      await things('readwrite', s => s.delete(t.id));
+    }
+    if (wrong) say(wrong);
+    else if (waiting.length === 1) location.href = last;
+    else location.reload();  // each is under "Waiting for you"
+  }
+  // One window at a time sends them, so nothing goes twice.
+  const go = () => navigator.locks.request('whirly-shared', { ifAvailable: true }, lock => lock && send())
+    .catch(() => say('What you shared is kept on this phone, but could not be sent.', true));
+  again.addEventListener('click', go);
+  addEventListener('online', go);
+  addEventListener('pageshow', go);
+})();
+</script>

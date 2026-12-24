@@ -62,6 +62,7 @@ MIDDLEWARE = [
     # of JSON uncompressed. (Django's GZip pads against BREACH.)
     'django.middleware.gzip.GZipMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whirly.app.OwnHost',  # at Whirly's own hostname, only Whirly
     'conversations.middleware.BannerMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -276,6 +277,10 @@ DELIVERY_KID_URL = os.getenv('DELIVERY_KID_URL', '')
 # setting, read from the environment; MAGENTA_URL is the same, by the name some services use.
 MAGENTA_PUBLIC_URL = os.getenv('MAGENTA_PUBLIC_URL', 'https://magenta.pickipedia.xyz').rstrip('/')
 MAGENTA_URL = MAGENTA_PUBLIC_URL
+# Whirly's own hostname, where it's an app of its own (whirly/app.py). Unset: no app.
+WHIRLY_APP_HOST = os.getenv('WHIRLY_APP_HOST', '').strip().lower()
+if WHIRLY_APP_HOST:
+    ALLOWED_HOSTS.append(WHIRLY_APP_HOST)
 # Whose faces are in a picture (conversations/services/faces.py): the faces service on hunter
 # (memory-lane faces/), and its key, faces_api_key in the vault. Unset: no "Who's in it?".
 FACES_URL = os.getenv('FACES_URL', '')
