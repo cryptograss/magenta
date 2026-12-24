@@ -1,8 +1,5 @@
 {% extends "whirly/_base.html" %}
 {% block title %}Whirly{% endblock %}
-{% block head %}{% if in_app %}<link rel="manifest" href="{% url 'whirly:app_manifest' %}">
-<meta name="theme-color" content="#b8106b">
-<link rel="apple-touch-icon" href="{% url 'whirly:app_icon' 180 %}">{% endif %}{% endblock %}
 {% block style %}
   .magic textarea { min-height: 7.5em; font-size: 14px; }
   .magic .foot { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 8px; }
@@ -14,6 +11,12 @@
   .rocker label { margin: 0; padding: 4px 14px; font-size: 13px; color: var(--muted); cursor: pointer; }
   .rocker input:checked + label { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .rocker input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* At magenta, on a phone: the way to Whirly's own address, the only one it installs from. */
+  .getapp { display: none; margin: 0 0 12px; }
+  @media (pointer: coarse) { .getapp { display: block; } }
+  .getapp a { display: block; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 8px;
+              background: var(--accent-soft); color: var(--accent); font-weight: 600; text-decoration: none; }
+  .getapp small { display: block; font-weight: 400; color: var(--muted); }
   .err { color: var(--err); font-weight: 600; }
   .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 6px 20px; margin-top: 6px; }
   @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
@@ -47,7 +50,8 @@
   .next .place { font-weight: 600; }
 {% endblock %}
 {% block main %}
-{% if in_app %}{% include "whirly/_app.html" %}{% endif %}
+{% if in_app %}{% include "whirly/_app.html" %}{% elif app_url %}<p class="getapp"><a href="{{ app_url }}">📲 Install Whirly
+  <small>It installs from its own address. Here, your phone says it's already installed: that's magenta.</small></a></p>{% endif %}
 <form class="box magic" method="post" enctype="multipart/form-data">{% csrf_token %}
   <label for="pasted" style="margin-top:0; font-size:13px; color:var(--ink); font-weight:600">Paste anything: a signature, notes from a call, a festival's page, a venue's website</label>
   <textarea id="pasted" name="pasted" placeholder="Jo Sample, talent buyer at the Sample Room · jo@example.org&#10;or  https://samplefest.example/apply">{{ pasted }}</textarea>

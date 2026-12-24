@@ -2,14 +2,25 @@
 <div class="box" id="shared" role="status" hidden style="margin-bottom:12px"><span class="what"></span>
   <button type="button" class="quiet" hidden>Try again</button></div>
 <p id="install" hidden style="margin:0 0 12px"><button type="button">📲 Install Whirly</button></p>
+<p id="installHow" class="muted" hidden style="margin:0 0 12px; font-size:13px"></p>
 <script>
 (() => {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/whirly/sw.js', { scope: '/whirly/' }).catch(() => {});
   const install = document.getElementById('install');
+  const how = document.getElementById('installHow');
   let offer = null;
-  addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; install.hidden = false; });
-  addEventListener('appinstalled', () => { install.hidden = true; });
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; install.hidden = false; how.hidden = true; });
+  addEventListener('appinstalled', () => { install.hidden = how.hidden = true; });
   install.querySelector('button').addEventListener('click', () => { install.hidden = true; if (offer) offer.prompt(); offer = null; });
+  // A phone's browser that hasn't offered: where its menu keeps it. Not in the app itself.
+  const inApp = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  if (!inApp && matchMedia('(pointer: coarse)').matches) setTimeout(() => {
+    if (offer || !install.hidden) return;
+    how.textContent = iPhone ? 'To install Whirly: Share, then “Add to Home Screen”.'
+      : 'To install Whirly: ⋮ (the menu), then “Install” or “Add to Home screen”. If the menu says “Open in Chrome”, tap that first.';
+    how.hidden = false;
+  }, 3000);
 
   const box = document.getElementById('shared'), what = box.querySelector('.what'), again = box.querySelector('button');
   const say = (words, retry) => { box.hidden = !words; what.textContent = words; again.hidden = !retry; };

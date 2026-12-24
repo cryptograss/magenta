@@ -71,7 +71,8 @@ class OwnHost:
         self.get_response = get_response
 
     def __call__(self, request):
-        if here(request) and not request.path.startswith(('/whirly/', '/static/')):
+        request.whirly_app = here(request)       # _base.html: every page there carries the app's manifest
+        if request.whirly_app and not request.path.startswith(('/whirly/', '/static/')):
             if request.method not in ('GET', 'HEAD'):
                 return HttpResponse('Only Whirly is here.', status=404, content_type='text/plain')
             return redirect('/whirly/' if request.path == '/' else at_magenta(request.get_full_path()))
@@ -110,7 +111,7 @@ def hand(request):
         return redirect('whirly:front')
     device = mood_auth.device_for(request)
     if reader_of(request) is None:
-        return render(request, 'whirly/closed.html', {'signed_in': device is not None}, status=403)
+        return render(request, 'whirly/closed.html', {'signed_in': device is not None, 'app_url': address()}, status=403)
     response = render(request, 'whirly/app_hand.html', {
         'to': address(reverse('whirly:app_enter')), 'next': _next(request.GET.get('next')),
         'word': signing.dumps({'device': str(device.pk), 'state': state}, salt=SALT)})
