@@ -8267,7 +8267,7 @@
     if (catalogs[agent] === undefined) {
       catalogs[agent] = 'loading';
       fetch(`/api/emergents/${encodeURIComponent(agent)}/models/`).then(r => r.ok ? r.json() : null).catch(() => null)
-        .then(c => { catalogs[agent] = c; if (c) { agentsShown = ''; poll(false); } });
+        .then(c => { catalogs[agent] = c; if (c) { agentsShown = ''; renderAgents(agentsNow); } });
     }
     return catalogs[agent] === 'loading' ? null : catalogs[agent];
   }
@@ -8533,7 +8533,7 @@
     if (select.dataset.role === 'vendor' && select.value) {
       vendorPicked[select.dataset.agent] = select.value;
       agentsShown = '';
-      poll(false);
+      renderAgents(agentsNow);  // its models are in hand (catalogFor): drawn now, not when a poll gets back
       return;
     }
     if (select.dataset.role === 'vendor' || select.dataset.knob === 'model') delete vendorPicked[select.dataset.agent];
