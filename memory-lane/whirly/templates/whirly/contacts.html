@@ -41,26 +41,27 @@
   </form>
 </div>
 
+{% include "whirly/_places.html" %}
+
 <div class="chips"><a href="?"{% if not tag %} aria-current="page"{% endif %}>everyone</a>
   {% for t in tags %}<a href="?tag={{ t.name }}"{% if tag == t.name %} aria-current="page"{% endif %}>{{ t.name }} <span class="muted">{{ t.n }}</span></a>{% endfor %}</div>
 <p><input type="search" id="find" placeholder="Find a name, a station, a venue, a scene, a town…"></p>
 <div class="table box"><table>
-  <thead><tr><th>Name</th><th>Tags</th><th>Role</th><th>Email</th><th>Phone</th><th>Instagram</th><th>Venues</th><th>Scenes</th><th>Notes</th></tr></thead>
+  <thead><tr><th>Name</th><th>Tags</th><th>Email</th><th>Phone</th><th>Instagram</th><th>Works at</th><th>Scenes</th><th>Notes</th></tr></thead>
   <tbody>
   {% for c in contacts %}
     <tr>
-      <td><a href="{% url 'whirly:contact' c.pk %}">{{ c.name }}</a>{% if c.organization %}<br><span class="muted">{{ c.organization }}</span>{% endif %}</td>
+      <td><a href="{% url 'whirly:contact' c.pk %}">{{ c.name }}</a></td>
       <td>{% for t in c.tags.all %}<span class="t">{{ t.name }}</span>{% endfor %}</td>
-      <td>{{ c.role }}</td>
       <td>{% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% endif %}</td>
       <td>{% if c.phone %}<a href="tel:{{ c.phone }}">{{ c.phone }}</a>{% endif %}</td>
       <td>{% if c.instagram %}<a href="{{ c.instagram_url }}" rel="noopener noreferrer">@{{ c.instagram }}</a>{% endif %}</td>
-      <td>{% for v in c.venues.all %}{{ v }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td>
+      <td>{% for v in c.venues.all %}{% if v.wiki_url %}<a href="{{ v.wiki_url }}">{{ v }}</a>{% else %}{{ v }}{% endif %}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td>
       <td>{% for s in c.scenes.all %}{{ s.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
       <td class="notes">{{ c.notes|truncatechars:240 }}</td>
     </tr>
   {% empty %}
-    <tr><td colspan="9" class="muted">None{% if tag %} tagged {{ tag }}{% endif %} yet. <a href="{% url 'whirly:import' %}">Import a sheet</a>.</td></tr>
+    <tr><td colspan="8" class="muted">None{% if tag %} tagged {{ tag }}{% endif %} yet. <a href="{% url 'whirly:import' %}">Import a sheet</a>.</td></tr>
   {% endfor %}
   </tbody>
 </table></div>

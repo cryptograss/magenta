@@ -74,8 +74,9 @@ class Scene(models.Model):
 
 
 class Venue(models.Model):
-    """A room, a festival or an event. What it is (its town, its website, where it is) lives on its
-    PickiPedia page, from Template:Venue; here, only which page, which scene, and what we think of it."""
+    """A room, a festival or an event; and, since a contact is from one, a station, a podcast or a paper. What it is
+    (its town, its website, where it is) lives on its PickiPedia page; here, only which page, which scene, and what
+    we think of it."""
 
     name = models.CharField(max_length=200)
     wiki_title = models.CharField(max_length=255, blank=True,
@@ -102,7 +103,17 @@ class Venue(models.Model):
     def where(self):
         """Its town and state, from its PickiPedia page; '' without one."""
         from . import wiki
-        return wiki.where(self.wiki_title, 'venue')
+        return wiki.where(self.wiki_title, wiki.PLACES)
+
+    @property
+    def page(self):
+        """What its PickiPedia page says (whirly/wiki.py), also when the page was made after we named the place."""
+        from . import wiki
+        return wiki.page(self.wiki_title, wiki.PLACES) if self.wiki_title else wiki.find(self.name, wiki.PLACES)
+
+    @property
+    def page_url(self):
+        return self.wiki_url or wiki_url((self.page or {}).get('title'))
 
     @property
     def new_page_url(self):
@@ -112,11 +123,17 @@ class Venue(models.Model):
     @classmethod
     def named(cls, name, scene=None):
         """The venue of that name (in that scene, if one is given), made if new, and linked to its
-        PickiPedia page if one has that title. A venue known with no scene takes the scene given."""
+        PickiPedia page if one has that title. A venue known with no scene takes the scene given, or else the one its
+        page names, if that's a scene of ours."""
         from . import wiki
         name = (name or '').strip()[:200]
         if not name:
             return None, False
+        found = wiki.find(name, wiki.PLACES)
+        if found and not cls.objects.filter(name__iexact=name).exists():
+            name = found['title'][:200]                       # 'Ale and the Witch' is the page's 'The Ale and The Witch'
+        if found and not scene and found.get('scene'):
+            scene = Scene.objects.filter(models.Q(name__iexact=found['scene']) | models.Q(wiki_title__iexact=found['scene'])).first()
         same = cls.objects.filter(name__iexact=name)
         venue = (same.filter(scene=scene).first() or same.filter(scene__isnull=True).first()) if scene else same.first()
         made = venue is None
@@ -125,11 +142,9 @@ class Venue(models.Model):
         elif scene and not venue.scene:
             venue.scene = scene
             venue.save(update_fields=['scene', 'updated_at'])
-        if not venue.wiki_title:
-            found = wiki.page(name, 'venue')
-            if found:
-                venue.wiki_title = found['title']
-                venue.save(update_fields=['wiki_title', 'updated_at'])
+        if found and not venue.wiki_title:
+            venue.wiki_title = found['title']
+            venue.save(update_fields=['wiki_title', 'updated_at'])
         return venue, made
 
 
@@ -158,11 +173,11 @@ class Tag(models.Model):
 
 
 class Contact(models.Model):
-    """Someone we work with: a talent buyer, a radio DJ, a podcast host, a writer. Their tags say which. Private."""
+    """Someone we work with: a talent buyer, a radio DJ, a podcast host, a writer. Their tags say which; `venues` is
+    every place they book, play records for or write for, each a reference to its PickiPedia page where it has one
+    (Justin, 24 Dec 2026: a role field and a typed-in station or venue said the same things twice). Private."""
 
     name = models.CharField(max_length=200)
-    role = models.CharField(max_length=100, blank=True, help_text='Talent buyer, owner, promoter...')
-    organization = models.CharField(max_length=200, blank=True)
     email = models.EmailField(blank=True)
     phone = models.CharField(max_length=50, blank=True)
     venues = models.ManyToManyField(Venue, blank=True, related_name='contacts')
@@ -180,12 +195,22 @@ class Contact(models.Model):
         ordering = ['name']
 
     def __str__(self):
-        return f'{self.name}, {self.organization}' if self.organization else self.name
+        return f'{self.name}, {self.at}' if self.at else self.name
+
+    @classmethod
+    def listed(cls):
+        """Everyone by name, their places fetched with them: for a list to pick from."""
+        return cls.objects.prefetch_related('venues').order_by('name')
 
     @property
-    def venue_names(self):
-        """The venues, as the form shows them: comma-separated."""
-        return ', '.join(v.name for v in self.venues.all())
+    def places(self):
+        """The names of where they work, one for each box of the form."""
+        return [v.name for v in self.venues.all()] if self.pk else []
+
+    @property
+    def at(self):
+        """The same, in words: 'Sample Hall, WSMP'."""
+        return ', '.join(self.places)
 
     @property
     def scene_names(self):
@@ -694,7 +719,7 @@ class MediaItem(models.Model):
 
     @property
     def label(self):
-        who = self.outlet or (self.contact.organization if self.contact and self.contact.organization else '') \
+        who = self.outlet or (self.contact.at if self.contact else '') \
             or (self.contact.name if self.contact else '') or 'somewhere'
         return f'{who}: {self.title}' if self.title else who
 

@@ -9,7 +9,7 @@ from conversations.models import ThinkingEntity
 from conversations.services import mood_auth
 from whirly import calendar as cal
 from whirly import reading
-from whirly.models import Contact, MediaItem, PressRelease, Tag, instagram_handle
+from whirly.models import Contact, MediaItem, PressRelease, Tag, Venue, instagram_handle
 from whirly.tests import DATABASES
 
 PASTED = """Jo Sample
@@ -41,7 +41,7 @@ class ContactsTest(TestCase):
         self.assertEqual(set(Tag.objects.values_list('name', flat=True)) >= {'talent-buyer', 'radio-dj', 'podcast-host'}, True)
 
     def test_add_with_tags_and_a_new_one(self):
-        r = self.client.post('/whirly/contacts/', {'form': 'add', 'name': 'Jo Sample', 'organization': 'WSMP',
+        r = self.client.post('/whirly/contacts/', {'form': 'add', 'name': 'Jo Sample', 'place': 'WSMP',
                                                    'email': 'jo@example.org', 'website': 'wsmp.example.org',
                                                    'tags': ['radio-dj'], 'new_tags': 'Bluegrass Radio, '})
         jo = Contact.objects.get()
@@ -60,18 +60,18 @@ class ContactsTest(TestCase):
         from whirly.models import Scene, Venue
         with places():
             self.client.post('/whirly/contacts/', {'form': 'add', 'name': 'Dee Sample', 'tags': ['talent-buyer'],
-                                                   'venue_names': "Dee's Country Cocktail Lounge, dee's country cocktail lounge",
+                                                   'place': ["Dee's Country Cocktail Lounge", "dee's country cocktail lounge", ''],
                                                    'scene_names': 'Nashville'})
             dee = Contact.objects.get()
-            self.assertEqual(dee.venue_names, "Dee's Country Cocktail Lounge")
+            self.assertEqual(dee.places, ["Dee's Country Cocktail Lounge"])
             self.assertEqual(dee.scene_names, 'Nashville')
             self.assertEqual(Venue.objects.get().scene, Scene.objects.get(name='Nashville'))
             page = self.client.get(f'/whirly/contacts/{dee.pk}/').content.decode()
             self.assertIn('value="Dee&#x27;s Country Cocktail Lounge"', page)
             # edit: emptied, they're gone; a form without the fields leaves them be
             self.client.post(f'/whirly/contacts/{dee.pk}/', {'form': 'details', 'name': 'Dee Sample',
-                                                              'venue_names': '', 'scene_names': ''})
-            self.assertEqual((dee.venue_names, dee.scene_names), ('', ''))
+                                                              'place': '', 'scene_names': ''})
+            self.assertEqual((dee.places, dee.scene_names), ([], ''))
 
     def test_bad_email_refused_and_kept_in_the_form(self):
         r = self.client.post('/whirly/contacts/', {'form': 'add', 'name': 'Jo Sample', 'email': 'not an email',
@@ -99,7 +99,7 @@ class ContactsTest(TestCase):
         self.assertEqual((found[0]['kind'], found[0]['name'], how), ('contact', 'Jo Sample', 'plain'))
 
     def test_read_by_the_model(self):
-        found = {'contacts': [{'name': 'Jo Sample', 'role': 'DJ', 'organization': 'WSMP 88.1 FM',
+        found = {'contacts': [{'name': 'Jo Sample', 'places': ['WSMP 88.1 FM'],
                                'email': 'jo@example.org', 'phone': '(555) 010-0199', 'website': 'wsmp.example.org/sunday',
                                'tags': ['radio-dj', 'admin'], 'notes': 'Sunday Sample Hour', 'extra': 'ignored'}],
                  'shows': []}
@@ -118,10 +118,11 @@ class ContactsTest(TestCase):
         schema = sent['output_config']['format']['schema']
         self.assertEqual(schema['properties']['contacts']['items']['required'], reading.FIELDS)
         self.assertEqual(schema['properties']['shows']['items']['required'], reading.SHOW_FIELDS)
+        self.assertEqual(schema['properties']['places']['items']['required'], reading.PLACE_FIELDS)
         page = r.content.decode()
         self.assertIn('by the small model', page)
         self.assertIn('value="radio-dj" checked', page)
-        self.assertNotIn('admin', page.split('id="p-0"')[1].split('</form>')[0])   # only known tags
+        self.assertIn('name="p0-new_tags" value="admin"', page)                    # one we don't have, for a person to see
         self.assertIn('value="https://wsmp.example.org/sunday"', page)
         self.assertFalse(Contact.objects.exists())
 
@@ -195,9 +196,11 @@ class MediaTest(TestCase):
         _, token = mood_auth.enrol_device(justin, 'laptop', tier='key')
         self.client = Client()
         self.client.cookies[mood_auth.COOKIE] = token
-        self.jo = Contact.objects.create(name='Jo Sample', organization='WSMP')
+        self.jo = Contact.objects.create(name='Jo Sample')
+        self.jo.venues.add(Venue.objects.create(name='WSMP'))
         self.jo.tags.add(Tag.objects.get(name='radio-dj'))
-        self.al = Contact.objects.create(name='Al Sample', organization='The Sample Pod')
+        self.al = Contact.objects.create(name='Al Sample')
+        self.al.venues.add(Venue.objects.create(name='The Sample Pod'))
         self.al.tags.add(Tag.objects.get(name='podcast-host'))
 
     def test_add_and_board(self):

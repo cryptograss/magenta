@@ -13,7 +13,7 @@
 {% block main %}
 <p class="muted"><a href="{% url 'whirly:contacts' %}">← Contacts</a></p>
 <h1>{{ person.name }} {% for t in person.tags.all %}<span class="t">{{ t.name }}</span> {% endfor %}</h1>
-<p class="lede">{% if person.role %}{{ person.role }}{% endif %}{% if person.role and person.organization %}, {% endif %}{{ person.organization }}
+<p class="lede">{% for v in places %}{% if not forloop.first %}, {% endif %}{% if v.page_url %}<a href="{{ v.page_url }}">{{ v.name }}</a>{% else %}{{ v.name }}{% endif %}{% if v.where %} ({{ v.where }}){% endif %}{% endfor %}
   {% if person.email %} · <a href="mailto:{{ person.email }}">{{ person.email }}</a>{% endif %}
   {% if person.phone %} · <a href="tel:{{ person.phone }}">{{ person.phone }}</a>{% endif %}
   {% if person.website %} · <a href="{{ person.website }}" rel="noopener noreferrer">{{ person.website }}</a>{% endif %}
@@ -46,4 +46,5 @@
       <input type="hidden" name="form" value="delete"><button type="submit" class="quiet">Forget this contact</button></form>
   </section>
 </div>
+{% include "whirly/_places.html" %}
 {% endblock %}
