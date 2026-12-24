@@ -2,11 +2,10 @@
 lineup announcement (Justin, #interfaces.other-web, 17 Dec 2026: "a small model will make a contact out of them";
 19 Dec: "really just anything - I want to easily be able to add wanted gigs, contacts, all that stuff").
 
-This is the private reading: a small model (Claude Haiku, from Anthropic's API) reads the text from Whirly's own
-server. Nothing is saved from here: what it read becomes proposals (models.Intake), each a filled-in form a person
+This is the private reading: a small model (Whirly's setting: Claude Sonnet unless it's changed, through OpenRouter) reads the text from Whirly's own server. Nothing is saved from here: what it read becomes proposals (models.Intake), each a filled-in form a person
 looks over and saves. Not an emergent: an emergent's turns go into the record, and what's pasted in private stays
 out of it (Justin and magent, #general, 17 Dec 2026). The public reading, by an emergent in a Mood, is
-whirly/intake.py; it answers in the same shape, cleaned by the same code. Without a key (WHIRLY_ANTHROPIC_KEY),
+whirly/intake.py; it answers in the same shape, cleaned by the same code. Without a key (WHIRLY_OPENROUTER_KEY),
 if the model fails, or if it finds nothing, the plain reading below does what it can: an email, a phone number, a
 website, a name, and a "show at" somewhere.
 """
@@ -18,12 +17,18 @@ import re
 from datetime import date
 
 import anthropic
+import requests
 
+from . import prefs
 from .models import instagram_handle
 
 logger = logging.getLogger(__name__)
 
-MODEL = os.getenv('WHIRLY_MODEL', 'claude-haiku-5-5')
+# OpenRouter (Justin, #interfaces.other-web, 24 Dec 2026: "Let's just use openrouter"), whose /v1/messages takes what
+# Anthropic's takes, so it's called with Anthropic's SDK. Only Anthropic's own servers may answer for Claude, and never one that
+# trains on what it's sent: what's pasted here is people's phone numbers. The model is a setting of Whirly's
+# (prefs, 'small_model'); another maker's may be served by whoever OpenRouter picks, that rule still holding.
+URL = 'https://openrouter.ai/api'
 MAX_CHARS = 20_000
 FIELDS = ['name', 'role', 'organization', 'email', 'phone', 'website', 'instagram', 'socials', 'tags',
           'how_we_know_them', 'notes']
@@ -59,7 +64,8 @@ SYSTEM = (
     "What's pasted is often one terse line jotted down after a talk, like 'Halloween show at Sample Hall. Contact is "
     "Jo Sample, 615-555-0100.' That is one show (venue 'Sample Hall', date_note 'Halloween') and one contact (Jo "
     "Sample, with the phone number, organization 'Sample Hall'). A name with a phone number or an email is always a "
-    "contact, and a show at a named place is always a show, however little else is said. "
+    "contact, and a show at a named place is always a show, however little else is said. One 'show at' is one "
+    "show, even when the place's name has an 'and' in it. "
     "Either list may be empty, but only when the text names nobody and nowhere. "
     "Never invent a detail the text doesn't give."
 )
@@ -85,11 +91,35 @@ SCHEMA = {
 
 
 def key():
-    return os.getenv('WHIRLY_ANTHROPIC_KEY', '')
+    return os.getenv('WHIRLY_OPENROUTER_KEY', '')
+
+
+def provider(model):
+    """Who may answer for this model, as OpenRouter takes it."""
+    return {'data_collection': 'deny', **({'only': ['anthropic']} if model.startswith('anthropic/') else {})}
+
+
+def unfit(model):
+    """Why this model can't read for Whirly, in words, or ''. As OpenRouter lists it: it has to be there, see
+    pictures (the card scan) and answer in a fixed shape. If the list can't be had, the model is taken as given."""
+    try:
+        r = requests.get(URL + '/v1/models', timeout=10)
+        r.raise_for_status()
+        listed = {m['id']: m for m in r.json()['data']}
+    except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+        logger.warning('whirly: OpenRouter\'s models: %s', e.__class__.__name__)
+        return ''
+    if model not in listed:
+        return f"OpenRouter has no model '{model}'. It's written as on openrouter.ai/models, like anthropic/claude-sonnet-5.6."
+    if 'image' not in (listed[model].get('architecture') or {}).get('input_modalities', []):
+        return f"{model} can't see pictures, so it couldn't read a card."
+    if 'structured_outputs' not in (listed[model].get('supported_parameters') or []):
+        return f"{model} can't be held to a fixed shape of answer, which the forms need."
+    return ''
 
 
 def _client():
-    return anthropic.Anthropic(api_key=key(), timeout=30.0, max_retries=1)
+    return anthropic.Anthropic(base_url=URL, auth_token=key(), timeout=30.0, max_retries=1)
 
 
 _WORD = r"[A-Z][\w'’-]*\.?"
@@ -268,13 +298,15 @@ def read_why(text, tags, photo=None):
         content = [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg',
                                                 'data': base64.b64encode(photo).decode()}},
                    {'type': 'text', 'text': CARD_WORDS + (('\n\nWhat the musician typed with it:\n' + text) if text.strip() else '')}]
+    model = prefs.get('small_model')
     try:
         response = _client().messages.create(
-            model=MODEL,
+            model=model,
             max_tokens=8000,
             system=SYSTEM.format(tags=', '.join(tags) or '(none)'),
             messages=[{'role': 'user', 'content': content}],
             output_config={'effort': 'low', 'format': {'type': 'json_schema', 'schema': SCHEMA}},
+            extra_body={'provider': provider(model)},
         )
         if response.stop_reason != 'end_turn':
             raise ValueError(f'stopped: {response.stop_reason}')
@@ -283,10 +315,10 @@ def read_why(text, tags, photo=None):
             raise ValueError('not an object')
     except anthropic.APIStatusError as e:
         logger.warning('whirly: reading with the model failed: HTTP %s', e.status_code)
-        return _plain_proposals(text), 'plain', f'Anthropic answered with an error, HTTP {e.status_code}'
+        return _plain_proposals(text), 'plain', f'OpenRouter answered with an error, HTTP {e.status_code}'
     except anthropic.APIConnectionError as e:
         logger.warning('whirly: reading with the model failed: %s', e.__class__.__name__)
-        return _plain_proposals(text), 'plain', "Anthropic couldn't be reached"
+        return _plain_proposals(text), 'plain', "OpenRouter couldn't be reached"
     except (StopIteration, ValueError) as e:
         logger.warning('whirly: the model\'s answer was no use: %s', e)
         return _plain_proposals(text), 'plain', "the model's answer couldn't be used"

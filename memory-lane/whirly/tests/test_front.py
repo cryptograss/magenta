@@ -87,7 +87,7 @@ class FrontPageTest(Base):
 class PrivateReadingTest(Base):
 
     def read(self):
-        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'sample-key'}), model(FOUND):
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'sample-key'}), model(FOUND):
             return self.client.post('/whirly/', {'pasted': PASTED, 'how': 'private'}, follow=True)
 
     def test_a_contact_and_a_wanted_gig_are_proposed_and_nothing_is_saved(self):
@@ -157,7 +157,7 @@ class JottedLineTest(Base):
         return self.client.post('/whirly/', {'pasted': text, 'how': 'private'}, follow=True).content.decode()
 
     def test_without_a_key(self):
-        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': ''}):
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': ''}):
             page = self.paste()
         self.check(Intake.objects.get())
         self.assertIn('Whirly has no model key', page)
@@ -169,13 +169,13 @@ class JottedLineTest(Base):
             401, request=httpx2.Request('POST', 'https://api.example')))
         client = mock.Mock()
         client.messages.create.side_effect = refused
-        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'k'}), mock.patch('whirly.reading._client', return_value=client):
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'k'}), mock.patch('whirly.reading._client', return_value=client):
             page = self.paste()
         self.check(Intake.objects.get())
         self.assertIn('HTTP 401', page)
 
     def test_when_the_model_finds_nothing(self):
-        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'k'}), model({'contacts': [], 'shows': []}):
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'k'}), model({'contacts': [], 'shows': []}):
             self.paste()
             self.check(Intake.objects.get())
             Intake.objects.all().delete()
@@ -299,6 +299,41 @@ class PublicReadingTest(Base):
         self.assertEqual((prefs.get('reader'), prefs.get('reader_model'), prefs.get('artists')), ('blu', 'haiku', 'The Sample Band'))
         self.assertEqual(prefs.get('reader_instructions'), 'Instructions:Whirly')     # left blank: as it is unset
         self.assertIn('value="haiku"', self.client.get('/whirly/settings/').content.decode())
+
+
+class SmallModelTest(Base):
+    """The model that reads in private is a setting (Justin, 24 Dec 2026)."""
+
+    def save(self, model, listed=None):
+        listed = listed or [
+            {'id': 'sample/sees', 'architecture': {'input_modalities': ['text', 'image']}, 'supported_parameters': ['structured_outputs']},
+            {'id': 'sample/blind', 'architecture': {'input_modalities': ['text']}, 'supported_parameters': ['structured_outputs']},
+            {'id': 'sample/loose', 'architecture': {'input_modalities': ['text', 'image']}, 'supported_parameters': []}]
+        ThinkingEntity.objects.get_or_create(name='magent', defaults={'is_biological_human': False})
+        with mock.patch('whirly.reading.requests.get', return_value=mock.Mock(json=lambda: {'data': listed})) as got:
+            return self.client.post('/whirly/settings/', {'small_model': model}), got
+
+    def test_set_and_used(self):
+        self.assertEqual(self.save('sample/sees')[0].status_code, 302)
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'k'}), model(FOUND) as client:
+            self.client.post('/whirly/', {'pasted': PASTED, 'how': 'private'})
+        sent = client.return_value.messages.create.call_args.kwargs
+        self.assertEqual((sent['model'], sent['extra_body']), ('sample/sees', {'provider': {'data_collection': 'deny'}}))
+        r, got = self.save('sample/sees')                             # unchanged: not looked up again
+        self.assertEqual((r.status_code, got.called), (302, False))
+        self.save('')
+        self.assertEqual(prefs.get('small_model'), 'anthropic/claude-sonnet-5.6')
+
+    def test_one_that_cant_do_it_is_refused(self):
+        for name, why in (('sample/none', 'has no model'), ('sample/blind', 'see pictures'), ('sample/loose', 'fixed shape')):
+            r, _ = self.save(name)
+            self.assertEqual(r.status_code, 400)
+            self.assertIn(why, r.content.decode())
+        self.assertEqual(prefs.get('small_model'), 'anthropic/claude-sonnet-5.6')
+
+    def test_openrouter_away(self):
+        with mock.patch('whirly.reading.requests.get', side_effect=reading.requests.ConnectionError):
+            self.assertEqual(reading.unfit('sample/new'), '')
 
 
 class ShowTest(Base):
