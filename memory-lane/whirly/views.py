@@ -1305,7 +1305,9 @@ def front(request):
                 device = mood_auth.device_for(request)
                 intakes.ask(item, request.whirly_reader, key_holder=getattr(device, 'tier', '') == 'key')
             else:
-                item.proposals, item.how = reading.read(pasted, list(Tag.objects.values_list('name', flat=True)))
+                item.proposals, item.how, why = reading.read_why(pasted, list(Tag.objects.values_list('name', flat=True)))
+                if why:
+                    item.note = f"The small model didn't read this: {why}. What's below was picked out without it."
                 item.save()
             return redirect('whirly:intake', pk=item.pk)
     today = cal.today()

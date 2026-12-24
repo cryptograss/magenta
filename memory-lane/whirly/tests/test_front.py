@@ -141,6 +141,58 @@ class PrivateReadingTest(Base):
         self.assertFalse(Intake.objects.exists())
 
 
+JOTTED = 'Sampleween show at St. Sample Hall and Listening Room. Contact is Jo Q. Sample, (615) 555-0100.'
+
+
+class JottedLineTest(Base):
+    """One line after a talk, which came back empty (Justin, 24 Dec 2026)."""
+
+    def check(self, item):
+        contact, show = item.proposals
+        self.assertEqual((contact['kind'], contact['name'], contact['phone']), ('contact', 'Jo Q. Sample', '(615) 555-0100'))
+        self.assertEqual((show['kind'], show['venue'], show['date_note']),
+                         ('show', 'St. Sample Hall and Listening Room', 'Sampleween'))
+
+    def paste(self, text=JOTTED):
+        return self.client.post('/whirly/', {'pasted': text, 'how': 'private'}, follow=True).content.decode()
+
+    def test_without_a_key(self):
+        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': ''}):
+            page = self.paste()
+        self.check(Intake.objects.get())
+        self.assertIn('Whirly has no model key', page)
+
+    def test_when_the_model_fails_it_says_so(self):
+        import anthropic
+        import httpx2
+        refused = anthropic.AuthenticationError('no', body=None, response=httpx2.Response(
+            401, request=httpx2.Request('POST', 'https://api.example')))
+        client = mock.Mock()
+        client.messages.create.side_effect = refused
+        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'k'}), mock.patch('whirly.reading._client', return_value=client):
+            page = self.paste()
+        self.check(Intake.objects.get())
+        self.assertIn('HTTP 401', page)
+
+    def test_when_the_model_finds_nothing(self):
+        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'k'}), model({'contacts': [], 'shows': []}):
+            self.paste()
+            self.check(Intake.objects.get())
+            Intake.objects.all().delete()
+            self.paste('Nothing much today')                      # and nothing is still nothing
+            self.assertEqual(Intake.objects.get().proposals, [])
+
+    def test_plain_lines(self):
+        for text, name, venue in [
+                ('Jo Sample\nSample Hall\n615-555-0100', 'Jo Sample', None),
+                ('Jo Sample 615-555-0100', 'Jo Sample', None),
+                ('Call Jo Sample at 615.555.0100 about the spring', 'Jo Sample', None),
+                ('jo@sample.example', '', None),
+                ('Gig at The Sample, ask for Jo Sample: jo@sample.example', 'Jo Sample', 'The Sample')]:
+            show = reading.plain_show(text)
+            self.assertEqual((reading.plainly(text)['name'], show and show['venue']), (name, venue), text)
+
+
 class PublicReadingTest(Base):
 
     def setUp(self):
