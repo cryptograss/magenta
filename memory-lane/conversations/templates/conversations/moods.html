@@ -2162,7 +2162,7 @@
       <label class="readall" id="readWorkingLabel" hidden title="Off: an emergent's turn is read as its answer, once it's done. On: also the lines it writes on the way, before each tool call, in the Mood you're reading. Off at first (Justin, #ops, 20 Dec 2026: overwhelming in voice mode)."><input type="checkbox" id="readWorking"> read emergents' lines on the way too</label>
       <label class="readall" id="readAllLabel" hidden title="Each new message read aloud as it arrives, in its speaker's voice, the narrator saying who speaks, when an emergent starts thinking, and when a server redeploys. Your own messages aren't read.">read aloud as they come <select id="readAll"><option value="off">off</option><option value="here">this Mood</option><option value="everywhere">every Mood</option></select></label>
       <button type="button" id="voiceModeOpen" data-tour="voice-mode" class="readall" hidden title="Voice mode: what's read and what's next, big, and big buttons -- for driving, biking, walking">🎧 voice mode</button>
-      <label class="readall" id="readSpeedLabel" hidden title="How fast things are read to you, in words a minute: emergents (and the narrator), and people (their messages and voice memos). Each voice is brought to it, whatever its own pace. Your browser's playback speed, so it costs nothing and changes at once.">words a minute: emergents <select id="readSpeed"></select> people <select id="readSpeedPeople"></select></label>
+      <label class="readall" id="readSpeedLabel" hidden title="How fast things are read to you, in words a minute: emergents (and the narrator), and people (their messages and voice memos). Each voice is brought to it, whatever its own pace, counted by syllables. Your browser's playback speed, so it costs nothing and changes at once.">words a minute: emergents <select id="readSpeed"></select> people <select id="readSpeedPeople"></select></label>
       <a href="/settings/#voices" id="voicesLink" hidden>voices</a>
       <a href="#" id="lookLink" hidden title="Your name written your way, BBS-style, and your icon's colour">your name</a>
       <a href="#" id="devicesLink" hidden>your devices</a>
@@ -3711,16 +3711,19 @@
     const src = audio.currentSrc || audio.src || '';
     const f = new URLSearchParams((src.split('#')[1] || ''));
     if (!f.has('words')) return null;  // a chime: it says no words (a clip fetched ahead is a blob: too, and does)
-    return { who: f.get('who') === 'agent' ? 'agent' : 'person', words: Number(f.get('words')) || 0 };
+    return { who: f.get('who') === 'agent' ? 'agent' : 'person', words: Number(f.get('words')) || 0, own: Number(f.get('own')) || 0 };
   }
   // Its own pace: a short clip -- the narrator's "Magent, with tools, says:" -- is mostly the quiet at its
   // ends, and measured it ran at 94 words a minute and was played at the cap, faster than what followed
   // (Justin, 23 Oct: "they were different speeds"). So a clip of a few words is taken at its kind's usual
   // pace; a longer one is measured with its ends' quiet left out, and believed only within a speaker's range.
+  // Its voice's own pace, when the server knows it (voice.own_pace), comes before either: one rate for the whole of
+  // a message. Measured clip by clip, one message's pieces were played at 0.81 to 1.35 times (Justin, 24 Dec).
   const SHORT_CLIP = 10, EDGE_QUIET = 0.35, PACE_RANGE = [110, 240];
   function paceOf(audio) {
     const says = clipSays(audio);
     if (!says) return null;
+    if (says.own) return says.own;
     if (says.words < SHORT_CLIP || !isFinite(audio.duration) || audio.duration < 2) return NATURAL[says.who];
     const measured = says.words / (Math.max(audio.duration - EDGE_QUIET, 1) / 60);
     return Math.min(PACE_RANGE[1], Math.max(PACE_RANGE[0], measured));
