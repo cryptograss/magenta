@@ -6841,8 +6841,9 @@
       if (it.kind !== 'quiet') closeBlock(container);  // a quiet dot closes it itself, once it has taken its steps
       if (it.kind === 'turn') {
         const waiting = sending.findIndex(el => el.dataset.pendingId === it.v.id);
-        if (waiting >= 0) sending.splice(waiting, 1);  // sent from here: the record's own now stands in its place
-        container.appendChild(turnEl(it.v, isNew));
+        const mine = waiting >= 0 ? sending.splice(waiting, 1)[0] : null;  // sent from here: the record's own now stands in its place
+        const own = container.appendChild(turnEl(it.v, isNew));
+        if (mine) carryEdit(mine, own, it.v.id);
         if (isNew && waiting < 0) announceTurn(it.v);
         container._askedAt = new Date(it.v.created_at).getTime() / 1000;
       }
@@ -8125,21 +8126,35 @@
   }
   // Edit: the message's words in a box where they were; Save (Enter, as Enter sends in the composer; Justin, 8 Nov)
   // or Cancel (Esc). `then`: what to do once it's saved or let go (↑ from the composer goes back there).
-  function editMessage(el, id, then) {
+  // `id` may be a promise of one: a message still on its way (say()), whose change waits for the server to have it.
+  // `was`: the box as it stood when the record's own copy took that one's place (carryEdit).
+  function editMessage(el, id, then, was) {
     const body = el.querySelector('.body');
     if (!body || body.querySelector('textarea')) return;
     const before = body.innerHTML;
     body.innerHTML = '<textarea class="editbox"></textarea><div class="editbar"><button type="button" class="editsave">Save</button> <button type="button" class="editcancel">Cancel</button></div>';
     const box = body.querySelector('textarea');
-    box.value = el._text || '';
+    box.value = was ? was.value : el._text || '';
     box.focus();
-    const done = () => { if (then) then(); };
+    if (was) box.setSelectionRange(was.from, was.to);
+    el._edit = { then, box };
+    const done = () => { el._edit = null; if (then) then(); };
     const cancel = () => { body.innerHTML = before; done(); };
     body.querySelector('.editcancel').addEventListener('click', cancel);
     const save = async () => {
       if (box.value.trim() === (el._text || '').trim()) { cancel(); return; }
-      try { toldChanged(await changeMessage(id, 'edit', { text: box.value })); await poll(false); done(); }
-      catch (err) { showError('edit: ' + err.message); }
+      if (box.readOnly) return;  // saved once already
+      const text = box.value;
+      box.readOnly = true;
+      try {
+        const known = await id;
+        if (!known) return;  // it never got there: these words went back to the composer (say())
+        toldChanged(await changeMessage(known, 'edit', { text }));
+        const here = document.getElementById('m-' + known);  // the record's own, if it took this one's place meanwhile
+        for (const drawn of [el, here]) if (drawn) { drawn._text = text; drawn._edit = null; }
+        await poll(false); done();
+        if (el.isConnected && body.contains(box)) body.innerHTML = `<p>${roughly(text.replace(/^↩ #m-\S+\n/, ''))}</p>`;  // not drawn again yet
+      } catch (err) { box.readOnly = false; showError('edit: ' + err.message); }
     };
     box.addEventListener('keydown', k => {
       if (k.key === 'Escape') { k.preventDefault(); cancel(); return; }
@@ -8154,6 +8169,12 @@
       k.preventDefault(); save();
     });
     body.querySelector('.editsave').addEventListener('click', save);
+  }
+  // One being edited while it was on its way, now drawn from the record: the same words, the same place in them.
+  function carryEdit(from, to, id) {
+    const edit = from && from._edit;
+    if (!edit || !to || edit.box.readOnly) return;
+    editMessage(to, id, edit.then, { value: edit.box.value, from: edit.box.selectionStart, to: edit.box.selectionEnd });
   }
   // ↑ in an empty composer: your newest message here that you may still edit, opened for editing (Justin, 8 Nov).
   function editLastMine() {
@@ -12456,7 +12477,50 @@
     const mine = id && document.getElementById('m-' + id);
     if (mine) mine.after(note); else if (turns) turns.appendChild(note);
   }
-  let sending = null;  // a send on its way: {stop, sent} (↑ stops it)
+  // What's been sent from here and isn't drawn from the record yet, oldest first: {from, el, held, id, ...}.
+  // At a keyboard a message is held HOLD_MS before it leaves, so ↑ can take it back and nobody ever has it
+  // (Justin, 25 Dec 2026: "ideally, never even send the wrong one to the server at all"). The next one sent, another
+  // Mood opened, or the page hidden or left lets it go at once. By voice or on a phone, where there's no ↑, no hold.
+  const HOLD_MS = 2000;
+  let onTheWay = [];
+  const lastOnTheWay = () => onTheWay.filter(j => j.from === current && (j.held || (j.el && j.el.isConnected))).pop();
+  function holdSend(job) {
+    return new Promise(resolve => {
+      const until = Date.now() + HOLD_MS;
+      const look = setInterval(() => {
+        if (job.held && Date.now() < until && !document.hidden && job.from === current) return;
+        letGo();
+      }, 100);
+      const letGo = job.letGo = () => { clearInterval(look); job.held = false; resolve(); };
+    });
+  }
+  // A page left mid-hold sends what it was holding on its way out.
+  addEventListener('pagehide', () => {
+    for (const j of onTheWay) if (j.live && !j.request) { j.post(true); if (j.held) j.letGo(); }
+  });
+  // One that didn't go: its words, pictures and reply back in the box, before anything typed since; or in its
+  // Mood's draft, if another is open.
+  function giveBack(job, words) {
+    if (job.from !== current) {
+      const d = store.get('draft:' + job.from, null) || {};
+      store.set('draft:' + job.from, { text: [words, d.text].filter(Boolean).join('\n\n'), reply: d.reply || job.reply,
+                                       tray: [...job.tray, ...(d.tray || [])], at: Date.now() });
+      return;
+    }
+    sayBox.value = [words, sayBox.value.trim()].filter(Boolean).join('\n\n'); showDiscard();
+    tray = [...job.tray, ...tray]; renderTray();
+    if (job.reply && !replyTo) showReply(job.reply);
+    saveDraft();
+  }
+  // ↑ on the one still on its way. True if there was one.
+  function correctSending() {
+    const job = lastOnTheWay();
+    if (!job) return false;
+    if (job.held) { job.stopped = true; job.letGo(); }
+    else if (job.el.dataset.memo) showNote("Your memo's words are still being written out: ↑ once they're in.", 5000);
+    else { job.el.scrollIntoView({ block: 'nearest' }); editMessage(job.el, job.id, () => sayBox.focus()); }
+    return true;
+  }
   async function say() {
     // A memo still recording or uploading: stop it, and send once it's in the box.
     if (recorder || memoSaving) {
@@ -12496,7 +12560,6 @@
     }
     const text = [words, ...sentTray.map(a => a.markdown)].filter(Boolean).join('\n');
     if (!text || !current) return;
-    sendBtn.disabled = true;
     composer.querySelectorAll('.note.wiki-mention').forEach(el => el.remove());
     const old = composer.querySelector('.err'); if (old) old.remove();
     // Shown at once, faint, while it's on its way; the box is free for the next.
@@ -12509,38 +12572,54 @@
     if (voicePending) { voicePending.state = 'sending'; renderVoiceMode(); }
     else { voicePending = { state: 'sending', text, who: viewer, mood: current }; renderVoiceMode(); }
     let sent = false;  // the server has it: from here, nothing goes back in the box
-    // ↑ while it's on its way stops it (Justin, 8 Nov): the words go back in the box, to edit and send again.
-    const stopper = new AbortController();
-    const sentFrom = current, startedAt = Date.now();
-    sending = { stop: () => stopper.abort(), sent: () => sent };
+    let known;
+    const from = current, reply = replyTo, before = onTheWay[onTheWay.length - 1];
+    const body = reply ? `↩ #m-${reply.id}\n${text}` : text;
+    const job = { from, reply, tray: sentTray, el: pending, live: true, id: new Promise(resolve => { known = resolve; }) };
+    job.answered = new Promise(resolve => { job.over = resolve; });
+    job.post = leaving => job.request ||= fetch('/api/moods/' + encodeURIComponent(from) + '/say/', {
+      method: 'POST', keepalive: !!leaving,
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+      body: JSON.stringify({ text: body }),
+    });
+    if (pending) pending._text = body;
+    job.held = !touchScreen && !document.body.classList.contains('voice-mode') && !MEMO_AUDIO.test(text);
+    onTheWay = [...onTheWay.filter(j => j.live || (j.el && j.el.isConnected)), job];
+    if (before && before.held) before.letGo();  // the one before goes now, and first
+    typingSent = 0; sendTyping(false); cancelReply();
+    sayBox.focus();
     try {
-      const r = await fetch('/api/moods/' + encodeURIComponent(current) + '/say/', {
-        signal: stopper.signal,
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
-        body: JSON.stringify({ text: replyTo ? `↩ #m-${replyTo.id}\n${text}` : text }),
-      });
+      if (job.held) {
+        if (pending) pendingSays(pending, 'sending… ↑ to fix it');
+        await holdSend(job);
+        if (job.stopped) throw new Error('stopped');
+        if (pending) pendingSays(pending, 'sending…');
+      }
+      if (before && !job.request) await Promise.race([before.answered, new Promise(r => setTimeout(r, 5000))]);  // in the order sent
+      const r = await job.post();
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
       const done = await r.json().catch(() => ({}));
       sent = true;
-      wikiMentionNote(text, done.id);
+      known(done.id); job.over();
+      if (from === current) wikiMentionNote(text, done.id);
       if (pending && done.pending) {
         // A memo whose words aren't in yet: posted once they are (voice.post_when_heard). Its place stays, saying so.
         pending.dataset.memo = done.pending;
         pendingSays(pending, 'sent · writing out its words…');
       } else if (pending) {
-        if (!done.id || document.getElementById('m-' + done.id)) pending.remove();  // nothing posted, or drawn already
-        else pending.dataset.pendingId = done.id;
+        const drawn = done.id && document.getElementById('m-' + done.id);
+        if (!done.id || drawn) { pending.remove(); carryEdit(pending, drawn, done.id); }  // nothing posted, or drawn already
+        else { pending.dataset.pendingId = done.id; pendingSays(pending, 'sent'); }
       }
       if (done.pending) {
         if (voicePending) { voicePending.state = 'transcribing'; voicePending.sha = done.pending; renderVoiceMode(); }
       } else {
-        readLastDone = { who: viewer, mood: current, text, whenLabel: 'sent' };
+        readLastDone = { who: viewer, mood: from, text, whenLabel: 'sent' };
         voicePending = null;
         renderVoiceMode();
       }
-      typingSent = 0; sendTyping(false); cancelReply(); showLicense();
-      recordPosted(current);
+      showLicense();
+      recordPosted(from);
       composer.querySelectorAll('.note').forEach(el => el.remove());
       if (done.pending) memoOnItsWay(done.pending);
       else if (/🎙 \[voice memo/.test(text) && done.id) memoStep(3);  // its words were in already: posted with them
@@ -12562,32 +12641,18 @@
         reloadNudge.hidden = false;
         return;
       }
+      // Not sent: its words -- as corrected meanwhile, if they were -- back in the box.
+      const fixed = pending && pending._edit ? pending._edit.box.value.replace(/^↩ #m-\S+\n/, '').trim() : null;
       if (pending) pending.remove();
-      if (!sayBox.value.trim()) { sayBox.value = words; showDiscard(); }  // not sent: the words back where they were
-      if (!tray.length) { tray = sentTray; renderTray(); }                // and the pictures
-      saveDraft();
-      if (e.name === 'AbortError') {
-        // Stopped by ↑. The server may have had it all the same, in the moment before: if it's there, it's
-        // opened for editing instead, and the box let go, so it isn't sent twice.
-        await poll(false).catch(() => {});
-        const landed = sentFrom === current && [...document.querySelectorAll('#turns article.turn .morebtn[data-edit="1"]')]
-          .map(b => b.closest('article.turn')).filter(el => el && (el._text || '').trim() === text.trim()
-            && new Date(el._at || 0).getTime() >= startedAt - 5000).pop();
-        if (landed) {
-          sayBox.value = ''; showDiscard(); tray = []; renderTray(); saveDraft();
-          editMessage(landed, landed.id.replace(/^m-/, ''), () => sayBox.focus());
-        } else {
-          composer.insertAdjacentHTML('beforeend', '<span class="note">Stopped: not sent. Edit it and send again.</span>');
-          const note = composer.querySelector('.note:last-of-type');
-          setTimeout(() => note && note.remove(), 6000);
-        }
-      } else {
-        composer.insertAdjacentHTML('beforeend', `<span class="err">${esc(e.message)}</span>`);
-      }
+      if (fixed !== null) job.tray = [];  // its pictures are in those words, as it was sent
+      giveBack(job, fixed === null ? words : fixed);
+      if (job.stopped) showNote('Not sent: fix it and send again.', 5000);
+      else if (from === current) composer.insertAdjacentHTML('beforeend', `<span class="err">${esc(e.message)}</span>`);
+      else showError(`#${from}: not sent, kept there as a draft: ${e.message}`);
+      if (from === current) sayBox.focus();
     } finally {
-      sending = null;
-      sendBtn.disabled = false;
-      sayBox.focus();
+      known(null);  // if it isn't known by now, there's none
+      job.held = job.live = false; job.over();
     }
   }
   // What was sent, drawn at once as the record will draw it (mood_view.render_html), roughly:
@@ -12618,13 +12683,12 @@
     if (at && what) at.textContent = what;
   }
   composer.addEventListener('submit', e => { e.preventDefault(); say(); });
-  // ↑ in the composer (Justin, 8 Nov), when it has nothing to move through: a send on its way is stopped and its
-  // words come back here; one waiting on a picture or a memo stops waiting; otherwise, with the box empty, your
+  // ↑ in the composer (Justin, 8 Nov), when it has nothing to move through: one on its way comes back here
+  // if it hasn't left yet, and opens for editing if it has; one waiting on a picture or a memo stops waiting; otherwise, with the box empty, your
   // newest message here opens for editing. Suggestions open, ↑ is theirs (above).
   sayBox.addEventListener('keydown', e => {
     if (e.key !== 'ArrowUp' || e.defaultPrevented || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     if (suggest.classList.contains('on')) return;
-    if (sending && !sending.sent()) { e.preventDefault(); sending.stop(); return; }
     if ((picturesThenSend || memoThenSend) && sayBox.selectionStart === 0) {
       e.preventDefault();
       picturesThenSend = false; memoThenSend = false; renderSendWait();
@@ -12634,7 +12698,7 @@
       return;
     }
     if (sayBox.value.trim() || tray.length) return;  // the caret's to move, in what's typed
-    if (editLastMine()) e.preventDefault();
+    if (correctSending() || editLastMine()) e.preventDefault();
   });
   // Enter sends; Ctrl+Enter (or Shift+Enter) makes a new line (Justin, 1 Oct). On a touch
   // screen there is no Ctrl, so Enter makes the new line and Send sends. Only a touch screen with
