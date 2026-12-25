@@ -131,6 +131,7 @@
       return {a, b, c, pt, long: Math.hypot(dx, dy)};
     });
     pic.legs.forEach((l, i) => {
+      if (l.apart) { el('g', {}, legs); return; }  // weeks clear between them: one run ends, another starts
       const {a, b, c, pt, long} = curves[i], fa = haze(pic.stops[i]), fb = haze(pic.stops[i + 1]);
       const g = el('g', {class: `leg${i === on ? ' on' : ''}`, tabindex: 0, role: 'button',
         'aria-label': `${pic.stops[i].name} to ${pic.stops[i + 1].name}: ${l.open}, ${l.miles} miles`}, legs);
@@ -166,7 +167,7 @@
     // What's open along a leg, where there's room to say so.
     const sayOpen = i => {
       const l = pic.legs[i], text = l.open + (l.far ? ' ⚠' : ''), w = wide(text, '11.5px') + 6;
-      if (curves[i].long < 90) return;
+      if (l.apart || curves[i].long < 90) return;
       for (const t of [.5, .4, .6, .3, .7]) {
         const [x, y] = curves[i].pt(t);
         const r = [x - w / 2, y - 9, x + w / 2, y + 8];
@@ -177,19 +178,9 @@
     };
     if (on >= 0) sayOpen(on);
 
-    // What could fill the leg that's picked.
-    if (on >= 0) pic.legs[on].fill.forEach(f => {
-      const [x, y] = px(f.at), town = f.name.split(',')[0], w = wide(town, '11.5px');
-      const g = el('g', {class: 'fill', tabindex: 0, role: 'button', 'aria-label': `Add ${f.name}: ${f.why}`}, fills);
-      el('circle', {cx: x, cy: y, r: 13, fill: 'transparent'}, g);
-      el('circle', {cx: x, cy: y, r: 7, fill: 'var(--panel)', stroke: 'var(--accent)', 'stroke-width': 1.5}, g);
-      el('path', {d: `M${x - 3.5} ${y}H${x + 3.5}M${x} ${y - 3.5}V${y + 3.5}`, stroke: 'var(--accent)', 'stroke-width': 1.7}, g);
-      taken.push([x - 9, y - 9, x + 9, y + 9]);
-      const spot = [[x + 11, y - 8, x + 13 + w, y + 8, x + 11], [x - 13 - w, y - 8, x - 11, y + 8, x - 11 - w]].find(r => place(taken, r.slice(0, 4)));
-      if (spot) el('text', {x: spot[4], y: y + 4}, g, town);
-      said(g, () => `${f.name}\n${f.why}\n${f.extra ? `${f.extra} miles out of the way` : 'right on the way'}`);
-      press(g, () => ask([x, y], f.name, pic.legs[on].days));
-    });
+    // Room for the marks of what could fill the leg that's picked; their names wait till the stars have theirs.
+    const picked = on >= 0 ? pic.legs[on].fill : [];
+    for (const f of picked) { const [x, y] = px(f.at); taken.push([x - 9, y - 9, x + 9, y + 9]); }
 
     // The stars.
     pic.stops.forEach((s, i) => {
@@ -205,20 +196,33 @@
     // Somewhere we mean to play, and no idea when: not on the path yet.
     pic.undated.forEach((s, i) => {
       const [x, y] = loose[i];
-      const g = el('g', {class: 'star', tabindex: 0, role: 'button', 'aria-label': `${s.name}, no days yet, ${s.status}`}, stars);
+      const g = el('g', {class: 'star', tabindex: 0, role: 'button', 'aria-label': `${s.name}, ${s.when}, ${s.status}`}, stars);
       el('circle', {cx: x, cy: y, r: 10, fill: 'var(--panel)', stroke: STATUS[s.status] || 'var(--muted)', 'stroke-width': 2, 'stroke-dasharray': '3.5 3.5'}, g);
       el('text', {x, y: y + 4, class: 'num', fill: 'var(--ink)'}, g, '?');
-      label(g, x, y, s.name, 'no days yet');
-      said(g, () => `${s.name}, ${s.status}\nno days yet`);
+      label(g, x, y, s.name, s.when);
+      said(g, () => `${s.name}, ${s.status}\n${s.when}`);
       press(g, () => show(`off-${s.pk}`));
     });
+    // What could fill the leg that's picked.
+    picked.forEach(f => {
+      const [x, y] = px(f.at), town = f.name.split(',')[0], w = wide(town, '11.5px');
+      const g = el('g', {class: 'fill', tabindex: 0, role: 'button', 'aria-label': `Add ${f.name}: ${f.why}`}, fills);
+      el('circle', {cx: x, cy: y, r: 13, fill: 'transparent'}, g);
+      el('circle', {cx: x, cy: y, r: 7, fill: 'var(--panel)', stroke: 'var(--accent)', 'stroke-width': 1.5}, g);
+      el('path', {d: `M${x - 3.5} ${y}H${x + 3.5}M${x} ${y - 3.5}V${y + 3.5}`, stroke: 'var(--accent)', 'stroke-width': 1.7}, g);
+      const spot = [[x + 11, y - 8, x + 13 + w, y + 8, x + 11], [x - 13 - w, y - 8, x - 11, y + 8, x - 11 - w]].find(r => place(taken, r.slice(0, 4)));
+      if (spot) el('text', {x: spot[4], y: y + 4}, g, town);
+      said(g, () => `${f.name}\n${f.why}\n${f.extra ? `${f.extra} miles out of the way` : 'right on the way'}`);
+      press(g, () => ask([x, y], f.name, pic.legs[on].days));
+    });
+
     function label(g, x, y, name, when) {
       const w = Math.max(wide(name, 'bold 13px'), wide(when, '12px')) + 4;
       const spots = [[x + 16, y - 16, 'start'], [x - 16 - w, y - 16, 'end'], [x - w / 2, y + 15, 'middle'], [x - w / 2, y - 48, 'middle'],
                      [x + 12, y + 8, 'start'], [x + 12, y - 40, 'start'], [x - 12 - w, y + 8, 'end'], [x - 12 - w, y - 40, 'end']];
       const inside = r => r[0] > 2 && r[1] > 2 && r[2] < W - 2 && r[3] < H - 2;
-      const spot = spots.find(p => { const r = [p[0], p[1], p[0] + w, p[1] + 33]; return inside(r) && place(taken, r); })
-        || spots.find(p => inside([p[0], p[1], p[0] + w, p[1] + 33])) || spots[0];
+      const spot = spots.find(p => { const r = [p[0], p[1], p[0] + w, p[1] + 33]; return inside(r) && place(taken, r); });
+      if (!spot) return;                           // crowded: its number says which row it is; closer in, its name shows
       const tx = spot[2] === 'start' ? spot[0] : spot[2] === 'end' ? spot[0] + w : spot[0] + w / 2;
       el('text', {x: tx, y: spot[1] + 13, class: 'name', 'text-anchor': spot[2]}, g, name);
       el('text', {x: tx, y: spot[1] + 28, class: 'when', 'text-anchor': spot[2]}, g, when);
@@ -329,7 +333,7 @@
     if (!strip) return;
     strip.replaceChildren();
     const first = num(pic.first) - 2, last = num(pic.last) + 2, n = last - first + 1;
-    const left = Math.min(150, strip.clientWidth * .3), wideAll = Math.min(left + n * 46, Math.max(strip.clientWidth - 20, left + n * 9));
+    const left = Math.min(150, strip.clientWidth * .3), wideAll = Math.min(left + n * 46, Math.max(strip.clientWidth - 20, left + n * {% if tour %}9{% else %}3{% endif %}));
     const w = (wideAll - left) / n, x = d => left + (d - first) * w, row = 24;
     const maybe = new Set(pic.bars.flatMap(b => b.days.map(num)));
     const open = [];
@@ -382,7 +386,7 @@
       el('text', {x: 0, y: y + i * row + 15, class: 'quiet'}, g, cut(`also: ${a.name}`, left - 6));
       el('rect', {x: x(from) + 1, y: y + i * row + 3, width: Math.max(4, (to - from + 1) * w - 2), height: row - 8, rx: 4, fill: 'var(--muted)', 'fill-opacity': .35}, g);
       el('rect', {x: 0, y: y + i * row, width: wideAll, height: row, fill: 'transparent'}, g);
-      said(g, () => `${a.name}\n${a.when}\non the calendar, not on this tour`);
+      said(g, () => `${a.name}\n${a.when}\non the calendar{% if tour %}, not on this tour{% endif %}`);
     });
   }
 

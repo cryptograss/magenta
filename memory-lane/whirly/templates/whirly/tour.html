@@ -53,28 +53,31 @@
   .between .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .between .chips button { font-weight: 500; padding: 2px 10px; font-size: 12.5px; border-radius: 999px; }
   .between .chips .muted { font-weight: 400; }
+  .between.apart { padding-left: 12px; text-align: center; background: var(--bg); }
+  .stop .on { font-weight: 400; font-size: 12.5px; color: var(--muted); margin-left: 4px; }
   .far { color: var(--err); }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
   @media (max-width: 700px) { .two { grid-template-columns: 1fr; } .between { padding-left: 12px; } .map { height: 52vh; }
     .stop form.days { flex: 1 1 100%; } }
 {% endblock %}
+{# calendar_map.html is this page too, for every show to come: `tour` is empty there. #}
 {% block main %}
-<p class="muted"><a href="{% url 'whirly:tours' %}">← Tours</a></p>
+{% block top %}<p class="muted"><a href="{% url 'whirly:tours' %}">← Tours</a></p>
 <h1>{{ tour.name }}</h1>
-{% if tour.notes %}<p class="lede" style="white-space:pre-wrap">{{ tour.notes }}</p>{% endif %}
+{% if tour.notes %}<p class="lede" style="white-space:pre-wrap">{{ tour.notes }}</p>{% endif %}{% endblock %}
 {% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
 <form class="add" method="post">{% csrf_token %}<input type="hidden" name="form" value="add">
   <textarea name="lines" id="lines" rows="1" required aria-label="A place and when; a line each for several"
             placeholder="New York, sometime between July 15 and July 27">{{ typed }}</textarea>
-  <button type="submit">Add a star</button>
+  <button type="submit">{% if tour %}Add a star{% else %}Add a show{% endif %}</button>
 </form>
 
 <div class="map" id="map">
   <canvas aria-hidden="true"></canvas>
-  <svg role="group" aria-label="The tour on a map. The list below says the same in words."></svg>
+  <svg role="group" aria-label="{% if tour %}The tour{% else %}Every show to come,{% endif %} on a map. The list below says the same in words."></svg>
   <div class="zoom"><button type="button" class="quiet" data-zoom="in" aria-label="Closer">+</button>
     <button type="button" class="quiet" data-zoom="out" aria-label="Further">−</button>
-    <button type="button" class="quiet" data-zoom="fit" aria-label="The whole tour" title="The whole tour">⤢</button></div>
+    <button type="button" class="quiet" data-zoom="fit" aria-label="All of it" title="All of it">⤢</button></div>
   {% if not rows and not picture.undated %}<p class="empty"><span>Click a place on the map, or type one above</span></p>{% endif %}
   <span class="credit">Towns: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a>, CC BY · land: Natural Earth</span>
   <form id="pop" method="post" hidden>{% csrf_token %}<input type="hidden" name="form" value="fill">
@@ -100,17 +103,18 @@
 {% endif %}
 
 {% if rows %}
-<h2>The stars, and what's between them</h2>
+<h2>The {% if tour %}stars{% else %}shows{% endif %}, and what's between them</h2>
 <ol class="stars box" style="padding:4px 0">
   {% for r in rows %}
   <li class="stop" id="stop-{{ r.n }}" data-n="{{ r.n }}">
     {% for s in r.stop.shows %}<div class="one">
       <span class="n{% if not forloop.first %} no{% endif %}">{% if forloop.first %}{{ r.n }}{% endif %}</span>
-      <span class="place"><a href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a> <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span></span>
+      <span class="place"><a href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a> <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span>{% if not tour and s.tour %} <a class="on" href="{% url 'whirly:tour' s.tour.pk %}">{{ s.tour.name }}</a>{% endif %}</span>
       {% include "whirly/_tour_days.html" %}
     </div>{% endfor %}
   </li>
-  {% if r.leg %}<li class="between">
+  {% if r.apart %}<li class="between apart">{{ r.leg.fewest }}{% if r.leg.most != r.leg.fewest %} to {{ r.leg.most }}{% endif %} days clear</li>
+  {% elif r.leg %}<li class="between">
     <strong>{{ r.open }}</strong>{% if r.open_when %} ({{ r.open_when }}){% endif %} · {{ r.leg.miles }} miles, straight
     {% if not r.leg.order %}· either could come first{% endif %}
     {% if r.leg.far %}· <span class="far">⚠ a long way for the days there are</span>{% endif %}
@@ -123,17 +127,18 @@
 {% endif %}
 
 {% if off %}
-<h2>Not on the path</h2>
+<h2>{% if tour %}Not on the path{% else %}No days yet, or nowhere I can find{% endif %}</h2>
 <div class="box">
   {% for s in off %}<div class="stop" id="off-{{ s.pk }}" style="padding:6px 0"><div class="one">
     <span class="place"><a href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a> <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span>
-      <span class="muted" style="font-weight:400">{% if s.status == 'declined' or s.status == 'cancelled' %}fell through{% elif s.days %}can't tell where it is{% elif s.pk in placeless %}no days yet, and I can't tell where it is: add it again with its town, as “{{ s.place }}, Floyd, Virginia, July 8-10”{% else %}no days yet{% endif %}</span></span>
+      {% if not tour and s.tour %}<a class="on" href="{% url 'whirly:tour' s.tour.pk %}">{{ s.tour.name }}</a>{% endif %}
+      <span class="muted" style="font-weight:400">{% if s.status == 'declined' or s.status == 'cancelled' %}fell through{% elif s.days %}can't tell where it is{% elif s.pk in placeless and s.status != 'wanted' or s.pk in placeless and not s.venue %}{{ s.date_note|default:"no days yet" }}, and I can't tell where it is{% elif s.pk in placeless %}no days yet, and I can't tell where it is: add it again with its town, as “{{ s.place }}, Floyd, Virginia, July 8-10”{% else %}{{ s.date_note|default:"no days yet" }}{% endif %}</span></span>
     {% include "whirly/_tour_days.html" %}
   </div></div>{% endfor %}
 </div>
 {% endif %}
 
-<div class="two">
+{% block foot %}<div class="two">
   <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="include">
     <label for="inc" style="margin-top:0">Put a show we already have on this tour</label>
     <select id="inc" name="show"><option value="">which…</option>{% for s in others %}<option value="{{ s.pk }}">{{ s.place }} · {{ s.get_status_display|lower }}{% if s.date %}, {{ s.date|date:"j M Y" }}{% elif s.maybe_text %}, {{ s.maybe_text|truncatechars:40 }}{% endif %}</option>{% endfor %}</select>
@@ -148,7 +153,7 @@
     <form method="post" onsubmit="return confirm(this.dataset.ask)" data-ask="Drop this tour? {{ n_real }} of its {{ n_shows }} shows stay on the board; the rest are only sketches, and go with it.">{% csrf_token %}<input type="hidden" name="form" value="delete">
       <button type="submit" class="quiet">Drop the tour</button></form>
   </details>
-</div>
+</div>{% endblock %}
 
 {{ picture|json_script:"picture" }}
 <script>
