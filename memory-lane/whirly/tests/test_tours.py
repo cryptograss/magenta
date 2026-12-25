@@ -10,6 +10,7 @@ from django.test import Client, SimpleTestCase, TestCase
 from conversations.models import ThinkingEntity
 from conversations.services import mood_auth
 from whirly import atlas, tours
+from whirly import calendar as cal
 from whirly.models import Appointment, Contact, Note, Scene, Show, Tour, Venue
 from whirly.tests import DATABASES, places
 
@@ -81,7 +82,7 @@ class ReadingTest(SimpleTestCase):
                 tours.read_line(line, AFTER)
 
 
-class ToursTest(TestCase):
+class MapTest(TestCase):
     databases = DATABASES
 
     def setUp(self):
@@ -99,6 +100,8 @@ class ToursTest(TestCase):
     def post(self, form, **data):
         return self.client.post(self.url, {'form': form, **data})
 
+
+class ToursTest(MapTest):
     def star(self, name, *days, **more):
         show = tours.add(self.tour, name, [date(2027, 7, d) for d in days])
         for k, v in more.items():
@@ -271,3 +274,73 @@ class ToursTest(TestCase):
         self.assertEqual(get('lat=30&lon=-60').json(), {'towns': []})
         self.assertEqual(get('lat=x&lon=1').status_code, 400)
         self.assertIn('Asheville, North Carolina', get('q=ashev').json()['towns'])
+
+
+class CalendarMapTest(MapTest):
+    """Every show to come on one map, whatever its tour (Justin, 25 Dec 2026)."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = '/whirly/calendar/map/'
+
+    def on(self, name, first, n=1, tour=None, **more):
+        """A show `first` days from now, or on one of the n days from then."""
+        show = tours.add(tour, name, [cal.today() + timedelta(first + i) for i in range(n)])
+        for k, v in more.items():
+            setattr(show, k, v)
+        show.save()
+        return show
+
+    def names(self):
+        return [s['name'] for s in self.client.get(self.url).context['picture']['stops']]
+
+    def test_private(self):
+        self.assertEqual(Client().get(self.url).status_code, 403)
+        self.assertContains(self.client.get(self.url), 'Click a place on the map')       # nothing on it yet
+        self.assertContains(self.client.get('/whirly/calendar/'), self.url)
+
+    def test_every_show_to_come(self):
+        self.on('Asheville', 10, tour=self.tour)
+        self.on('New York', 15, 5, status=Show.HELD)
+        self.on('Boston', -3, status=Show.CONFIRMED)                  # over, though nobody has said it was played
+        self.on('Philadelphia', -2, 5)                                # might still be ahead
+        self.on('Chicago', 20, status=Show.DECLINED)
+        self.on('Denver', 0, 0, date_note='a weekend in May')
+        self.assertEqual(self.names(), ['Philadelphia', 'Asheville', 'New York'])
+        page = self.client.get(self.url)
+        self.assertEqual([(u['name'], u['when']) for u in page.context['picture']['undated']], [('Denver', 'a weekend in May')])
+        self.assertContains(page, f'<a class="on" href="/whirly/tours/{self.tour.pk}/">Up the coast</a>', count=1, html=True)
+
+    def test_the_path_stops_where_weeks_are_clear(self):
+        for name, first in (('Asheville', 10), ('New York', 24), ('Boston', 39)):        # 13 days clear, then 14
+            self.on(name, first)
+        page = self.client.get(self.url)
+        self.assertEqual([leg['apart'] for leg in page.context['picture']['legs']], [False, True])
+        self.assertEqual(page.context['picture']['legs'][1]['fill'], [])
+        self.assertContains(page, '14 days clear')
+        for show in Show.objects.all():                               # one tour, said to be one: its path is whole
+            show.tour = self.tour
+            show.save()
+        whole = self.client.get(f'/whirly/tours/{self.tour.pk}/').context['picture']['legs']
+        self.assertEqual([leg['apart'] for leg in whole], [False, False])
+
+    def test_adding_and_changing_with_no_tour(self):
+        self.assertRedirects(self.post('add', lines='Asheville, July 5\nPorcupine fest'), self.url)
+        self.post('add', lines='Porcupine fest, Lancaster, NH, June 21-27')              # the same one, not a second
+        self.post('fill', place='New York', when='July 15 to 27')
+        self.assertEqual([(s.place, len(s.days()), s.tour) for s in Show.objects.order_by('pk')],
+                         [('Asheville', 1, None), ('Porcupine fest', 7, None), ('New York', 13, None)])
+        self.assertContains(self.post('add', lines='Boston, July 5\nNowhere Atall'), 'Nowhere Atall', status_code=400)
+        self.assertEqual(Show.objects.count(), 3)
+        on_tour = self.on('Boston', 30, 4, tour=self.tour)
+        self.post('days', show=on_tour.pk, when=(cal.today() + timedelta(31)).isoformat())
+        on_tour.refresh_from_db()
+        self.assertEqual((on_tour.settled, on_tour.tour), (True, self.tour))
+        self.assertEqual(self.post('details', name='x').status_code, 400)                # a tour's form, and there's no tour
+
+    def test_only_a_sketch_comes_off(self):
+        sketch, real = self.on('New York', 15), self.on('Boston', 18, notes='They have the 18th.')
+        self.assertContains(self.client.get(self.url), 'Take it off', count=1)
+        self.assertRedirects(self.post('off', show=sketch.pk), self.url)
+        self.assertContains(self.post('off', show=real.pk), 'more than a sketch', status_code=400)
+        self.assertEqual(self.names(), ['Boston'])

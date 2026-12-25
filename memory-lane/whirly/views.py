@@ -1627,19 +1627,44 @@ def tour(request, pk):
             typed = request.POST.get('lines') or ''
             one.refresh_from_db()
     shows = list(one.shows.select_related('venue__scene', 'scene'))
-    picture, rows, off = tours.picture(one, shows)
     others = [s for s in Show.objects.select_related('venue', 'scene').filter(tour=None, status__in=OPEN) if s.place != 'somewhere']
     return render(request, 'whirly/tour.html', {
-        'here': 'tours', 'tour': one, 'picture': picture, 'rows': rows, 'off': off, 'others': others,
-        'placeless': {s.pk for s in off if tours.where(s) is None},
+        'here': 'tours', 'tour': one, 'others': others,
         'n_shows': len(shows), 'n_real': sum(1 for s in shows if not s.is_sketch),
-        'places': sorted({*wiki.titles(('scene', 'venue', 'festival')), *Scene.objects.values_list('name', flat=True)}),
-        'error': error, 'typed': typed, 'reader': request.whirly_reader,
+        **_on_the_map(one, shows), 'error': error, 'typed': typed, 'reader': request.whirly_reader,
     }, status=400 if error else 200)
 
 
-def _change_tour(one, post, who):
-    """What a form on a tour's page asks for. True if the tour is gone after it."""
+@private
+def calendar_map(request):
+    """The calendar as a map: every show to come, on whatever tour or none (Justin, 25 Dec 2026)."""
+    error, typed = '', ''
+    if request.method == 'POST':
+        try:
+            with transaction.atomic(using=router.db_for_write(Show)):
+                _change_shows(None, request.POST, request.whirly_reader)
+            return redirect('whirly:calendar_map')
+        except (tours.TourError, ValueError) as e:
+            error = _sentence(e)
+            typed = request.POST.get('lines') or ''
+    return render(request, 'whirly/calendar_map.html', {
+        'here': 'calendar', **_on_the_map(None, tours.coming()), 'error': error, 'typed': typed,
+        'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+def _on_the_map(one, shows):
+    """What a map page draws and lists, for a tour's shows or (None) for all to come."""
+    picture, rows, off = tours.picture(one, shows)
+    return {
+        'picture': picture, 'rows': rows, 'off': off, 'placeless': {s.pk for s in off if tours.where(s) is None},
+        'places': sorted({*wiki.titles(('scene', 'venue', 'festival')), *Scene.objects.values_list('name', flat=True)}),
+    }
+
+
+def _change_shows(one, post, who):
+    """The forms a tour's page and the calendar's map both have: add shows, change one's days, take one off. `one` is the
+    tour, or None for the map of everything, where only a sketch can be taken off. False if the form is none of these."""
     form = post.get('form')
     if form == 'add':
         tours.add_lines(one, post.get('lines'), who)
@@ -1648,22 +1673,36 @@ def _change_tour(one, post, who):
         if not place:
             raise tours.TourError('Name a place first')
         tours.add(one, place, tours.read_days(post.get('when')), who)
-    elif form == 'include':
-        show = Show.objects.filter(pk=_int(post.get('show'), 0, 0, 2 ** 31), tour=None).first()
-        if show is None:
-            raise tours.TourError('Choose a show first')
-        show.tour = one
-        show.save(update_fields=['tour', 'updated_at'])
     elif form in ('days', 'off'):
-        show = get_object_or_404(Show, pk=_int(post.get('show'), 0, 0, 2 ** 31), tour=one)
+        show = get_object_or_404(one.shows if one else Show, pk=_int(post.get('show'), 0, 0, 2 ** 31))
         if form == 'off':
+            if one is None and not show.is_sketch:
+                raise tours.TourError(f"{show.place} is more than a sketch by now: change where it stands on its own page")
             tours.take_off(show)
-            return False
+            return True
         days = tours.read_days(post.get('when'))
         if show.confirmed and len(days) != 1:
             raise tours.TourError(f'{show.place} is {show.status}, so it needs its one day')
         tours.set_days(show, days)
         show.save(update_fields=['date', 'maybe_dates', 'updated_at'])
+    elif one is None:
+        raise tours.TourError('Which form?')
+    else:
+        return False
+    return True
+
+
+def _change_tour(one, post, who):
+    """What a form on a tour's page asks for. True if the tour is gone after it."""
+    if _change_shows(one, post, who):
+        return False
+    form = post.get('form')
+    if form == 'include':
+        show = Show.objects.filter(pk=_int(post.get('show'), 0, 0, 2 ** 31), tour=None).first()
+        if show is None:
+            raise tours.TourError('Choose a show first')
+        show.tour = one
+        show.save(update_fields=['tour', 'updated_at'])
     elif form == 'details':
         name = (post.get('name') or '').strip()[:200]
         if not name:

@@ -16,6 +16,7 @@ urlpatterns = [
     path('read/<int:pk>/', views.intake, name='intake'),
     path('settings/', views.settings_page, name='settings'),
     path('calendar/', views.calendar, name='calendar'),
+    path('calendar/map/', views.calendar_map, name='calendar_map'),
     path('board/', views.board, name='board'),
     path('appointments/new/', views.appointment_add, name='appointment_add'),
     path('appointments/<int:pk>/', views.appointment, name='appointment'),

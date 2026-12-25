@@ -7,6 +7,10 @@ new york sometime between july 15th and july 27th [...] i want a visual indicati
 A star is a Show: usually a scene and a run of days it might be (Show.maybe_dates), later a venue and a date. The path
 goes through them by the middle of their days. Nothing here is guessed: what's open between two shows is given as the
 fewest and the most days it can be.
+
+The calendar's map is every show to come, whatever tour it's on or none (Justin, 25 Dec 2026: "for planning shows far
+out, it's a little hard to know which tour / run they're part of [...] just see the map as an open-ended concept -
+basically just another calendar view"). `tour` is None there, and the path breaks wherever two weeks are clear.
 """
 
 import difflib
@@ -23,6 +27,7 @@ from .models import Appointment, Contact, Note, Scene, Show, Venue
 SAME_PLACE = 12           # miles: two shows this near, one after the other, are one stop on the path
 A_DAYS_DRIVE = 500        # miles, as the crow flies: more than this a day is worth a warning
 MOST_LINES = 40
+RUNS_APART = 14           # days clear for sure between two shows: on the map of everything, the path stops there
 FELL_THROUGH = (Show.DECLINED, Show.CANCELLED)       # not on the path any more
 
 
@@ -211,9 +216,11 @@ def set_days(show, days):
 
 
 def add(tour, name, days, who='', notes=''):
+    """A show, wanted, on a tour or (None) on none."""
     venue, scene = _place(name)
     if venue:                                 # the festival we had no days for: these are its days, not a second one
-        waiting = next((s for s in tour.shows.filter(venue=venue, status=Show.WANTED) if not s.days()), None)
+        ours = tour.shows if tour else Show.objects
+        waiting = next((s for s in ours.filter(venue=venue, status=Show.WANTED) if not s.days()), None)
         if waiting:
             set_days(waiting, days)
             waiting.scene = waiting.scene or scene
@@ -225,7 +232,7 @@ def add(tour, name, days, who='', notes=''):
         show.show_type = Show.FESTIVAL
     set_days(show, days)
     show.save()
-    Note.objects.create(show=show, kind=Note.STATUS, written_by=who, body=f'wanted: added, on the tour {tour.name}'[:500])
+    Note.objects.create(show=show, kind=Note.STATUS, written_by=who, body=(f'wanted: added, on the tour {tour.name}' if tour else 'wanted: added, on the map')[:500])
     return show
 
 
@@ -318,6 +325,14 @@ def leg(a, b):
         first = last = None
     return Leg(a, b, miles, fewest, most, reach[0] > leave[1], first, last,
                miles > A_DAYS_DRIVE * max(1, (reach[1] - leave[0]).days))
+
+
+def coming(today=None):
+    """Every show still open that isn't over: any day it might be is today or later, or it has no days yet."""
+    today = today or cal.today()
+    shows = (Show.objects.select_related('venue__scene', 'scene', 'tour')
+             .filter(status__in=[Show.WANTED, Show.PITCHED, Show.HELD, Show.CONFIRMED]))
+    return [s for s in shows if not s.days() or s.days()[-1] >= today]
 
 
 def path(shows):
@@ -454,9 +469,11 @@ def say_when(leg):
 
 
 def also_then(tour, first, last):
-    """What else is on the calendar in those days: [(name, first, last, show or None)]."""
+    """What else is on the calendar in those days: [(name, first, last, show or None)]. With no tour, every show is on
+    the map already."""
     out = []
-    for show in Show.objects.select_related('venue', 'scene').exclude(tour=tour).exclude(status__in=FELL_THROUGH):
+    others = Show.objects.select_related('venue', 'scene').exclude(tour=tour) if tour else Show.objects.none()
+    for show in others.exclude(status__in=FELL_THROUGH):
         days = show.days()
         if days and days[0] <= last and days[-1] >= first:
             out.append((show.place, days[0], days[-1], show))
@@ -466,13 +483,16 @@ def also_then(tour, first, last):
 
 
 def picture(tour, shows):
-    """All the page draws: the stops, the legs and what could fill them, the strip of days."""
+    """All the page draws: the stops, the legs and what could fill them, the strip of days. With no tour, a leg with
+    RUNS_APART days clear isn't one: it's the end of one run and the start of another."""
     stops, legs, off = path(shows)
-    spots = known() if legs else []
+    apart = [tour is None and one.fewest >= RUNS_APART for one in legs]
+    spots = known() if not all(apart) else []
     data = {'stops': [], 'legs': [], 'bars': [], 'also': [], 'undated': []}
     for show in off:                          # we know where, and not when
         if show.status not in FELL_THROUGH and not show.days() and (at := where(show)):
-            data['undated'].append({'pk': show.pk, 'name': show.place, 'at': at, 'status': show.status})
+            data['undated'].append({'pk': show.pk, 'name': show.place, 'at': at, 'status': show.status,
+                                    'when': show.date_note or 'no days yet'})
     on = [s.at for s in stops] + [u['at'] for u in data['undated']]
     for n, s in enumerate(stops, 1):
         data['stops'].append({
@@ -484,10 +504,11 @@ def picture(tour, shows):
             data['bars'].append({'n': n, 'pk': x.pk, 'name': x.place, 'status': x.status, 'settled': x.settled,
                                  'when': say_days(days), 'days': [d.isoformat() for d in days]})
     fills = []
-    for one in legs:
-        fill = on_the_way(one, spots, on) if one.most else []
+    for one, broken in zip(legs, apart):
+        fill = on_the_way(one, spots, on) if one.most and not broken else []
         fills.append(fill)
         data['legs'].append({'miles': one.miles, 'open': say_open(one), 'order': one.order, 'far': one.far, 'fill': fill,
+                             'apart': broken,
                              'when': say_when(one),
                              'days': f'{one.open_first} to {one.open_last}' if one.open_first else ''})
     if stops:
@@ -497,7 +518,7 @@ def picture(tour, shows):
                         for name, a, b, _ in also_then(tour, first, last)]
     # The list under the map: each stop, then what's between it and the next.
     rows = [{'n': n, 'stop': s, 'when': s.when, 'leg': one, 'open': say_open(one) if one else '',
-             'fill': fill, 'days': f'{one.open_first} to {one.open_last}' if one and one.open_first else '',
+             'fill': fill, 'apart': broken, 'days': f'{one.open_first} to {one.open_last}' if one and one.open_first else '',
              'open_when': say_when(one) if one else ''}
-            for n, (s, one, fill) in enumerate(zip(stops, [*legs, None], [*fills, []]), 1)]
+            for n, (s, one, fill, broken) in enumerate(zip(stops, [*legs, None], [*fills, []], [*apart, False]), 1)]
     return data, rows, off
