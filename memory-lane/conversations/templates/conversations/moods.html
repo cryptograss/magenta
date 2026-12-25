@@ -750,22 +750,19 @@
   .inner { --gutter: 36px; max-width: 760px; margin: 0 auto;
            padding: 0 max(22px, calc(var(--gutter) - max(0px, (100cqw - 760px) / 2))) 0 22px; }
 
-  /* A Mood's head: one slim line at the top that stays (Justin, 27 Oct: "I never look at the top of the mood"),
-     its description, threads and people a click away. */
+  /* A Mood's head, above the thread and staying there (Justin, 27 Oct: "I never look at the top of the mood"). One
+     fold (Justin, 25 Dec): on a computer, the emergents' settings on a line, or that and all the rest; on a phone,
+     a handle, or all of it. */
   .mood-head { max-width: 760px; margin: 0 auto; padding: 3px 12px; box-sizing: border-box; border-bottom: 1px solid var(--line); }
   .mood-head .mbar { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--muted); cursor: pointer; }
   .mood-head .mtoggle { font: inherit; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; width: 1em; flex: none; }
-  .mood-head h1 { font-size: 13px; margin: 0; color: var(--ink); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mood-head .mdesc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mood-head .macts { flex: none; display: flex; align-items: baseline; gap: 6px; }
+  .mood-head .macts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; font-size: 12.5px; }
   .mood-head .macts a { color: var(--muted); }
-  /* The bar folded away: a handle at its middle, the Moods list's turned on its side. */
+  /* On a phone, what folds it: a handle at its middle, the Moods list's turned on its side. */
   .headfold { display: flex; justify-content: center; padding: 2px 0; position: relative; z-index: 2; }
   .headfold .headhandle { width: 38px; height: 12px; padding: 0; border: 1px solid var(--line); border-radius: 7px;
                           background: var(--panel); color: var(--muted); font-size: 10px; line-height: 1; cursor: pointer; }
   .headfold .headhandle:hover { color: var(--accent); border-color: var(--accent); }
-  /* Folded on a computer, the settings sit above the handle, the width of the page. */
-  #moodbar > .hush { max-width: none; padding: 4px 16px 0; }
   .mood-head .mbody { padding: 4px 0 6px 1.6em; }
   .mood-head .mbody[hidden] { display: none; }
   .mood-head .desc { color: var(--muted); margin: 0 0 4px; font-size: 13.5px; }
@@ -774,9 +771,9 @@
   /* A thread (services: Mood.thread_of): where it came from, and the threads opened from here. */
   .mood-head .thread { font-size: 12.5px; color: var(--muted); margin: 2px 0 4px; }
   .mood-head .thread a { color: var(--accent); }
-  .mood-head .thread button, .mood-head button.newthread, .mood-head .macts button.closethread { font: inherit; font-size: 12px; border: 1px solid var(--line);
+  .mood-head .thread button, .mood-head button.newthread { font: inherit; font-size: 12px; border: 1px solid var(--line);
                                background: none; color: var(--muted); border-radius: 6px; padding: 0 7px; cursor: pointer; margin-left: 4px; }
-  .mood-head .thread button:hover, .mood-head button.newthread:hover, .mood-head .macts button.closethread:hover { color: var(--accent); border-color: var(--accent); }
+  .mood-head .thread button:hover, .mood-head button.newthread:hover { color: var(--accent); border-color: var(--accent); }
   #newBox .forkchoice { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
   #newBox .forkchoice[hidden] { display: none; }
   /* Its closed threads, to read or open again (Justin, 29 Oct): a new one of the same name is a new Mood. */
@@ -2003,8 +2000,8 @@
     nav, #grip { display: none; }
     body.menu-open nav { display: block; width: auto; max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
     main { padding-top: 12px; }
+    #topbar { top: -12px; margin-top: -12px; }  /* main's own padding here: at 22px the handle was under the header */
     .inner { padding: 0 max(12px, calc(var(--gutter) - max(0px, (100cqw - 760px) / 2))) 0 12px; }
-    .mood-head h1 { font-size: 19px; }
     #activity, #catchup { padding: 2px 12px 3px; }
     .hush { padding: 4px 12px 0; }
     #jump { right: 3px; }
@@ -2043,13 +2040,12 @@
   /* Faces: none on a phone (no room at the left); on a computer, in the gutter (below). */
   .av { display: none; }
   /* On a computer, after Element (Justin, 1 Dec 2026). The Mood's bar carries the emergents' settings: their
-     gist beside the name in place of the description, the whole table in what it opens. The box sits at the
+     gist on its one line, the whole table in what it opens. The box sits at the
      very bottom, a little shorter, with no field drawn round it: a magenta rule above it divides it from
      the thread. And a face beside each heading in the thread, in a gutter at its left. */
   @media (width > 720px) and (not ((pointer: coarse) and (height <= 520px))) {
     .mood-head.desk { max-width: none; padding: 3px 16px; }
     .mood-head.desk .mbar { align-items: center; }
-    .mood-head .mthread { flex: none; white-space: nowrap; }
     .mood-head .gistline { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 0; flex-wrap: nowrap; gap: 4px;
                            overflow-x: auto; scrollbar-width: none; font-size: 12px; }
     .mood-head .gistline::-webkit-scrollbar { display: none; }
@@ -3635,53 +3631,44 @@
 
   // The head lives in #moodbar, outside the thread's own nodes (stash keeps those per Mood); drawn by showMoodName.
   const moodbar = document.getElementById('moodbar');
-  let headOpen = !!store.get('headOpen', false);
-  // Folded away by default to a handle at its middle, as the Moods list's (Justin, 2 Nov: "completely
-  // collapsed by default, with just a handle in the center").
-  // On a computer the bar carries the emergents' settings (Justin, 1 Dec), so it's shown unless folded away.
-  let headShown = !!store.get('headShown', !matchMedia(PHONE).matches);
+  // One fold (Justin, 25 Dec: "I don't think we really need the two levels of collapse"), shut unless opened here.
+  // It was two, each kept: open now if both were.
+  let barOpen = !!store.get('barOpen', store.get('headOpen', false) && store.get('headShown', !matchMedia(PHONE).matches));
+  let barMood = null;  // the Mood it was last drawn for: null while one is on its way
   function drawMoodbar(m) {
-    if (!m) { moodbar.innerHTML = ''; return; }
+    barMood = m;
     // On a computer, the emergents' settings live in this bar (Justin, 1 Dec, after Element): their one-line
-    // gist, pies and all, beside the name, in place of the description; opened, the whole table under it.
+    // gist, pies and all; opened, the whole table under it. There from the first, before the Mood itself has
+    // come: they were drawn at the bottom until then (Justin, 25 Dec).
     const desk = !matchMedia(PHONE).matches;
-    const handle = `<button type="button" class="headhandle" aria-expanded="${headShown}" title="${headShown
-      ? 'Fold the bar away' : `#${esc(m.slug)}: its name, ${desk ? 'threads' : 'description'} and instructions`}" aria-label="${headShown ? 'Fold the Mood\'s bar away' : 'Show the Mood\'s bar'}">${headShown ? '⌃' : '⌄'}</button>`;
-    // Folded away on a computer, the settings stay at the top, where everyone looks for them (Justin, 20 Dec):
-    // the footer's own line, over the handle. On a phone they go to the footer, as before.
-    if (!headShown) { moodbar.innerHTML = `${desk ? '<div class="hush-top-slot"></div>' : ''}<div class="headfold">${handle}</div>`; placeHush(); return; }
-    const block = m.eth_blockheight ? 'opened at block ' + m.eth_blockheight.toLocaleString() : '';
-    const thread = threadLine(m);
-    const opens = desk ? "The emergents' settings here, threads and people" : "The Mood's description, threads and people";
-    moodbar.innerHTML = `<div class="mood-head${headOpen ? ' open' : ''}${desk ? ' desk' : ''}">
-      <div class="mbar" title="${headOpen ? 'Fold it away' : esc(opens)}">
-        <button type="button" class="mtoggle" aria-expanded="${headOpen}" aria-label="${esc(opens)}">${headOpen ? '▾' : '▸'}</button>
-        <h1>${esc(m.title)}</h1>
-        ${desk ? `${m.thread_of ? `<span class="mthread">${threadMark(m)} of #${esc(m.thread_of)}</span>` : ''}<span class="mgist-slot"></span>`
-          : `<span class="mdesc">${m.thread_of ? `${threadMark(m)} of #${esc(m.thread_of)}${m.description ? ' · ' : ''}` : ''}${esc(m.description || '')}</span>`}
-        <span class="macts"><a href="/moods/${encodeURIComponent(m.slug)}/instructions/" title="What magent is told here: its instructions, this Mood's settings, what each wake says">instructions</a><a href="${moodFolder(m)}" target="_blank" rel="noopener" title="The pictures, video, sound and PDFs left in this Mood's folder on hunter">folder</a>${keyHolder ? `<button type="button" class="newthread" title="Open a thread from here: a Mood of its own, its emergents forked from where they are here, or fresh">⑂ thread</button>` : ''}${m.thread_of && keyHolder ? `<button type="button" class="closethread" title="${isArchived(m.slug) ? 'Open it again' : 'Close it: archived, still readable, a mention still answered'}">${isArchived(m.slug) ? 'reopen' : 'close'}</button>` : ''}</span>
-      </div>
-      <div class="mbody"${headOpen ? '' : ' hidden'}>
+    if (!m && !desk) { moodbar.innerHTML = ''; placeHush(); return; }
+    const opens = desk ? "The emergents' settings here, threads, people and instructions" : "The Mood's description, threads, people and instructions";
+    const said = barOpen ? 'Fold it away' : opens;
+    // On a phone the settings are in the footer, and this folds to a handle at its middle, as the Moods list's
+    // (Justin, 2 Nov: "completely collapsed by default, with just a handle in the center").
+    const handle = desk ? '' : `<div class="headfold"><button type="button" class="headhandle" aria-expanded="${barOpen}" title="${esc(said)}" aria-label="${esc(said)}">${barOpen ? '⌃' : '⌄'}</button></div>`;
+    const line = desk ? `<div class="mbar" title="${esc(said)}"><button type="button" class="mtoggle" aria-expanded="${barOpen}" aria-label="${esc(said)}">${barOpen ? '▾' : '▸'}</button><span class="mgist-slot"></span></div>` : '';
+    const body = desk || barOpen ? `<div class="mbody"${barOpen ? '' : ' hidden'}>
         ${desk ? '<div class="hush-slot"></div>' : m.description ? `<p class="desc">${esc(m.description)}</p>` : ''}
-        ${thread}
+        ${m ? moodAbout(m) : ''}
+      </div>` : '';
+    moodbar.innerHTML = (line || body ? `<div class="mood-head${barOpen ? ' open' : ''}${desk ? ' desk' : ''}">${line}${body}</div>` : '') + handle;
+    placeHush();
+  }
+  // What the bar says of a Mood once opened: its thread's line, its record, its people, and last what's done from here.
+  function moodAbout(m) {
+    const block = m.eth_blockheight ? 'opened at block ' + m.eth_blockheight.toLocaleString() : '';
+    return `${threadLine(m)}
         <div class="meta">${block ? block + ' · ' : ''}${m.message_count != null ? m.message_count.toLocaleString() + ' messages in the record' : ''}</div>
         <div class="people" id="people">${(m.participants || []).map(n =>
           `<span class="who ${human[n] ? 'human' : 'agent'}" data-who="${esc(n)}"${human[n] ? '' : whoStyle(n)}>${icon(n)}${nameHtml(n)}${tokenBadges(n)}</span>`).join('')}</div>
-      </div>
-    </div><div class="headfold">${handle}</div>`;
-    placeHush();
+        <div class="macts"><a href="/moods/${encodeURIComponent(m.slug)}/instructions/" title="What magent is told here: its instructions, this Mood's settings, what each wake says">instructions</a><a href="${moodFolder(m)}" target="_blank" rel="noopener" title="The pictures, video, sound and PDFs left in this Mood's folder on hunter">folder</a>${keyHolder ? `<button type="button" class="newthread" title="Open a thread from here: a Mood of its own, its emergents forked from where they are here, or fresh">⑂ thread</button>` : ''}</div>`;
   }
   moodbar.addEventListener('click', e => {
-    if (e.target.closest('.headhandle')) {
-      headShown = !headShown;
-      store.set('headShown', headShown);
-      drawMoodbar(headMood);
-      return;
-    }
-    if (!e.target.closest('.mbar') || e.target.closest('a, button:not(.mtoggle), .who.human')) return;  // a person's name opens their card
-    headOpen = !headOpen;
-    store.set('headOpen', headOpen);
-    drawMoodbar(headMood);
+    if (!e.target.closest('.headhandle, .mbar')) return;
+    barOpen = !barOpen;
+    store.set('barOpen', barOpen);
+    drawMoodbar(barMood);
   });
   function renderHead(m) {
     return `<button id="earlier" type="button" hidden>Load earlier</button><div id="turns"></div>`;
@@ -7456,6 +7443,7 @@
     tasks = []; renderTasks();
     typingNow = []; renderTyping(); renderAsksOpen();
     agentsNow = {};  // nothing to compare with: a first drawing never glows
+    agentsSure = Date.now() - (agentsHeard[slug] || 0) < HEARD_MS;
     renderAgents(agentsFor[slug] || {});
     showLeaf(leafOf(slug));  // the pane's leaf here: the list, or at a glance (as last chosen here)
     loadTodo();
@@ -7844,6 +7832,7 @@
     renderActivity();
     tasks = data.tasks || [];
     renderTasks();
+    agentsSure = true;
     renderAgents(data.emergents || {});
     noteAgents(current, data.emergents);
     renderLocked(data.scram || null);
@@ -8261,8 +8250,14 @@
   // Each Mood's agents' settings as last seen, kept in this browser: a Mood opens with its row
   // already drawn, not empty until its first poll answers (the jump at the bottom, Justin, 18 Oct).
   const agentsFor = store.get('agentsFor', {});
+  // But only who's there is said from memory: what they're set to may have changed since, and was shown as if it
+  // hadn't (Justin, 25 Dec: "set to a model that's no longer the one they're set to"). Until the server says,
+  // it's '…', unless it said within the last minute.
+  const agentsHeard = {}, HEARD_MS = 60000;  // slug -> when the server last said, on this page
+  let agentsSure = true;
   function noteAgents(slug, agents) {
     if (!agents) return;
+    agentsHeard[slug] = Date.now();
     agentsFor[slug] = agents;
     store.set('agentsFor', agentsFor);
   }
@@ -8379,28 +8374,24 @@
   // The payload's names for an agent's settings, and the keys its menus carry (data-knob).
   const SHOWN_KNOBS = { listening: 'listening', model: 'model', effort: 'mention_effort', ultracode: 'ultracode',
                         reads: 'catch_up_tokens', discretion: 'discretion', verbosity: 'verbosity' };
-  // Where the settings are drawn: on a computer, in the Mood's bar -- the gist beside its name, the table
-  // in what it opens (Justin, 1 Dec) -- the same two nodes put back each time the bar is drawn, so an open
-  // menu or a glow survives it. On a phone, or with the bar folded away, the footer, as before.
+  // Where the settings are drawn: on a computer, in the Mood's bar -- the gist on its line, the table in what
+  // it opens (Justin, 1 Dec) -- the same two nodes put back each time the bar is drawn, so an open menu or a
+  // glow survives it. On a phone, the footer.
   const hushBox = document.getElementById('hush');
   const hushGist = Object.assign(document.createElement('span'), { id: 'hushGist', className: 'hush gistline' });
-  // In the bar's table, the gist is beside the name; folded away to the top, the box keeps its own line.
   const hushInBar = () => !!hushBox.closest('.mood-head');
   function placeHush() {
     const gistSlot = moodbar.querySelector('.mgist-slot'), tableSlot = moodbar.querySelector('.hush-slot');
-    const topSlot = moodbar.querySelector('.hush-top-slot');
     if (gistSlot && tableSlot) {
       gistSlot.replaceWith(hushGist);
       tableSlot.replaceWith(hushBox);
-    } else if (topSlot) {  // a computer, the bar folded away: still at the top (Justin, 20 Dec)
-      topSlot.replaceWith(hushBox);
-    } else if (moodbar.childElementCount) {  // a phone with the bar folded away (an empty bar: a Mood on its way)
+    } else {
       const home = document.getElementById('licenseBar');
       if (hushBox.nextElementSibling !== home) home.before(hushBox);
     }
     renderAgents(agentsNow);
   }
-  matchMedia(PHONE).addEventListener('change', () => drawMoodbar(headMood));
+  matchMedia(PHONE).addEventListener('change', () => drawMoodbar(barMood));
   function renderAgents(agents) {
     // What someone else changed since the last look (not on first drawing a Mood: nothing to compare).
     const changed = [];
@@ -8416,7 +8407,7 @@
     const box = hushBox;
     // Redraw the menus only when a setting changed: never under someone's open menu.
     const key = JSON.stringify(Object.entries(agents).map(([n, a]) => [n, a.listening, a.model, a.effort, a.ultracode, a.reads,
-                                                                       a.discretion, a.verbosity, a.pace, viewer]).concat(agentsWhole(), hushInBar()));
+                                                                       a.discretion, a.verbosity, a.pace, viewer]).concat(agentsWhole(), hushInBar(), agentsSure));
     if (box && (key !== agentsShown || !box.childElementCount)) {
       agentsShown = key;
       box.innerHTML = agentRows(agents);
@@ -8439,16 +8430,15 @@
     }
     refreshPies();
   }
-  // The agents' settings, in this browser: folded by default to one line -- each
-  // agent's model and effort in its own colour, its name on hover -- so a Mood with
-  // several agents doesn't spend a third of the screen on their menus; ▸ opens them
-  // all, an agent to a row. Open is remembered on a computer; a phone always starts on
-  // the one line, which is all the room it has above the box (and there's no ⚙ any more).
-  let agentsOpen = matchMedia(PHONE).matches ? false : store.get('agentsOpen', false);
-  const agentsWhole = () => hushInBar() || agentsOpen;  // in the bar, the gist is beside the name: below it, the table
+  // The agents' settings on a phone: one line above the box -- each agent's model and effort in its own colour,
+  // its name on hover -- which is all the room there is; ▸ opens them all, an agent to a row. On a computer
+  // they're in the Mood's bar, and open with it.
+  let agentsOpen = false;
+  const agentsWhole = () => hushInBar() || agentsOpen;  // in the bar, the gist is on its line: below it, the table
   // The model it runs here: set, or last seen running here, or last seen anywhere (never "default").
   function ctx_runs(a) { return a.model || (a.context || {}).model || a.runs || ''; }
   function agentGist(a) {
+    if (!agentsSure) return '…';
     const ctx = a.context || {};
     // The ear as the @ (Justin, 27 Oct); effort and model scrunched: lo/med/hi, and the model cut from its id.
     // OpenRouter names no model briefly, so cut one from the id, no table: drop the maker the id repeats
@@ -8467,14 +8457,13 @@
   document.addEventListener('click', e => {
     if (!e.target.closest('#hush .fold, #hush .gist')) return;
     agentsOpen = !agentsOpen;
-    if (!matchMedia(PHONE).matches) store.set('agentsOpen', agentsOpen);
     agentsShown = '';
     renderAgents(agentsNow);
   });
   // Each agent's gist, in its colour; a click opens its settings (the folded footer's, or the bar's).
   const agentGists = agents => Object.entries(agents).map(([agent, a]) =>
-    `<span class="agent gist${a.listening.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}`
-    + ` title="${esc(agent)}: ${esc(describeListening(a.listening))}; model ${esc(a.model || ctx_runs(a))}; click for its settings">${esc(agentGist(a))}</span>`).join('');
+    `<span class="agent gist${!agentsSure || a.listening.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}`
+    + ` title="${esc(agent)}: ${agentsSure ? `${esc(describeListening(a.listening))}; model ${esc(a.model || ctx_runs(a))}; click for its settings` : 'asking what it\'s set to'}">${esc(agentGist(a))}</span>`).join('');
   function agentRows(agents) {
     if (!Object.keys(agents).length) return '';
     const whole = agentsWhole();
@@ -8485,8 +8474,9 @@
       `<span class="cell"${what ? ` title="${esc(what)}"` : ''}>${esc(label)}</span>`).join('') + '</span>';
     return fold + '<div class="agentgrid">' + head + Object.entries(agents).map(([agent, a]) => {
       const l = a.listening, ctx = a.context || {};
-      const row = `<span class="agent${l.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}>`
+      const row = `<span class="agent${!agentsSure || l.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}>`
         + `<span class="cell">${icon(agent, false)}<span class="name">${esc(agent)}</span></span>`;
+      if (!agentsSure) return row + '<span class="cell">…</span>'.repeat(AGENT_HEADS.length - 1) + '</span>';
       if (!keyHolder) {
         const runs = shortModel(ctx_runs(a).split('/').pop()) || '?';
         return [describeListening(l), runs, EFFORT_SHORT[a.effort] || a.effort,
@@ -8522,7 +8512,7 @@
       // A cell each, in the grid every agent's row shares: listening, then model and effort, then the rest.
       return [listen, `<span class="cell">${model}</span>`, effort, discretion, verbosity, reads, ultra || '<span></span>']
         .reduce((out, cell) => out + cell, row) + '</span>';
-    }).join('') + '</div>' + paceLine(agents);
+    }).join('') + '</div>' + (agentsSure ? paceLine(agents) : '');
   }
   // This Mood's pace, the same for every emergent here (Justin, 29 Oct): under the open rows, for a key-holder.
   const PACE = [['consider_after', 'wait', 's', 1, 'seconds of quiet (and nobody typing) before an emergent considers new posts'],
