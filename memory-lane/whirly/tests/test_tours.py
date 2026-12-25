@@ -31,6 +31,15 @@ class AtlasTest(SimpleTestCase):
         for nowhere in ('', 'Nowhere Atall', 'Asheville, Texas'):
             self.assertIsNone(atlas.find(nowhere), nowhere)
 
+    def test_what_people_call_a_region(self):
+        for typed, meant in [('Triangle', 'Durham, North Carolina'), ('the Triangle', 'Durham, North Carolina'),
+                             ('Triangle, Virginia', 'Triangle, Virginia'), ('Bay Area', 'San Francisco, California')]:
+            self.assertEqual(atlas.label(atlas.find(typed)), meant, typed)
+
+    def test_a_town_spelled_nearly_right(self):
+        self.assertEqual(atlas.label(atlas.nearly('Baltimroe')), 'Baltimore, Maryland')
+        self.assertIsNone(atlas.nearly('Nowhere Atall'))
+
     def test_miles_and_clicks(self):
         asheville, floyd = atlas.find('Asheville, NC'), atlas.find('Floyd, VA')
         self.assertAlmostEqual(atlas.miles(asheville[6:8], floyd[6:8]), 155, delta=5)
@@ -54,6 +63,17 @@ class ReadingTest(SimpleTestCase):
             got, days = tours.read_line(line, AFTER)
             self.assertEqual((got, days[0].isoformat(), days[-1].isoformat()), (place, first, last), line)
         self.assertEqual(tours.read_line('Philadelphia', AFTER), ('Philadelphia', []))
+
+    def test_one_or_the_other(self):
+        place, days = tours.read_line('Baltimore mid-May or early June', AFTER)
+        self.assertEqual((place, len(days), tours.say_days(days)), ('Baltimore', 20, '11–20 May or 1–10 Jun'))
+        self.assertEqual([d.isoformat() for d in tours.read_line('Floyd, Virginia, July 3 or July 10', AFTER)[1]],
+                         ['2027-07-03', '2027-07-10'])
+
+    def test_what_is_in_brackets(self):
+        self.assertEqual(tours.aside("St. Pete (a friend's house) May 1")[1], "a friend's house")
+        self.assertEqual(tours.aside('New York (July 15 to 27)'), ('New York (July 15 to 27)', ''))     # days, not a note
+        self.assertEqual(tours.aside('New York'), ('New York', ''))
 
     def test_days_it_cant_read_are_said_not_dropped(self):
         for line in ('Boston, July 35', 'Boston, June 1 to September 5', 'Boston, 13/13'):
@@ -109,6 +129,28 @@ class ToursTest(TestCase):
         response = self.post('add', lines='Boston, July 5\nChicago, July 35')
         self.assertContains(response, 'Boston, July 5\nChicago, July 35', status_code=400)    # what was typed is kept
         self.assertEqual((Show.objects.count(), Scene.objects.count()), (0, 0))
+
+    def test_as_justin_typed_it(self):
+        """His own lines, 25 Dec 2026, but for whose house it was: every one of them goes on."""
+        tours.add_lines(self.tour, "Tampa (a friend's house) May 1\nTriangle mid May\nAshevile mid  May\n"
+                                   'Baltimore mid-May or early June\nPorcupine fest\nFreedompalooza')
+        stops, _, off = self.path()
+        self.assertEqual([s.name for s in stops], ['Tampa', 'Triangle', 'Asheville', 'Baltimore'])
+        self.assertEqual((stops[0].shows[0].notes, stops[3].when), ("a friend's house", '11–20 May or 1–10 Jun'))
+        self.assertEqual([(s.place, s.show_type, tours.where(s)) for s in off],
+                         [('Porcupine fest', 'festival', None), ('Freedompalooza', 'festival', None)])
+        self.assertContains(self.client.get(self.url), 'add it again with its town', count=2)
+        self.assertNotContains(Client().get('/whirly/public/'), 'Porcupine')
+        self.post('add', lines='Porcupine fest, Lancaster, NH, June 21-27, 2027')       # its town and its days, on the same star
+        self.assertEqual(self.tour.shows.count(), 6)
+        self.assertEqual(self.path()[0][-1].name, 'Porcupine fest')
+        self.assertEqual(tours.where(self.tour.shows.get(venue__name='Porcupine fest')), atlas.find('Lancaster, NH')[6:8])
+
+    def test_every_bad_line_is_said_at_once(self):
+        page = self.post('add', lines='Baltimroe, July 5\nBoston, July 6\nNowhere Atall')
+        self.assertContains(page, 'Did you mean Baltimore, Maryland?', status_code=400)
+        self.assertContains(page, 'Nowhere Atall&#x27; is. Try', status_code=400)
+        self.assertFalse(Show.objects.exists())
 
     def test_a_sketch_is_not_announced(self):
         self.star('New York', 5)
