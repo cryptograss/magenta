@@ -1822,9 +1822,15 @@ class ConsiderLoopTest(TestCase):
         self.assertIn('~ magenta#449 (magent/work-followups; magent; #ramp): Work pages, round three', news)
         self.assertIn('− arthel:re/x (no longer open: merged or closed)', news)
         self.assertNotIn('open now across our repositories', news)
+        # Its tests failed since: told on the next wake, with the run's address.
+        api.found = [api.found[0], {**c451, 'failed': 'https://jenkins.test/job/branch-tests/7/'}]
+        red = look(6)
+        self.assertIn('~ magenta#451 (magent/candidates; magent) [its tests failed: '
+                      'https://jenkins.test/job/branch-tests/7/console]: Candidates', red)
+        self.assertNotIn('magenta#449', red)
         # A new session (rotated, say, or a turn that never ran): the whole list again.
         api.rotated = 's-rotated'
-        again = look(7)
+        again = look(8)
         self.assertIn('Candidate branches open now across our repositories (2)', again)
         self.waker.can_wake = can
 

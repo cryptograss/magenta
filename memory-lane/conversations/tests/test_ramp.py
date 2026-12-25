@@ -318,7 +318,7 @@ class BranchTestsTest(TestCase):
     def runs(self, builds, status=200):
         import requests
         answer = mock.Mock(status_code=status)
-        answer.json.return_value = {'builds': builds}
+        answer.json.return_value = {'allBuilds': builds}
         answer.raise_for_status = mock.Mock(side_effect=None if status == 200 else requests.HTTPError(str(status)))
         with mock.patch('requests.get', return_value=answer) as got:
             found = ramp.test_runs()
