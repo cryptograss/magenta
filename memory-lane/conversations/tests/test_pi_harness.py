@@ -3,6 +3,8 @@ becomes the same kind of rows any turn does (poller/pi_harness.py)."""
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -139,6 +141,69 @@ class CommandTest(TestCase):
         waker = PiWaker(pi='pi', model='local/qwen', session_dir='/tmp/s')
         for cmd in (waker.command('old', 'new'), waker.command(None, 'new', full=True)):
             self.assertEqual(cmd[cmd.index('-e') + 1], str(LOOP_GUARD_EXTENSION))
+
+    def test_a_look_only_wake_loads_the_path_rule_and_a_full_one_does_not(self):
+        from poller.pi_harness import LOOK_ONLY_PATHS_EXTENSION
+        self.assertTrue(LOOK_ONLY_PATHS_EXTENSION.is_file())
+        waker = PiWaker(pi='pi', model='local/qwen', session_dir='/tmp/s')
+        self.assertIn(str(LOOK_ONLY_PATHS_EXTENSION), waker.command('old', 'new'))
+        self.assertNotIn(str(LOOK_ONLY_PATHS_EXTENSION), waker.command('old', 'new', full=True))
+
+
+LOOK_ONLY_PATHS_CHECK = r'''
+import fs from 'node:fs';
+const [ext, home] = process.argv.slice(2);
+const on = {};
+(await import(ext)).default({ on: (name, handler) => { on[name] = handler; } });
+const ask = (toolName, path, cwd = home + '/workspace/repo') => {
+  const event = { toolName, input: path === undefined ? {} : { path } };
+  const said = on.tool_call(event, { cwd });
+  return said?.block ? 'blocked' : event.input.path;
+};
+const out = {
+  asked: Object.fromEntries(JSON.parse(fs.readFileSync(0, 'utf8')).map(p => [p, ask('read', p)])),
+  nowhere: ask('grep', undefined), nowhere_at_home: ask('grep', undefined, home), other: ask('codemode', '/etc/passwd'),
+  grep: on.tool_result({ toolName: 'grep', content: [{ type: 'text', text:
+    'a.py:1: vault: x\n.env:3: KEY=1\nsub/.env.local-4- KEY=2\nsub/b.py-2- y\n\n[100 matches limit reached]' }] }),
+};
+console.log(JSON.stringify(out));
+'''
+
+
+class LookOnlyPathsTest(TestCase):
+    '''pi_extensions/look_only_paths.mjs, run by node as Pi runs it: its handlers, asked about real files.'''
+
+    def test_only_the_workspace_and_the_moods_and_no_secrets(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('needs node')
+        from poller.pi_harness import LOOK_ONLY_PATHS_EXTENSION
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve() / 'home'
+            repo = home / 'workspace' / 'repo'
+            repo.mkdir(parents=True)
+            (home / 'workspace-old').mkdir()
+            for f in (repo / 'a.py', repo / '.env', home / '.claude.json', home / 'workspace-old' / 'x'):
+                f.write_text('x')
+            (repo / 'out').symlink_to(home / '.claude.json')
+            (repo / 'config').symlink_to(repo / '.env')
+            check = Path(tmp) / 'check.mjs'
+            check.write_text(LOOK_ONLY_PATHS_CHECK)
+            fine = {'a.py': 'a.py', '~/workspace/repo/a.py': 'a.py', '@a.py': 'a.py', 'not/there': 'not/there'}
+            refused = ['../../.claude.json', '~/.claude.json', '@~/.claude.json', str(home / '.claude.json'), '~', '/',
+                       '/proc/self/environ', '../../workspace-old/x', 'out', 'config', '.env', '.env.local',
+                       'secrets/a', 'group_vars/vault.yml', 'k.pem', 'id_ed25519.pub']
+            ran = subprocess.run([node, str(check), str(LOOK_ONLY_PATHS_EXTENSION), str(home)],
+                                 input=json.dumps([*fine, *refused]), capture_output=True, text=True,
+                                 env={**os.environ, 'HOME': str(home)})
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            out = json.loads(ran.stdout)
+            self.assertEqual(out['asked'], {**{p: str(repo / to) for p, to in fine.items()},
+                                            **{p: 'blocked' for p in refused}})
+            self.assertEqual((out['nowhere'], out['nowhere_at_home']), (str(repo), 'blocked'))
+            self.assertEqual(out['other'], '/etc/passwd')  # not a file tool: its own calls are asked about one by one
+            self.assertEqual(out['grep']['content'][0]['text'],
+                             'a.py:1: vault: x\nsub/b.py-2- y\n\n[100 matches limit reached]')
 
 
 # A Pi in RPC mode, as Pi 1.1.0 answers `compact` (tried on hunter, 18 Oct): its events, then the response.

@@ -110,6 +110,9 @@ TURN_STOP_GRACE = 10
 # blocks the 5th (the model reads why as the tool's result), and ends the run after 3 blocks. So on
 # Pi, LoopGuard keeps only the budget; its repeat detectors still guard Claude Code (mood_poller).
 LOOP_GUARD_EXTENSION = Path(__file__).resolve().parent / 'pi_extensions' / 'loop_guard.ts'
+# Which files a look-only turn may read: --tools says which tools there are, not where they reach. The same rule as
+# Claude Code's ALLOWED and DENIED (mood_poller).
+LOOK_ONLY_PATHS_EXTENSION = LOOP_GUARD_EXTENSION.with_name('look_only_paths.mjs')
 
 
 def result_digest(result):
@@ -644,6 +647,8 @@ class PiWaker:
             cmd += ['--thinking', EFFORTS.get(effort, effort)]
         # Look-only: reads and the allowlisted MCP tools (wake_policy.py). Full: Pi's own, added to what it restores.
         cmd += ['--tools', FULL_TOOL_ADDITIONS if full else LOOK_ONLY_TOOLS]
+        if not full:
+            cmd += ['-e', str(LOOK_ONLY_PATHS_EXTENSION)]
         if system:  # its instructions (mood_poller.MoodPoller.instructions_for): after Pi's own, never in the session
             cmd += ['--append-system-prompt', system]
         return cmd
