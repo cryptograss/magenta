@@ -1579,6 +1579,11 @@ def settings_page(request):
 
 # --- tours: planned on a map (Justin, 24 Dec 2026; tours.py) ---
 
+def _sentence(error):
+    """What went wrong, ended as a sentence: with a full stop, unless it asks something."""
+    return str(error) if str(error).endswith('?') else f'{error}.'
+
+
 @private
 def tours_page(request):
     """The tours, and a new one: a name, and as many stars as you know already."""
@@ -1597,7 +1602,7 @@ def tours_page(request):
                         tours.add_lines(made, typed['lines'], request.whirly_reader)
                 return redirect('whirly:tour', pk=made.pk)
             except tours.TourError as e:
-                error = f'{e}.'
+                error = _sentence(e)
     listed = []
     for t in Tour.objects.prefetch_related('shows__venue', 'shows__scene'):
         days = [d for s in t.shows.all() if s.status not in tours.FELL_THROUGH for d in s.days()]
@@ -1618,7 +1623,7 @@ def tour(request, pk):
                 gone = _change_tour(one, request.POST, request.whirly_reader)
             return redirect('whirly:tours') if gone else redirect('whirly:tour', pk=one.pk)
         except (tours.TourError, ValueError) as e:
-            error = f'{e}.'
+            error = _sentence(e)
             typed = request.POST.get('lines') or ''
             one.refresh_from_db()
     shows = list(one.shows.select_related('venue__scene', 'scene'))
@@ -1626,6 +1631,7 @@ def tour(request, pk):
     others = [s for s in Show.objects.select_related('venue', 'scene').filter(tour=None, status__in=OPEN) if s.place != 'somewhere']
     return render(request, 'whirly/tour.html', {
         'here': 'tours', 'tour': one, 'picture': picture, 'rows': rows, 'off': off, 'others': others,
+        'placeless': {s.pk for s in off if tours.where(s) is None},
         'n_shows': len(shows), 'n_real': sum(1 for s in shows if not s.is_sketch),
         'places': sorted({*wiki.titles(('scene', 'venue', 'festival')), *Scene.objects.values_list('name', flat=True)}),
         'error': error, 'typed': typed, 'reader': request.whirly_reader,

@@ -127,7 +127,7 @@
 <div class="box">
   {% for s in off %}<div class="stop" id="off-{{ s.pk }}" style="padding:6px 0"><div class="one">
     <span class="place"><a href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a> <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span>
-      <span class="muted" style="font-weight:400">{% if s.status == 'declined' or s.status == 'cancelled' %}fell through{% elif s.days %}can't tell where it is{% else %}no days yet{% endif %}</span></span>
+      <span class="muted" style="font-weight:400">{% if s.status == 'declined' or s.status == 'cancelled' %}fell through{% elif s.days %}can't tell where it is{% elif s.pk in placeless %}no days yet, and I can't tell where it is: add it again with its town, as “{{ s.place }}, Floyd, Virginia, July 8-10”{% else %}no days yet{% endif %}</span></span>
     {% include "whirly/_tour_days.html" %}
   </div></div>{% endfor %}
 </div>

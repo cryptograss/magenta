@@ -4,6 +4,7 @@ before PickiPedia has a page for each place on it, and without telling a map com
 A venue's or a scene's own PickiPedia page is asked first (tours.py); this is for the rest.
 """
 
+import difflib
 import gzip
 import math
 import re
@@ -18,6 +19,13 @@ HOME = ('US', 'CA')
 # not so much that 'London' is Ontario's.
 HOME_COUNTS = 21
 EARTH_MILES = 3958.8
+# What people call a place that isn't one town, and the town that stands for it on the map. Said alone, these win over a
+# town of that name: 'Triangle' is North Carolina's, and 'Triangle, Virginia' is still Virginia's.
+REGIONS = {
+    'triangle': ('Durham', 'NC'), 'research triangle': ('Durham', 'NC'), 'triad': ('Greensboro', 'NC'),
+    'piedmont triad': ('Greensboro', 'NC'), 'bay area': ('San Francisco', 'CA'), 'twin cities': ('Minneapolis', 'MN'),
+    'tampa bay': ('Tampa', 'FL'), 'lehigh valley': ('Allentown', 'PA'), 'dmv': ('Washington', 'DC'),
+}
 
 Town = namedtuple('Town', 'pk name region code cc country lat lon people')
 
@@ -73,6 +81,8 @@ def find(name, region=''):
     name = (name or '').strip(' ,')
     if not name:
         return None
+    if not region and (stands_for := REGIONS.get(re.sub(r'^the ', '', loose(name)))):
+        name, region = stands_for
     asked = [(name, region)]
     if not region and ',' in name:
         parts = [p.strip() for p in name.split(',') if p.strip()]
@@ -85,6 +95,20 @@ def find(name, region=''):
         if found:
             return max(found, key=_weight)
     return None
+
+
+def nearly(name):
+    """The town of some size whose name is spelled nearly like this, or None: 'Baltimroe' is close to Baltimore."""
+    head, _, region = (name or '').partition(',')
+    wanted = loose(head)
+    if len(wanted) < 5:
+        return None
+    near = {n: max(ts, key=_weight) for n, ts in _read()[1].items()
+            if n[0] == wanted[0] and abs(len(n) - len(wanted)) < 3 and max(t.people for t in ts) >= 20000}
+    if region.strip():
+        near = {n: t for n, t in near.items() if _is_in(t, region)}
+    close = difflib.get_close_matches(wanted, near, n=3, cutoff=.84)
+    return near[close[0]] if close else None
 
 
 def like(typed, n=8):

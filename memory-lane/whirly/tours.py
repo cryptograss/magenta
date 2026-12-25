@@ -9,6 +9,7 @@ goes through them by the middle of their days. Nothing here is guessed: what's o
 fewest and the most days it can be.
 """
 
+import difflib
 import re
 from collections import namedtuple
 from datetime import date, timedelta
@@ -41,6 +42,9 @@ def read_days(text, after=None):
     """The days typed, as calendar.parse_dates reads them, and also 'sometime between July 15th and July 27th', 'July'
     (all of it) and 'late July'. [] for nothing typed; ValueError, in words, for what can't be read."""
     after = after or cal.today()
+    either = re.split(r'\s+or\s+', (text or '').strip(), flags=re.I)
+    if len(either) > 1:                       # 'mid-May or early June': any day of either
+        return sorted({d for one in either for d in read_days(one, after)})
     between = re.search(r'\bbetween\b', text or '', re.I)
     said = _FILLER.sub('', text or '').strip(' .)')
     if between:
@@ -75,6 +79,19 @@ def read_line(line, after=None):
     if _LIKE_A_DATE.search(line):
         raise TourError(f"'{line}': {wrong or 'I can’t read the days in that'}")
     return line.strip(' ,:'), []
+
+
+def aside(line):
+    """"St. Pete (Justin's house) May 1" -> ('St. Pete May 1', "Justin's house"). Days in brackets stay in the line."""
+    m = re.search(r'\(([^()]*)\)', line or '')
+    if not m or not m.group(1).strip():
+        return line, ''
+    try:
+        if read_days(m.group(1)):
+            return line, ''
+    except ValueError:
+        pass
+    return f'{line[:m.start()]} {line[m.end():]}', ' '.join(m.group(1).split())
 
 
 def _unsaid(place):
@@ -117,10 +134,47 @@ def where(show):
 
 # --- putting a show on ---
 
+# A name that says it's a gathering and not a town: it can go on a tour before anyone says where it is.
+_EVENT = re.compile(r'fest(?:ival)?\b|palooza\b|\b(?:jam|jamboree|gathering|camp-?out|convention|reunion|hoedown)\b', re.I)
+_FESTIVAL = re.compile(r'fest(?:ival)?\b|palooza\b', re.I)
+
+
+def _scene_in(town, name):
+    """The scene for a town: ours, or the one PickiPedia has, or a new one called what was typed."""
+    # 'Nashville, Tennessee' is the scene we call Nashville.
+    scene = next((s for s in Scene.objects.all() if atlas.town(s.town) == town or atlas.find(s.wiki_title or s.name) == town), None)
+    if scene:
+        return scene
+    page = next((t for t in wiki.titles('scene') if atlas.find(t) == town), '')
+    if not page:
+        # 'New York' stays as it was said; which one it is, the number remembers.
+        return Scene.objects.create(name=name[:200], wanted=False, town=town.pk)
+    return _unannounced(page)
+
+
+def _unannounced(name):
+    """The scene of that name; a new one isn't marked wanted."""
+    scene, made = Scene.named(name)
+    if made:
+        scene.wanted = False
+        scene.save(update_fields=['wanted', 'updated_at'])
+    return scene
+
+
+def _misspelled(name):
+    """The scene we or PickiPedia have whose name is a slip away: 'Ashevile' is Asheville. None if it isn't plain which."""
+    if len(name) < 5:
+        return None
+    ours = {n.lower(): n for n in [*wiki.titles('scene'), *Scene.objects.values_list('name', flat=True)]}
+    close = difflib.get_close_matches(name.lower(), ours, n=2, cutoff=.88)
+    return ours[close[0]] if len(close) == 1 else None
+
+
 def _place(name):
     """(venue, scene) meant by a name on a tour. A room or a festival PickiPedia has a page for, a scene we have or it
     has, or a town, which becomes a scene. A scene made this way isn't marked wanted: that would put it on the public
     page, and a sketch of a tour isn't an announcement."""
+    said = name
     scene = Scene.objects.filter(Q(name__iexact=name) | Q(wiki_title__iexact=name)).first()
     if scene:
         return None, scene
@@ -129,22 +183,25 @@ def _place(name):
             venue, _ = Venue.named(name)
             return venue, venue.scene
         town = atlas.find(name)
-        if town is None:
-            raise TourError(f"I don't know where '{name}' is. Try the town and its state: Floyd, Virginia")
-        # 'Nashville, Tennessee' is the scene we call Nashville.
-        scene = next((s for s in Scene.objects.all() if atlas.town(s.town) == town or atlas.find(s.wiki_title or s.name) == town), None)
-        if scene:
-            return None, scene
-        page = next((t for t in wiki.titles('scene') if atlas.find(t) == town), '')
-        if not page:
-            # 'New York' stays as it was said; which one it is, the number remembers.
-            return None, Scene.objects.create(name=name[:200], wanted=False, town=town.pk)
-        name = page
-    scene, made = Scene.named(name)
-    if made:
-        scene.wanted = False
-        scene.save(update_fields=['wanted', 'updated_at'])
-    return None, scene
+        if town:
+            return None, _scene_in(town, name)
+        event, _, there = (p.strip() for p in name.partition(','))
+        if _EVENT.search(event):                  # 'Sample Fest', or 'Sample Fest, Floyd, Virginia'
+            town = atlas.find(there)
+            if there and not town:
+                raise _lost(there)
+            venue, _ = Venue.named(event, _scene_in(town, there) if town else None)
+            return venue, venue.scene
+        name = _misspelled(name)
+        if not name:
+            raise _lost(said)
+    return None, _unannounced(name)
+
+
+def _lost(name):
+    near = atlas.nearly(name)
+    return TourError(f"I don't know where '{name}' is. " + (f'Did you mean {atlas.label(near)}?' if near else
+                                                            'Try the town and its state, like Floyd, Virginia'))
 
 
 def set_days(show, days):
@@ -153,9 +210,19 @@ def set_days(show, days):
     show.maybe_dates = [d.isoformat() for d in days] if len(days) != 1 else show.maybe_dates
 
 
-def add(tour, name, days, who=''):
+def add(tour, name, days, who='', notes=''):
     venue, scene = _place(name)
-    show = Show(tour=tour, venue=venue, scene=scene, status=Show.WANTED)
+    if venue:                                 # the festival we had no days for: these are its days, not a second one
+        waiting = next((s for s in tour.shows.filter(venue=venue, status=Show.WANTED) if not s.days()), None)
+        if waiting:
+            set_days(waiting, days)
+            waiting.scene = waiting.scene or scene
+            waiting.notes = '\n'.join(n for n in (waiting.notes, notes) if n)
+            waiting.save()
+            return waiting
+    show = Show(tour=tour, venue=venue, scene=scene, status=Show.WANTED, notes=notes)
+    if venue and (_FESTIVAL.search(venue.name) or (venue.page or {}).get('kind') == 'festival'):
+        show.show_type = Show.FESTIVAL
     set_days(show, days)
     show.save()
     Note.objects.create(show=show, kind=Note.STATUS, written_by=who, body=f'wanted: added, on the tour {tour.name}'[:500])
@@ -163,16 +230,26 @@ def add(tour, name, days, who=''):
 
 
 def add_lines(tour, text, who=''):
-    """A star a line. All of them, or none: a line that can't be read stops it, so nothing goes on twice."""
-    read = [read_line(line) for line in (text or '').splitlines() if line.strip()]
-    if not read:
+    """A star a line, what's in brackets kept as the show's note. All of them, or none (the caller's transaction): so
+    nothing goes on twice. Every line that can't be read is said at once."""
+    lines = [line for line in (text or '').splitlines() if line.strip()]
+    if not lines:
         raise TourError('Name a place first: New York, July 15 to 27')
-    if len(read) > MOST_LINES:
+    if len(lines) > MOST_LINES:
         raise TourError(f'At most {MOST_LINES} lines at once')
-    for name, _ in read:
-        if not name:
-            raise TourError('That has days but no place')
-    return [add(tour, name, days, who) for name, days in read]
+    shows, wrong = [], []
+    for line in lines:
+        line, notes = aside(line)
+        try:
+            name, days = read_line(line)
+            if not name:
+                raise TourError('That has days but no place')
+            shows.append(add(tour, name, days, who, notes))
+        except TourError as e:
+            wrong.append(str(e).rstrip('.'))
+    if wrong:
+        raise TourError(' · '.join(wrong))
+    return shows
 
 
 def take_off(show):
@@ -210,7 +287,11 @@ class Stop:
     @property
     def loose(self):
         """How many days it might be on, at its least sure: 1 when it's settled."""
-        return max(1 if s.settled else (s.days()[-1] - s.days()[0]).days + 1 for s in self.shows)
+        return max(1 if s.settled else len(s.days()) for s in self.shows)
+
+    @property
+    def when(self):
+        return say_days(self.shows[0].days()) if len(self.shows) == 1 else say(self.first, self.last)
 
     @property
     def name(self):
@@ -347,6 +428,17 @@ def say(first, last=None, year=False):
     return f"{first.day} {first:%b} – {last.day} {last:%b}"
 
 
+def say_days(days):
+    """'11–20 May or 1–10 Jun': each run of days, or, when there are many, the first to the last."""
+    runs = []
+    for d in days:
+        if runs and d - runs[-1][1] == timedelta(1):
+            runs[-1][1] = d
+        else:
+            runs.append([d, d])
+    return ' or '.join(say(a, b) for a, b in runs) if len(runs) < 4 else say(days[0], days[-1])
+
+
 def say_open(leg):
     if not leg.most:
         return 'no days open'
@@ -386,11 +478,11 @@ def picture(tour, shows):
         data['stops'].append({
             'n': n, 'name': s.name, 'at': s.at, 'settled': s.settled, 'loose': s.loose, 'shows': len(s.shows),
             'status': max((x.status for x in s.shows), key=lambda st: [k for k, _ in Show.STATUSES].index(st)),
-            'when': say(s.first, s.last), 'first': s.first.isoformat(), 'last': s.last.isoformat(), 'pk': s.shows[0].pk})
+            'when': s.when, 'first': s.first.isoformat(), 'last': s.last.isoformat(), 'pk': s.shows[0].pk})
         for x in s.shows:
             days = x.days()
             data['bars'].append({'n': n, 'pk': x.pk, 'name': x.place, 'status': x.status, 'settled': x.settled,
-                                 'when': say(days[0], days[-1]), 'days': [d.isoformat() for d in days]})
+                                 'when': say_days(days), 'days': [d.isoformat() for d in days]})
     fills = []
     for one in legs:
         fill = on_the_way(one, spots, on) if one.most else []
@@ -404,7 +496,7 @@ def picture(tour, shows):
         data['also'] = [{'name': name, 'first': a.isoformat(), 'last': b.isoformat(), 'when': say(a, b)}
                         for name, a, b, _ in also_then(tour, first, last)]
     # The list under the map: each stop, then what's between it and the next.
-    rows = [{'n': n, 'stop': s, 'when': say(s.first, s.last), 'leg': one, 'open': say_open(one) if one else '',
+    rows = [{'n': n, 'stop': s, 'when': s.when, 'leg': one, 'open': say_open(one) if one else '',
              'fill': fill, 'days': f'{one.open_first} to {one.open_last}' if one and one.open_first else '',
              'open_when': say_when(one) if one else ''}
             for n, (s, one, fill) in enumerate(zip(stops, [*legs, None], [*fills, []]), 1)]
