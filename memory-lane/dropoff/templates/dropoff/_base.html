@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>The drop-off · magenta</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><text y=%2226%22 font-size=%2226%22>📼</text></svg>">
+{% include "conversations/_theme.html" %}
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         color: var(--ink); background: var(--bg); }
+  header { display: flex; gap: 14px; align-items: baseline; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header .brand { font-weight: 700; color: var(--accent); } header span { flex: 1; }
+  main { max-width: 860px; margin: 0 auto; padding: 18px 16px 60px; }
+  h1 { font-size: 20px; margin: 4px 0; } h2 { font-size: 15px; margin: 26px 0 8px; }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  .muted { color: var(--muted); } .small { font-size: 12.5px; } .err { color: var(--err); font-weight: 600; }
+  .lede { color: var(--muted); margin: 0 0 14px; }
+  .box { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 12px 14px; margin: 0 0 12px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 2px; }
+  input[type=text], input[type=date], select, textarea { font: inherit; padding: 6px 8px; width: 100%; border: 1px solid var(--line);
+         border-radius: 6px; background: var(--bg); color: var(--ink); }
+  textarea { resize: vertical; min-height: 4em; } #pasted { min-height: 8em; }
+  button { font: inherit; font-size: 13px; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 6px; cursor: pointer;
+           background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  button.quiet { border-color: var(--line); background: var(--panel); color: var(--ink); font-weight: 500; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; } @media (max-width: 560px) { .two { grid-template-columns: 1fr; } }
+  .foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  label.tick { display: inline; margin: 0; } label.tick input { vertical-align: -1px; }
+  ul.plain { list-style: none; margin: 0; padding: 0; } ul.plain li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  ul.plain li:first-child { border-top: 0; } ul.plain form { display: inline; } ul.plain button { padding: 2px 9px; font-size: 12px; }
+  .cmd { display: flex; gap: 8px; align-items: flex-start; } .cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; background: var(--code);
+         border-radius: 6px; padding: 8px 10px; font-size: 12.5px; max-height: 8em; overflow: auto; }
+  progress { width: 9em; height: 8px; vertical-align: middle; accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<header><a class="brand" href="{% url 'dropoff:front' %}">📼 The drop-off</a><span></span><a href="/">magenta</a>{% if reader %} <b class="muted small">{{ reader }}</b>{% endif %}</header>
+<main>{% block main %}{% endblock %}</main>
+</body>
+</html>

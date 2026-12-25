@@ -29,3 +29,8 @@ class Command(BaseCommand):
         for tips, what in scene_tips.due():
             said = what if isinstance(what, str) else f"{what.content['state']} in {what.mood_slug}"
             self.stdout.write(f"scene tips {', '.join(tips) or '-'}: {said}")
+        # Videos dropped off, moved along whether or not anyone has the page open (dropoff/along.py).
+        from dropoff import along
+        moved = along.move(seconds=40)
+        if moved:
+            self.stdout.write(f"drop-off: {moved} moved along")
