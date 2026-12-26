@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from django.test import TestCase, override_settings
 
@@ -32,12 +33,24 @@ class AlarmsTest(TestCase):
         self.assertEqual(self.client.get('/api/moods/general/turns/').json()['events'], [])
 
     def test_an_urgent_one_is_a_line_in_ops_at_once_and_its_green_another(self):
-        for state, urgent in (('red', False), ('red', True), ('red', True), ('green', False), ('green', False)):
+        for state, urgent in (('red', False), ('red', True), ('green', False), ('green', False)):
             self.alarm({'job': 'cron-health', 'stage': 'hunter disk', 'state': state, 'urgent': urgent, 'note': '3 GB free'})
         events = self.client.get('/api/moods/ops/turns/').json()['events']
         self.assertEqual([e['kind'] for e in events], ['urgent', 'green'])  # each once
         self.assertIn('wait: 3 GB free. magent is being woken to look', events[0]['html'])
         self.assertEqual(self.client.get('/api/moods/ops/turns/').json()['turns'], [])
+        # Down again within the two hours: #ops last heard it was green, so it hears this too.
+        self.alarm({'job': 'cron-health', 'stage': 'hunter disk', 'state': 'red', 'urgent': True})
+        self.assertEqual([e['kind'] for e in self.client.get('/api/moods/ops/turns/').json()['events']],
+                         ['urgent', 'green', 'urgent'])
+        self.assertEqual(len(alarms.notices('justin', datetime(2020, 1, 1, tzinfo=timezone.utc))), 2)  # and rings
+
+    def test_a_beat_is_kept_once_and_shown_nowhere(self):
+        for job, watched in (('cron-health', True), ('cron-health', True), ('pickipedia-uptime', False)):
+            r = self.alarm({'job': job, 'state': 'beat'})
+            self.assertEqual((r.status_code, r.json()['watched']), (201, watched))
+        self.assertEqual(Message.objects.filter(source_file='alarm-beat').count(), 1)
+        self.assertEqual(self.client.get('/api/moods/ops/turns/').json()['events'], [])
 
     def test_lines_from_before_are_still_shown(self):
         row = alarms.record('cron-health', 'maybelle disk', 'red')
@@ -172,7 +185,7 @@ class EpisodesTest(EpisodesBase):
         self.assertEqual(alarms.red_count(self.now), 0)
         self.assertEqual([c['stage'] for c in alarms.board(self.now)['settling']], ['maybelle disk'])
 
-    def test_red_again_within_a_day_is_the_same_alarm(self):
+    def test_red_again_within_two_hours_is_the_same_alarm(self):
         """23 and 24 Dec 2026: one full disk, red nine times, woke magent eight."""
         self.says('maybelle disk', 200)
         self.assertEqual(len(self.still(at=self.now - timedelta(minutes=180))), 1)
@@ -182,10 +195,10 @@ class EpisodesTest(EpisodesBase):
         [card] = alarms.board(self.now)['red']
         self.assertEqual((card['times'], card['since']), (2, self.now - timedelta(minutes=200)))
 
-    def test_red_again_after_a_day_is_a_new_alarm(self):
-        self.says('maybelle disk', 60 * 27)
-        self.still(at=self.now - timedelta(hours=26))
-        self.says('maybelle disk', 60 * 25, state='green')
+    def test_red_again_after_two_hours_green_is_a_new_alarm(self):
+        self.says('maybelle disk', 60 * 5)
+        self.still(at=self.now - timedelta(hours=4))
+        self.says('maybelle disk', 60 * 3, state='green')
         self.says('maybelle disk', 20)
         self.assertEqual(len(self.still()), 1)
 
@@ -227,7 +240,7 @@ class EpisodesTest(EpisodesBase):
         [(_, line)] = self.still()
         return line
 
-    def test_an_answer_that_needs_a_person_is_one_line_and_one_reminder(self):
+    def test_an_answer_that_needs_a_person_is_one_line_and_a_reminder_a_day(self):
         line = self.woken()
         self.assertEqual(self.speak(), [])  # still looking
         self.answer(line, 'It is the old images.\n\n@justin, merge `maybelle-config:magent/maybelle-disk`.\n\nMore about it.')
@@ -241,7 +254,30 @@ class EpisodesTest(EpisodesBase):
         self.assertEqual(self.speak(at=soon + timedelta(hours=25)), [('maybelle disk', 'reminder')])
         self.assertIn('@justin, merge', self.words()[1])
         self.assertFalse([w for w in self.words() if '_page' in w])
-        self.assertEqual(self.speak(at=soon + timedelta(days=5)), [])
+        self.assertEqual(self.speak(at=soon + timedelta(hours=30)), [])
+        self.assertEqual(self.speak(at=soon + timedelta(hours=50)), [('maybelle disk', 'reminder')])
+
+    def test_green_is_said_only_once_it_has_held(self):
+        line = self.woken()
+        self.answer(line, '@justin, merge it.')
+        self.speak(at=self.now + timedelta(minutes=10))
+        self.says('maybelle disk', -60, state='green')
+        self.assertEqual(self.speak(at=self.now + timedelta(minutes=170)), [])
+        self.assertEqual(self.speak(at=self.now + timedelta(minutes=190)), [('maybelle disk', 'green')])
+        self.assertEqual(self.speak(at=self.now + timedelta(minutes=200)), [])
+
+    def test_jenkins_gone_quiet_is_an_alarm_and_its_return_a_green(self):
+        self.assertEqual(alarms.listen(now=self.now), [])  # never heard from: nothing to miss
+        alarms.beat('cron-health', now=self.now - timedelta(minutes=29))
+        self.assertEqual(alarms.listen(now=self.now), [])
+        with mock.patch.object(alarms, 'episodes', side_effect=lambda now=None, real=alarms.episodes: real()):
+            later = self.now + timedelta(minutes=5)
+            self.assertEqual(alarms.listen(now=later), [('cron-health', 'red')])
+            self.assertEqual(alarms.listen(now=later), [])
+            self.assertIn('no word for 34 minutes', self.words()[0])
+            alarms.beat('cron-health', now=later)
+            self.assertEqual(alarms.listen(now=later), [('cron-health', 'green')])
+        self.assertEqual(len(self.words()), 2)
 
     def test_the_reminder_rings_the_bell_and_the_ask_does_not_ring_it_twice(self):
         from conversations.views_moods import notices_for
@@ -252,7 +288,7 @@ class EpisodesTest(EpisodesBase):
         self.assertEqual(alarms.notices('justin', since), [])  # the answer's own mention rang
         self.speak(at=self.now + timedelta(days=2))
         [notice] = alarms.notices('justin', since)
-        self.assertIn('still red a day on', notice['turn']['text'])
+        self.assertIn('still red, since', notice['turn']['text'])
         self.assertIn(notice['turn']['id'], [n['turn']['id'] for n in notices_for('justin', since)])
         self.assertEqual(alarms.notices('skyler', since), [])
 
@@ -345,7 +381,7 @@ class WeekOf20DecTest(EpisodesBase):
         ('pickipedia', '25 04:03', '25 04:04'), ('maybelle volume', '25 04:52', '25 05:17'),
         ('maybelle volume', '25 17:18', '25 21:07'), ('arthel', '25 18:30', '25 18:37')]
 
-    def test_21_reds_wake_magent_three_times(self):
+    def test_21_reds_wake_magent_five_times(self):
         def at(s):
             return datetime.strptime(f'2026-12-{s}', '%Y-%m-%d %H:%M').replace(tzinfo=timezone.utc)
         posts = sorted([(at(r), stage, 'red') for stage, r, g in self.REDS]
@@ -357,4 +393,4 @@ class WeekOf20DecTest(EpisodesBase):
                 self.aged(alarms.record('cron-health', stage, state), when)
             woke += [stage for stage, _ in self.still(at=t)]
             t += timedelta(minutes=5)
-        self.assertEqual(woke, ['hunter disk', 'maybelle disk', 'maybelle volume'])
+        self.assertEqual(woke, ['hunter disk', 'hunter disk', 'maybelle disk', 'maybelle volume', 'maybelle volume'])

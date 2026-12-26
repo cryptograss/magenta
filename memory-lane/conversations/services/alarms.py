@@ -9,13 +9,19 @@ reds came of about four problems: one full disk went red and green nine times, e
 within minutes, and the ask that mattered was lost among them (Justin, #ops, 26 Dec: "having alarm fatigue"; its
 "go" to what follows).
 
-- An episode is one problem: a check's reds, each within REPEAT of the last going green.
+- An episode is one problem: a check's reds, each within REPEAT of the last going green. Two hours, not the day it
+  was at first: a check that has stayed green that long was mended, so its next red is news.
 - A blip says nothing: a red under BLIP is on /alarms/ only, and isn't counted in the bar's badge.
 - An episode wakes WAKES's task once: when a red has lasted BLIP, when it's urgent, or at its FLAPS-th red in a day
   (each too short to count alone). Again only if it later turns urgent.
 - #ops gets a line (source 'alarm-line') only for: an urgent red, at once; what the woken emergent asks a person
-  for (the line of its answer that @mentions one); nobody having answered in LOOKED_BY; one reminder after REMIND;
-  a `known` that ran out with the check still red; and, if any of those was said, that it's green again.
+  for (the line of its answer that @mentions one); nobody having answered in LOOKED_BY; a reminder every REMIND while
+  it's red; a `known` that ran out with the check still red; and, if any of those was said, that it's green again:
+  at once for an urgent one, otherwise when the episode is over, so #ops never says green of a check that's red.
+- Silence is an alarm too: cron-health says it's there every five minutes (state 'beat'), and SILENT without a word
+  is an urgent red of its own. Jenkins being down used to look exactly like all being well.
+
+Quieter mustn't mean missed (Justin, #ops, 26 Dec: "not having an alarm when needing is a very bad situation").
 - `known`: a person says until when a red is expected. Off the badge and silent till then, unless it turns urgent.
 
 Jenkins never touches the Task API: it holds the alarm key, which does nothing else. The task page sets the rest
@@ -28,10 +34,14 @@ from datetime import datetime, timedelta, timezone
 
 SOURCE = 'alarm'
 LINES = 'alarm-line'
+BEATS = 'alarm-beat'              # one row a watched job, its last word: kept up to date, never shown
 ROOM = 'ops'
 STATES = ('red', 'green')
+WATCHED = ('cron-health',)         # whose silence is an alarm: the others are watched by it (check-jenkins-jobs.py)
+SILENT = timedelta(minutes=30)
+HEARD = 'has been heard from'      # the stage a watched job's silence is red on
 BLIP = timedelta(minutes=15)
-REPEAT = timedelta(hours=24)
+REPEAT = timedelta(hours=2)
 FLAPS = 6
 LOOKED_BY = timedelta(minutes=45)
 REMIND = timedelta(hours=24)
@@ -65,13 +75,51 @@ def record(job, stage, state, url='', note='', urgent=False):
     ep = next((e for e in episodes(row.created_at) if row.id in e['rows']), None)
     if ep is None:
         return row
-    kinds = {c['kind'] for c in _said_lines(ep)}
-    what, why = name(ep), f': {note}' if note else ''
+    kinds = _open_kinds(_said_lines(ep))
+    why = f': {note}' if note else ''
     if state == 'red' and urgent and 'urgent' not in kinds:
-        _say(ep, 'urgent', f"🚨 {what} can't wait{why}. {WAKES[0]} is being woken to look")
-    elif state == 'green' and kinds and 'green' not in kinds:
-        _say(ep, 'green', f"✓ {what} is green again{why}")
+        _say(ep, 'urgent', f"🚨 {name(ep)} can't wait{why}. {WAKES[0]} is being woken to look", (PERSON,))
+    elif state == 'green' and 'urgent' in kinds:
+        _say(ep, 'green', f"✓ {name(ep)} is green again{why}")
     return row
+
+
+def _open_kinds(lines):
+    """The kinds #ops has heard since it last heard this was green."""
+    kinds = set()
+    for c in lines:
+        kinds = set() if c['kind'] == 'green' else kinds | {c['kind']}
+    return kinds
+
+
+def beat(job, now=None):
+    """A watched job says it's there. True if it's one we watch."""
+    from conversations.models import Message
+    if job not in WATCHED:
+        return False
+    at = (now or datetime.now(timezone.utc)).isoformat()
+    if not Message.objects.filter(source_file=BEATS, content__job=job).update(content={'type': 'alarm-beat', 'job': job, 'at': at}):
+        _row(BEATS, {'type': 'alarm-beat', 'job': job, 'at': at})
+    return True
+
+
+def listen(now=None):
+    """Red, urgent, for each watched job not heard from in SILENT; green when it is again. One never heard from
+    says nothing: its first word starts the watch. [(job, state)] recorded. Every minute (run_due_tasks)."""
+    from conversations.models import Message
+    now = now or datetime.now(timezone.utc)
+    red = {e['job'] for e in episodes(now) if e['stage'] == HEARD and e['red']}
+    done = []
+    for row in Message.objects.filter(source_file=BEATS, content__job__in=WATCHED):
+        job, quiet = row.content['job'], now - datetime.fromisoformat(row.content['at'])
+        if quiet > SILENT and job not in red:
+            record(job, HEARD, 'red', urgent=True, note=f'no word for {int(quiet.total_seconds() // 60)} minutes. Jenkins '
+                                                        f'may be down, and while it is no other check can go red')
+            done.append((job, 'red'))
+        elif quiet <= SILENT and job in red:
+            record(job, HEARD, 'green')
+            done.append((job, 'green'))
+    return done
 
 
 def name(ep):
@@ -227,8 +275,8 @@ def ask_in(said):
 
 
 def speak(now=None):
-    """Say in #ops what each red episode has come to need: [(stage, kind)] said now. Each kind once an episode
-    (an ask, once per wake; a known that ran out, once per known)."""
+    """Say in #ops what each episode has come to need: [(stage, kind)] said now. Each kind once an episode (an ask,
+    once per wake; a known that ran out, once per known), but a reminder, which comes every REMIND."""
     from conversations.models import Message
     from .task_answers import GRACE, said
     now = now or datetime.now(timezone.utc)
@@ -239,11 +287,14 @@ def speak(now=None):
         done.append((ep['stage'], kind))
 
     for ep in episodes(now):
+        if not ep['red'] and now - ep['runs'][-1][1] > REPEAT and _open_kinds(_said_lines(ep)):
+            say(ep, 'green', f"✓ {name(ep)} is green again, since {ep['runs'][-1][1]:%-d %b %H:%M}Z", ())
+            continue
         # A red from before this (no 'quiet') had its lines then.
         if not ep['red'] or not ep['last'].content.get('quiet') or is_known(ep, now) or is_blip(ep, now):
             continue
         lines, what = _said_lines(ep), name(ep)
-        kinds = {c['kind'] for c in lines}
+        kinds = _open_kinds(lines)
         k = ep['known']
         if k and k['until'] <= now and not (ep['urgent'] and ep['urgent'] > k['at']):
             if k['until'] > k['at'] and k['id'] not in {c.get('task') for c in lines}:  # not one a person took back
@@ -270,18 +321,18 @@ def speak(now=None):
                                     f"looked{why}. [The alarm]({_page()})")
                 continue
         times = [c['at'] for c in lines] or ([woke.created_at] if woke is not None else [])
-        if times and 'reminder' not in kinds and 'known-over' not in kinds and now - max(times) >= REMIND:
+        if times and now - max(times) >= REMIND:
             asked = [c for c in lines if c['kind'] == 'ask']
             people, text = ask_in(said(woke)) if asked else ([], '')
-            say(ep, 'reminder', f"🚨 {what} is still red a day on. "
+            say(ep, 'reminder', f"🚨 {what} is still red, since {ep['runs'][-1][0]:%-d %b %H:%M}Z. "
                                 + (f"{WAKES[0]} asked: {text}" if text else 'Nothing was asked of anyone')
                                 + f' · [the alarm]({_page()})', people or (PERSON,))
     return done
 
 
 def notices(who, since):
-    """The lines that ring `who`'s bell (views_moods.notices_for): a reminder, a red nobody looked at, a known
-    that ran out."""
+    """The lines that ring `who`'s bell (views_moods.notices_for): a red that can't wait, one nobody looked at, a
+    reminder, a known that ran out."""
     from conversations.models import Message
     out = []
     for m in (Message.objects.filter(source_file=LINES, created_at__gt=since).select_related('mood')

@@ -92,8 +92,8 @@
 <main>
   <h1>Alarms</h1>
   <p class="lede">A Jenkins check on maybelle that went red. One that clears within {{ board.blip_minutes }} minutes is only
-  here. One that stays red wakes an emergent to look, once, and what it found is under its alarm; red again within a day
-  of going green is the same alarm. <a href="/moods/ops/">#ops</a> hears only what needs a person, or can't wait. The bar's
+  here. One that stays red wakes an emergent to look, once, and what it found is under its alarm; red again within two
+  hours of going green is the same alarm. <a href="/moods/ops/">#ops</a> hears only what needs a person, or can't wait. The bar's
   red badge counts the ones at the top, until each is green or somebody says it's known.</p>
 
   {% for c in board.red %}{% include "conversations/_alarm_card.html" %}{% empty %}

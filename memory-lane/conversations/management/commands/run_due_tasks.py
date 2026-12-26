@@ -18,6 +18,8 @@ class Command(BaseCommand):
         for title, outcome in task_answers.publish_due():
             self.stdout.write(f"run page {title}: {outcome}")
         # A Jenkins check that stays red wakes its task, and #ops hears what it needs (services/alarms.py).
+        for job, state in alarms.listen():
+            self.stdout.write(f"alarm {job}: heard from: {state}")
         for stage, what in alarms.still_red():
             said = what if isinstance(what, str) else f"{what.content['state']} in {what.mood_slug}"
             self.stdout.write(f"alarm {stage}: {said}")
