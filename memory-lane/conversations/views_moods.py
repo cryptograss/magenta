@@ -415,6 +415,9 @@ def api_mood_turns(request, slug):
                                **({'html': render_html(text.get('context') or '')} if text.get('type') == 'handoff' else {}),
                                # A task's prompt, filled in, as it was sent (services/tasks.py).
                                **({'html': render_html(text.get('text') or '')} if text.get('type') == 'task' else {}),
+                               # An alarm's line, in words, with its links (services/alarms.py).
+                               **({'html': render_html(text['words'])}
+                                  if text.get('type') == 'alarm' and text.get('words') else {}),
                                # A comment on a work's page, whole (services/tiding_links._notice; Justin, 9 Nov).
                                **({'html': said_html(text['text'])}
                                   if text.get('type') == 'tiding-comment' and text.get('text') else {})})
@@ -1374,8 +1377,9 @@ def notices_for(name, since, limit=NOTICES_MAX, everything=False):
         kept = [n for n in found if n['kind'] == 'mention'] + mentions
         rest = [n for n in found if n['kind'] != 'mention']
         found = kept + rest[:max(0, limit - len(kept))]
-    from .services import deploy_watches
-    found += talk_page_notices(name, since) + helper_cut_notices(name, since) + deploy_watches.notices(name, since)
+    from .services import alarms, deploy_watches
+    found += (talk_page_notices(name, since) + helper_cut_notices(name, since) + deploy_watches.notices(name, since)
+              + alarms.notices(name, since))
     found.sort(key=lambda n: n['turn']['created_at'], reverse=True)
     return found if len(found) <= limit else _mentions_first(found, limit)
 

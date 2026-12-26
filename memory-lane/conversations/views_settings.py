@@ -13,7 +13,7 @@ from django.http import JsonResponse
 from django.conf import settings
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_GET, require_http_methods, require_safe
+from django.views.decorators.http import require_GET, require_http_methods, require_POST, require_safe
 
 from .models import Mood, Setting, ThinkingEntity
 from .services import mood_auth
@@ -268,6 +268,33 @@ def alarms_page(request):
     to docs reminding us what caused the wake"."""
     from .services import alarms
     return render(request, 'conversations/mood_alarms.html', {'board': alarms.board(), 'embed': True})
+
+
+@require_POST
+def api_alarm_known(request):
+    """A person says a red check is expected for now (services/alarms.py: known). Body: {"id": the episode's,
+    "until": "YYYY-MM-DD", "note": "..."}; until "" takes it back."""
+    from datetime import date, datetime, timedelta, timezone
+    from .services import alarms
+    device, refused = mood_auth.key_device(request, 'mark an alarm known')
+    if refused:
+        return refused
+    if not device.entity.is_biological_human:
+        return JsonResponse({'error': 'what is known is for a person to say'}, status=403)
+    now = datetime.now(timezone.utc)
+    try:
+        body = json.loads(request.body)
+        episode, until = str(body['id']), str(body.get('until') or '')
+        # To the end of that day, UTC.
+        ends = datetime.combine(date.fromisoformat(until), datetime.max.time(), timezone.utc) if until else now
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return JsonResponse({'error': 'expected {"id": ..., "until": "YYYY-MM-DD", "note": ...}'}, status=400)
+    if until and not now < ends <= now + timedelta(days=alarms.KNOWN_DAYS + 1):
+        return JsonResponse({'error': f'until: today, or a day in the next {alarms.KNOWN_DAYS}'}, status=400)
+    row = alarms.mark_known(episode, ends, device.entity_id, str(body.get('note') or '').strip())
+    if row is None:
+        return JsonResponse({'error': 'that check is not red'}, status=404)
+    return JsonResponse({'id': episode, 'until': ends.isoformat() if until else ''}, status=201)
 
 
 @section('tasks')
