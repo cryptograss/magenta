@@ -17,10 +17,12 @@ class Command(BaseCommand):
         # Each task's answer, once its turn is over, written to its run page (services/task_answers.py).
         for title, outcome in task_answers.publish_due():
             self.stdout.write(f"run page {title}: {outcome}")
-        # A Jenkins check still red after a round wakes its task in #ops (services/alarms.py).
+        # A Jenkins check that stays red wakes its task, and #ops hears what it needs (services/alarms.py).
         for stage, what in alarms.still_red():
             said = what if isinstance(what, str) else f"{what.content['state']} in {what.mood_slug}"
             self.stdout.write(f"alarm {stage}: {said}")
+        for stage, kind in alarms.speak():
+            self.stdout.write(f"alarm {stage}: said {kind}")
         # A candidate branch that conflicts wakes its author in its Mood, once per head (services/ramp_conflicts.py).
         for ref, what in ramp_conflicts.due():
             said = what if isinstance(what, str) else f"{what.content['state']} in {what.mood_slug}"

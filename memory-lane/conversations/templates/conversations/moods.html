@@ -5604,6 +5604,12 @@
     }
     if (e.type === 'alarm') {  // a Jenkins check on maybelle turned red, or green again (services/alarms.py)
       el.className = 'event';
+      if (e.html) {  // said since 26 Dec 2026: only what needs someone, in the server's words
+        el.innerHTML = `<div class="body">${e.html}</div> ${esc(stamp(e.created_at))}`;
+        container.appendChild(el);
+        prev = null;
+        return;
+      }
       const what = `<b>${esc(e.job || 'a job')}</b> · ${esc(e.stage || 'a stage')}`;
       const link = e.url ? ` · <a href="${esc(e.url)}" target="_blank" rel="noopener">the build</a>` : '';
       const note = e.note ? `: ${esc(e.note)}` : '';
