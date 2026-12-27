@@ -17,7 +17,9 @@ to tick every item linking the same place, whatever its kind: on 15 Dec 2026
 Skyler verified a show's page, and the bot ticked a question of Justin's that
 linked it ("Decide which is the night once an arthel show has a Show page",
 VersionControl:Todo/connectome, revision 21616). Nobody had answered it, and
-it was found closed twelve days later.
+it was found closed twelve days later. Every Mood list's history, read back
+that day: eight items had been closed that way, in seven of the bot's edits
+since 14 Nov 2026, and four of them had not been done.
 
 The bot: settings.PICKIPEDIA_TODO_BOT_USER / _PASSWORD, a bot password
 (Special:BotPasswords) with "Edit existing pages" and "High-volume (bot)
