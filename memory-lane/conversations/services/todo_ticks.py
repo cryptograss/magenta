@@ -9,6 +9,16 @@ not a character of the rest moves (the YAML isn't read and written back, only
 that one line added, or "done: false" turned true). Once per item a day,
 whichever way the merge was learned (the webhook, or asking GitHub).
 
+A merge finishes every item that links it: the work, and its merge. The two
+other things that finish an item by themselves finish only the items that
+asked for them: a page being verified ticks the verify items linking it, and a
+deploy the deploy items (services/todo_types.py, with_closes). Either used
+to tick every item linking the same place, whatever its kind: on 15 Dec 2026
+Skyler verified a show's page, and the bot ticked a question of Justin's that
+linked it ("Decide which is the night once an arthel show has a Show page",
+VersionControl:Todo/connectome, revision 21616). Nobody had answered it, and
+it was found closed twelve days later.
+
 The bot: settings.PICKIPEDIA_TODO_BOT_USER / _PASSWORD, a bot password
 (Special:BotPasswords) with "Edit existing pages" and "High-volume (bot)
 access", so its edits are marked a bot's -- the wiki feed and Recent changes
@@ -32,11 +42,15 @@ def enabled():
     return bool(getattr(settings, 'PICKIPEDIA_TODO_BOT_USER', '') and getattr(settings, 'PICKIPEDIA_TODO_BOT_PASSWORD', ''))
 
 
-def ticked(text, link):
-    """The page's text with every item linking `link` marked done; the text unchanged if there's none, or they are."""
+def ticked(text, link, only=''):
+    """The page's text with every item linking `link` marked done; the text unchanged if there's none, or they are.
+    With `only`, a type (services/todo_types.py: 'verify', 'deploy'), just the items of that type: what finished
+    was what they asked for, and anything else linking the same place is left as it is."""
     def tick_item(item):
         lines = item.split('\n')
         if not any(re.fullmatch(r'\s+link:\s*["\']?' + re.escape(link) + r'["\']?\s*', line) for line in lines):
+            return item
+        if only and _type(item) != only:
             return item
         for i, line in enumerate(lines):
             done = _DONE.match(line)
@@ -61,6 +75,20 @@ def ticked(text, link):
     return _BLOCK.sub(tick_block, text, count=1)
 
 
+def _type(item):
+    """One item's type, from its own lines, as magenta reads it (todo_types.type_of); '' for lines that can't be
+    read alone, so they are never taken for the type that was asked for."""
+    import yaml
+    from .todo_types import type_of
+    try:
+        read = yaml.safe_load(item)
+    except yaml.YAMLError:
+        return ''
+    if not (isinstance(read, list) and len(read) == 1 and isinstance(read[0], dict)):
+        return ''
+    return type_of({'kind': str(read[0].get('kind') or ''), 'link': str(read[0].get('link') or '')})
+
+
 def _says_done(value):
     """Whether a done: line's value says done, as the list's readers take it (services/todo.parse,
     the wiki's Todo.php): anything but false, no, off, 0 or nothing."""
@@ -78,17 +106,21 @@ def _says_done(value):
 # all a page's waiting ticks, and the page read again after, edited again if
 # any didn't stay.
 GATHER = 2          # seconds a page's first tick waits for others from the same look
-_waiting = {}       # title -> {link}
+_waiting = {}       # title -> {(link, only)}: only, the type of item to tick, or '' for every item linking it
 _lock = threading.Lock()
 
+# What an edit's summary says finished the items, by `only`.
+WHY = {'': 'Merged or closed, says githouse or GitHub', 'verify': 'Verified on the wiki', 'deploy': 'Deployed'}
 
-def tick_later(title, link):
-    """Tick `link`'s item on `title`, with any others for it, in the background; at most once a day each."""
-    if not enabled() or not cache.add(f'todo:tick:{title}:{link}'.lower(), 1, 86400):
+
+def tick_later(title, link, only=''):
+    """Tick `link`'s items on `title` (of the type `only`, if it names one: see ticked), with any others for the
+    page, in the background; at most once a day each."""
+    if not enabled() or not cache.add(f'todo:tick:{title}:{link}{":" + only if only else ""}'.lower(), 1, 86400):
         return
     with _lock:
         first = title not in _waiting
-        _waiting.setdefault(title, set()).add(link)
+        _waiting.setdefault(title, set()).add((link, only))
     if first:
         from .todo import _in_background
         _in_background(_tick_waiting, title)
@@ -168,10 +200,18 @@ class Bot:
         return 'refused'
 
 
+def why(links):
+    """An edit's summary: what finished the items it ticks, and which links, said once for each reason."""
+    reasons = sorted({only for _, only in links})
+    return '; '.join(f"{WHY.get(only, 'Done')}: {', '.join(link for link, o in links if o == only)}" for only in reasons)
+
+
 def tick(title, links, http=None, settle=1.5):
-    """Mark the items linking `links` done on the wiki, in one edit; True if an edit was made and stayed."""
+    """Mark the items linking `links` done on the wiki, in one edit; True if an edit was made and stayed. Each of
+    `links` is a link, for every item linking it, or (link, only) for its items of one type (ticked)."""
     import time
     links = [links] if isinstance(links, str) else list(links)
+    links = [(link, '') if isinstance(link, str) else tuple(link) for link in links]
     bot = Bot(http)
     if not bot.login():
         return False
@@ -183,11 +223,11 @@ def tick(title, links, http=None, settle=1.5):
             return False
         text = revision['slots']['main']['content']
         new = text
-        for link in links:
-            new = ticked(new, link)
+        for link, only in links:
+            new = ticked(new, link, only)
         if new == text:
             return edited  # all done, there
-        done = bot.edit(title, new, 'Merged or closed, says githouse or GitHub: ' + ', '.join(links), revision, minor=True)
+        done = bot.edit(title, new, why(links), revision, minor=True)
         if (done.get('edit') or {}).get('result') == 'Success':
             edited = True
             time.sleep(settle)  # then read it again: did every tick stay?

@@ -177,7 +177,12 @@ def for_mood(mood, http=None, by='', previous_items=None):
         for item in items:
             if (item.get('merged') or item.get('closed') or item.get('verified') or item.get('deployed')) \
                     and item.get('link'):
-                tick_later(title, item['link'])
+                # A merge finishes every item linking it. A page being verified, or a deploy, finishes the items
+                # of that type and no others: a question that links the same page is still a question.
+                if item.get('verified') or item.get('deployed'):
+                    tick_later(title, item['link'], item['type'])
+                else:
+                    tick_later(title, item['link'])
     page = f"{pickipedia_url()}/wiki/{quote(title.replace(' ', '_'))}"
     found = {'page': page, 'edit': f'{page}?action=edit', 'exists': text is not None, 'items': items,
              **({'error': error} if error else {})}

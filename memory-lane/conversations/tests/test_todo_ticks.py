@@ -1,4 +1,5 @@
-"""A merged pull request's item, ticked on the wiki too: one line added, nothing else moved."""
+"""A merged pull request's item, ticked on the wiki too: one line added, nothing else moved. And a verified page's,
+and a deploy's: the items that asked for it, and nothing else that links the same place."""
 
 import difflib
 import os
@@ -9,6 +10,7 @@ from django.test import TestCase, override_settings
 
 from conversations.models import Mood
 from conversations.services import todo, todo_ticks
+from conversations.services import todo_types
 
 HERE = os.path.dirname(__file__)
 LINK = 'https://github.com/jMyles/memory-lane/pull/138'
@@ -45,6 +47,81 @@ class TickedTest(TestCase):
         for value in ('false', 'no', 'off', '0', "''", ''):
             text = f'<todo>\n- task: A\n  link: https://github.com/a/b/pull/1\n  done: {value}\n</todo>\n'
             self.assertIn('  done: true\n', todo_ticks.ticked(text, 'https://github.com/a/b/pull/1'), value)
+
+
+PAGE = 'https://pickipedia.xyz/wiki/Show:ETHPrague2025FirstShow-22575700'
+# VersionControl:Todo/connectome on 15 Dec 2026, cut to the three items that linked one show's page: its verify
+# item, a question of Justin's about it, and the work that made it (done, in words).
+ONE_PAGE_THREE_ITEMS = f'''<todo>
+- task: "Bring arthel's two ETHPrague 2025 shows over as Show pages"
+  who: blu
+  kind: do
+  link: {PAGE}
+  done: "blu, 12 Dec"
+- task: "Verify the ETHPrague 2025 show page, brought over from arthel"
+  who: justin
+  kind: verify
+  link: {PAGE}
+- task: "Decide which is the night once an arthel show has a Show page: the page, with arthel's own entry left out"
+  who: justin
+  kind: decide
+  link: {PAGE}
+  note: "That is a new parameter on Template:Show, so it waits for your yes."
+</todo>
+'''
+
+
+class OnlyWhatAskedForItTest(TestCase):
+    """Skyler verified that page at 03:45:29Z; five seconds later the bot ticked the question with the verify item
+    (revision 21616). Nobody had answered it."""
+
+    def test_a_page_verified_ticks_its_verify_item_and_leaves_a_question_linking_the_same_page(self):
+        new = todo_ticks.ticked(ONE_PAGE_THREE_ITEMS, PAGE, 'verify')
+        changes = [d for d in difflib.ndiff(ONE_PAGE_THREE_ITEMS.splitlines(), new.splitlines()) if d[:1] in '+-']
+        self.assertEqual(changes, ['+   done: true'])
+        self.assertEqual([(i['kind'], i['done']) for i in todo.parse(new)], [('do', True), ('verify', True), ('decide', False)])
+        self.assertEqual(todo_ticks.ticked(new, PAGE, 'verify'), new)  # done already: as it is
+
+    def test_a_merge_still_ticks_every_item_linking_it(self):
+        new = todo_ticks.ticked(ONE_PAGE_THREE_ITEMS, PAGE)
+        self.assertEqual([i['done'] for i in todo.parse(new)], [True, True, True])
+
+    def test_an_items_type_is_read_as_magenta_reads_it(self):
+        def kinds_ticked(only):
+            text = ('<todo>\n- task: A\n  kind: check\n  link: L\n- task: B\n  kind: Verify\n  link: "L"\n'
+                    '- task: C\n  link: L\n- task: D\n  kind: redeploy\n  link: L\n- task: E\n  kind: decide\n  link: L\n</todo>\n')
+            return [i['task'] for i in todo.parse(todo_ticks.ticked(text, 'L', only)) if i['done']]
+        self.assertEqual(kinds_ticked('verify'), ['A', 'B'])  # "check" is a verify too (todo_types.KINDS), in any case
+        self.assertEqual(kinds_ticked('deploy'), ['D'])
+        self.assertEqual(kinds_ticked(''), ['A', 'B', 'C', 'D', 'E'])
+
+    def test_lines_that_cant_be_read_alone_are_never_taken_for_the_type_asked_for(self):
+        text = '<todo>\n- task: "A\n  kind: verify\n  link: L\n</todo>\n'  # a quote never closed
+        self.assertEqual(todo_ticks.ticked(text, 'L', 'verify'), text)
+
+    def test_the_list_asks_for_the_type_that_finished_and_a_merge_for_every_item(self):
+        Mood.objects.create(slug='connectome', title='connectome')
+        branch = 'https://magenta.pickipedia.xyz/ramp/pickipedia/blu/one-night/'
+        page = ONE_PAGE_THREE_ITEMS.replace('</todo>', f'- task: Merge it\n  who: justin\n  link: {branch}\n</todo>')
+        asked = []
+        with override_settings(**BOT), mock.patch.object(todo, '_raw', return_value=page), \
+                mock.patch.object(todo, '_branch_state', return_value='merged'), \
+                mock.patch.object(todo_types, 'verified', lambda titles: {t: True for t in titles}), \
+                mock.patch.object(todo, '_in_background', lambda fn, *args: None), \
+                mock.patch.object(todo_ticks, 'tick_later', lambda *args: asked.append(args)):
+            cache.clear()
+            items = todo.for_mood(Mood.objects.get())['items']
+        self.assertEqual([i['done'] for i in items], [True, True, False, True])  # the question is still open here...
+        title = 'VersionControl:Todo/connectome'
+        self.assertEqual(asked, [(title, PAGE, 'verify'), (title, branch)])  # ...and the bot isn't asked to close it
+
+    def test_the_edit_says_what_finished_them(self):
+        wiki = FakeWiki(ONE_PAGE_THREE_ITEMS.replace('</todo>', f'- task: Merge it\n  link: {LINK}\n</todo>'))
+        with override_settings(**BOT):
+            self.assertTrue(todo_ticks.tick('T', [(PAGE, 'verify'), (LINK, '')], http=wiki, settle=0))
+        self.assertEqual(wiki.edits[0]['summary'],
+                         f'Merged or closed, says githouse or GitHub: {LINK}; Verified on the wiki: {PAGE}')
+        self.assertEqual([i['done'] for i in todo.parse(wiki.text)], [True, True, False, True])
 
 
 class FakeWiki:
@@ -108,7 +185,7 @@ class TickTest(TestCase):
             todo.for_mood(Mood.objects.get())
         title = 'VersionControl:Todo/magenta-interface'  # where the list was found: asked for first
         self.assertEqual(ticks, [(title,)])  # one edit's worth, for that page
-        self.assertEqual(todo_ticks._waiting.pop(title), {LINK})
+        self.assertEqual(todo_ticks._waiting.pop(title), {(LINK, '')})  # a merge: every item linking it
 
     def test_not_set_up_not_ticked(self):
         with override_settings(PICKIPEDIA_TODO_BOT_USER=''):
