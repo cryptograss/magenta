@@ -11,6 +11,10 @@ PREFS = {
     'small_model': ('anthropic/claude-sonnet-5.6', 'The model',
                     "Reads what is pasted in private, and scanned cards, through OpenRouter: any model on "
                     "openrouter.ai/models that sees pictures and gives structured outputs."),
+    'small_model_instructions': ('Instructions:Whirly/Private', 'Its instructions',
+                                 "A PickiPedia page, in the Instructions namespace: how what's pasted in private is read "
+                                 "into cards. A change counts within two minutes of a trusted editor's saving or "
+                                 "verifying it. Until there's such a revision, the copy in Whirly's code is used."),
     'reader': ('magent', 'Who reads what is pasted in public',
                'An emergent, by name. It is woken in the Mood below, as a task of its own.'),
     'reader_mood': ('jams-and-events.whirly-ingest', 'The Mood it reads in',

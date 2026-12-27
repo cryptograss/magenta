@@ -1,0 +1,97 @@
+{% extends "dropoff/_base.html" %}
+{% block main %}
+<h1>Drop off some videos</h1>
+<p class="lede">Links from YouTube, Instagram, Vimeo, or anywhere yt-dlp reads. They go to delivery-kid, get matched to their show, and wait here for your say-so before anything lands on PickiPedia.</p>
+<form class="box" method="post">{% csrf_token %}
+  <label for="pasted" style="margin-top:0">Links, as many as you like, and anything worth knowing about them</label>
+  <textarea id="pasted" name="pasted" placeholder="https://…&#10;https://…&#10;From Barcelona 2023, filmed by a friend">{{ pasted }}</textarea>
+  {% if error %}<p class="err">{{ error }}</p>{% endif %}
+  <div class="foot"><button type="submit">Drop them off</button>{% if said %}<span class="muted">{{ said }}</span>{% endif %}
+    <a class="small" style="margin-left:auto" href="{{ words_url }}" target="_blank" rel="noopener">How they're read ↗</a></div>
+</form>
+
+{% if laptop %}<h2>{{ laptop|length }} need{{ laptop|length|pluralize:"s," }} your computer</h2>
+<div class="box">
+  <p style="margin-top:0">YouTube and a few others turn servers away. Run this in a terminal and your computer fetches them, signed in as you in your browser, and sends them on. Your cookies stay with you.</p>
+  <div class="cmd"><code id="command">{{ command }}</code><button type="button" class="quiet" id="copy">Copy</button></div>
+  <p class="muted small">Change <code>firefox</code> to chrome, safari or brave if that's yours. It needs yt-dlp and ffmpeg (on a Mac: <code>brew install yt-dlp ffmpeg</code>). The key in it is yours, and lasts a day. <a href="{% url 'dropoff:laptop' %}" target="_blank" rel="noopener">Read the script ↗</a></p>
+  <form method="post" action="{% url 'dropoff:leave-ticked' %}" id="waiting">{% csrf_token %}
+  <ul class="plain">{% for d in laptop %}<li><label class="tick"><input type="checkbox" name="id" value="{{ d.pk }}"></label> <a href="{{ d.url }}" target="_blank" rel="noopener">{{ d.title }}</a>{% if d.several %} <span class="muted small">a list</span>{% endif %}
+    {% if "said:" in d.note %}<div class="err small">{{ d.note }}</div>{% endif %}</li>{% endfor %}</ul>
+  <p style="margin-bottom:0"><button class="quiet">Leave out the ticked</button>{% if laptop|length > 3 %} <button type="button" class="quiet" id="all">Tick them all</button>{% endif %}</p></form>
+</div>{% endif %}
+
+{% if moving %}<h2>On the way</h2>
+<div class="box"><ul class="plain">{% for d in moving %}<li id="d-{{ d.pk }}"><a href="{{ d.url }}" target="_blank" rel="noopener">{{ d.title }}</a>
+  <span class="muted small">{{ d.get_state_display }}</span>{% if d.state == 'fetching' %} <progress max="100"{% if d.percent is not None %} value="{{ d.percent|floatformat:0 }}"{% endif %} data-of="{{ d.pk }}"></progress>{% endif %}
+  {% if d.note %}<div class="muted small">{{ d.note }}</div>{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+
+{% if ready %}<h2>{{ ready|length }} to look over</h2>
+<datalist id="nights-venues">{% for id, said, people, venue, day in nights %}{% if venue %}<option value="{{ venue }}">{% endif %}{% endfor %}</datalist>
+{% for d in ready %}<form class="box card" id="d-{{ d.pk }}" method="post" action="{% url 'dropoff:file' d.pk %}">{% csrf_token %}
+  <div class="small"><a href="{{ d.url }}" target="_blank" rel="noopener">{{ d.url }}</a>
+    <span class="muted">{% if d.source.source_uploader %}· {{ d.source.source_uploader }}{% endif %}{% if d.source.source_upload_date %} · put up {{ d.source.source_upload_date }}{% endif %}</span></div>
+  {% if d.note %}<p class="err small">{{ d.note }}</p>{% endif %}
+  <label>Title</label><input type="text" name="title" value="{{ d.card.title }}" maxlength="200">
+  <label>Show{% if d.card.show and d.card.sure != 'yes' %} <b style="color:var(--warn)">· a guess: check it</b>{% endif %}</label>
+  <select name="show"><option value="">Not one of these</option>{% for id, said, people, venue, day in nights %}<option value="{{ id }}" data-people="{{ people }}" data-venue="{{ venue }}" data-day="{{ day }}"{% if id == d.card.show %} selected{% endif %}>{{ said }}</option>{% endfor %}</select>
+  {% if d.card.note %}<div class="muted small" style="margin-top:3px">{{ d.card.note }}</div>{% endif %}
+  <label>Who's playing, with commas between{% if d.night and not d.card.performers %} <b style="color:var(--warn)">· the whole night's lineup: take off whoever isn't in it</b>{% endif %}</label><input type="text" name="performers" value="{{ d.lineup }}">
+  <div class="two"><div><label>Venue</label><input type="text" name="venue" value="{{ d.card.venue }}" list="nights-venues"></div>
+    <div><label>Day it was filmed</label><input type="date" name="date" value="{{ d.card.date }}"></div></div>
+  <label>Filmed by</label><input type="text" name="filmed_by" value="{{ d.card.filmed_by }}">
+  <details{% if d.card.description %} open{% endif %}><summary class="muted small" style="margin-top:8px;cursor:pointer">Description</summary><textarea name="description" aria-label="Description">{{ d.card.description }}</textarea></details>
+  <div class="foot"><button type="submit">Make its draft on PickiPedia</button>
+    <button type="submit" class="quiet" formaction="{% url 'dropoff:leave' d.pk %}" onclick="return confirm('Leave this one out? Its copy on delivery-kid is deleted.')">Leave it out</button></div>
+</form>{% endfor %}{% endif %}
+
+{% if failed %}<h2>Didn't come</h2>
+<div class="box"><ul class="plain">{% for d in failed %}<li><a href="{{ d.url }}" target="_blank" rel="noopener">{{ d.title }}</a>
+  <form method="post" action="{% url 'dropoff:again' d.pk %}">{% csrf_token %}<button class="quiet">Try again</button></form>
+  <form method="post" action="{% url 'dropoff:leave' d.pk %}">{% csrf_token %}<button class="quiet">Leave it out</button></form>
+  <div class="err small">{{ d.note }}</div></li>{% endfor %}</ul></div>{% endif %}
+
+{% if done %}<h2>On PickiPedia</h2>
+<div class="box"><ul class="plain">{% for d in done %}<li id="d-{{ d.pk }}">{% if d.release %}<a href="{{ d.release }}" target="_blank" rel="noopener">{{ d.title }}</a> <span class="small" style="color:var(--ok)">published</span>{% else %}<a href="{{ d.draft_page }}" target="_blank" rel="noopener">{{ d.title }}</a> <span class="muted small">a draft: finalize it there to publish it</span>{% endif %}
+  {% if d.night %}<div class="muted small">{{ d.night.day }} · {{ d.night.title }}</div>{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+
+{{ states|json_script:"states" }}
+<script>
+(function () {
+  const was = JSON.parse(document.getElementById('states').textContent);
+  const copy = document.getElementById('copy');
+  if (copy) copy.onclick = async () => { await navigator.clipboard.writeText(document.getElementById('command').textContent); copy.textContent = 'Copied'; };
+  // Another night picked: its room, its day and its lineup, unless somebody has typed over them.
+  let typed = false;
+  const waiting = document.getElementById('waiting'), all = document.getElementById('all');
+  if (waiting) waiting.addEventListener('input', () => { typed = true; });
+  if (all) all.onclick = () => { typed = true; waiting.querySelectorAll('[name=id]').forEach(i => { i.checked = true; }); };
+  document.querySelectorAll('form.card').forEach(form => {
+    const f = form.elements;
+    form.addEventListener('input', e => { typed = true; if (e.target !== f.show) e.target.dataset.mine = '1'; });
+    f.show.addEventListener('change', () => {
+      const night = f.show.selectedOptions[0].dataset;
+      for (const [name, value] of [['performers', night.people], ['venue', night.venue], ['date', night.day]])
+        if (!f[name].dataset.mine) f[name].value = value || '';
+    });
+  });
+  const token = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  const live = s => ['asked', 'fetching', 'here', 'laptop'].includes(s.state);
+  if (!was.some(live)) return;
+  const key = list => list.map(s => s.id + s.state).sort().join();
+  async function look() {
+    try {
+      const r = await fetch('{% url "dropoff:move" %}', { method: 'POST', headers: { 'X-CSRFToken': token } });
+      if (r.ok) {
+        const { drops } = await r.json();
+        drops.forEach(d => { const bar = document.querySelector(`progress[data-of="${d.id}"]`); if (bar && d.percent != null) bar.value = d.percent; });
+        // Drawn again when something has moved, but never from under someone's typing.
+        if (key(drops) !== key(was) && !typed && !document.getElementById('pasted').value) return location.replace('{% url "dropoff:front" %}');
+      }
+    } catch (e) { /* the network: the next look tells */ }
+    setTimeout(look, document.hidden ? 20000 : 4000);
+  }
+  setTimeout(look, 1500);
+})();
+</script>
+{% endblock %}
