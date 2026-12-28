@@ -17,6 +17,10 @@ without the proposal's badge. And the page's "Listen in Rabbithole" (Template:Li
 pp-listen-stack) is taken out of the words and drawn as a button above them ("a fully rendered button to play on
 rabbithole, as the first bit of content here"): `listen`, {'play': {href, text}, 'trail': {...}}.
 
+A short post marked __POSTER__ is a poster there, a band of colour to a paragraph, and here too: `bands`, on its
+tiding's page whole, and its first band on the list of tidings in place of a headline (`poster`). Justin,
+#interfaces, 28 Dec 2026: "how will they show on tidings?"
+
 A post (somebody's own writing, User:Name/Title, read on the wiki in its Broadside skin) opens here under the
 same masthead it has there: `post`, {'headline', 'kicker', 'dek', 'author': {'name', 'url', 'avatar'},
 'published', 'reads', 'cap'}, from the wiki's own card of the page (api.php?action=pagecard). Justin, 13 Nov
@@ -27,7 +31,8 @@ a post writes in its own body (pp-dek-source, pp-kicker-source), isn't said agai
 
 import hashlib
 import re
-from html import escape
+import time
+from html import escape, unescape
 from html.parser import HTMLParser
 from urllib.parse import unquote
 
@@ -37,10 +42,13 @@ SHORT = 40           # fewer characters than this: a dateline or a byline, not o
 CAP_CHARS = 80       # a post's paragraph of fewer characters is a line, not the one its large first letter stands on
 PICTURE_MIN = 120    # the file's width in pixels, at least
 PICTURE_RATIO = 3.0  # longer side over shorter, at most
+# A short post marked __POSTER__ is a poster on the wiki, and here (bands). The wiki's own limits, Posts/Post::poster.
+POSTER_CHARS, POSTER_BANDS = 1200, 8
+POSTER_KEPT = 30 * 86400  # seconds: what the list of tidings draws while a fresh reading is on its way
 KEPT, MISS = 600, 60  # seconds: an edit shows within ten minutes; a wiki that didn't answer is asked again soon
 # Bump when lead_of reads a page differently: its key changes, so a deploy shows the new reading at once,
 # not after an opening the old code kept runs out (Justin, 12 Nov: merged and redeployed, "why no refreshed?").
-SHAPE = 3
+SHAPE = 4
 # A Release has its own page (tiding_links._release_of). A File: is a page too: its picture, whole, over what
 # its page says (Justin, 3 Dec: "allow any pickipedia page to be a tiding").
 NOT_ARTICLES = ('special', 'release', 'media')
@@ -78,8 +86,9 @@ class _Lead(HTMLParser):
     """The top-level paragraphs of a parsed page (as escaped HTML, and their length as text) and its first
     picture worth showing."""
 
-    def __init__(self, base, post=False):
+    def __init__(self, base, post=False, whole=False):
         super().__init__(convert_charrefs=True)
+        self.whole = whole    # every paragraph is the post's own, a link alone in one too (a poster)
         self.base = base
         self.post = post      # read for a post drawn under its masthead: what the masthead says isn't read again
         self.raw = 0          # inside this many <style>s and <script>s: not words
@@ -179,7 +188,7 @@ class _Lead(HTMLParser):
             html = re.sub(r'\s+', ' ', html).strip()
             text = re.sub(r'<[^>]+>', '', html)
             # Nothing but a link ("edit", from a template on the page): the page's furniture, not its words.
-            kept = bool(text.strip() and self.bare)
+            kept = bool(text.strip() and (self.bare or self.whole))
             if kept:
                 self.blocks.append(('p', html, len(text)))
             if not self.cap_done and not self.source and len(re.sub(r'\s+', ' ', ''.join(self.plain)).strip()) >= CAP_CHARS:
@@ -319,6 +328,69 @@ def lead_of(html, base, post=False):
     return lead
 
 
+def bands(html, base):
+    """A poster's paragraphs, all of them, as its bands (PickiPedia's Posts/Post::poster and poster.css; change one,
+    change the other): [{'html', 'plain', 'n', 'w'}]. `plain` is without links, for the list, where the whole band
+    is one. n is the square root of its characters and w its longest word: the stylesheet sizes the type from them.
+    [] if it isn't a few plain paragraphs after all (edited since the wiki's card said so)."""
+    reader = _Lead(base, True, whole=True)
+    reader.feed(html)
+    reader.close()
+    blocks = reader.blocks
+    if (not blocks or any(kind != 'p' for kind, _, _ in blocks) or len(blocks) > POSTER_BANDS
+            or sum(chars for _, _, chars in blocks) > POSTER_CHARS):
+        return []
+    out = []
+    for _, words, _ in blocks:
+        text = unescape(re.sub(r'<[^>]+>', '', words)).strip()
+        # "ideas/sounds/energies" may break after a stroke, and a dash stays with the word before it: in the words
+        # only, not in a tag's address.
+        drawn = ''.join(part if part.startswith('<') else
+                        re.sub(r'(?<=[^\s/]/)(?=[^\s/])', '<wbr>', part.replace(' - ', '\xa0- '))
+                        for part in re.split(r'(<[^>]+>)', words) if part)
+        longest = max(len(word) for word in re.split(r'\s+|(?<=/)', text))
+        out.append({'html': drawn, 'plain': re.sub(r'</?a\b[^>]*>', '', drawn),
+                    'n': f'{max(len(text), 40) ** .5:.2f}', 'w': min(max(longest, 8), 24)})
+    return out
+
+
+def _poster_key(title):
+    return f'tidings:poster:{SHAPE}:' + hashlib.sha1(title.encode()).hexdigest()
+
+
+def poster(url):
+    """A post's poster for the list of tidings, or None: {'first': a band, 'stripes': one for each
+    of the rest, 'author', 'published'}. Never waits on the
+    wiki: it answers with what was last read, and a reading more than KEPT old, or none, is made afresh behind it,
+    for the next look."""
+    from django.core.cache import cache
+    from .mood_view import pickipedia_url
+    title = title_of(url, pickipedia_url())
+    if not title or not is_post(title):
+        return None
+    kept = cache.get(_poster_key(title))
+    if kept is None or time.time() - kept['at'] > KEPT:
+        _ask(title, url)
+    return kept['poster'] if kept else None
+
+
+def _ask(title, url):
+    """Read a post again on a thread of its own, once a minute at most."""
+    from django.core.cache import cache
+    from . import mood_cache
+    if cache.add(_poster_key(title) + ':asked', 1, MISS):
+        mood_cache.spawn(wiki_lead, url)
+
+
+def _keep_poster(title, lead):
+    from django.core.cache import cache
+    drawn = None
+    if lead.get('bands'):
+        drawn = {'first': lead['bands'][0], 'stripes': list(range(1, len(lead['bands']))),
+                 'author': lead['post']['author']['name'], 'published': lead['post']['published']}
+    cache.set(_poster_key(title), {'poster': drawn, 'at': time.time()}, POSTER_KEPT)
+
+
 def _key(title):
     return f'tidings:wiki:{SHAPE}:' + hashlib.sha1(title.encode()).hexdigest()
 
@@ -329,6 +401,11 @@ def forget(title):
     title = re.sub(r'\s+', ' ', (title or '').replace('_', ' ')).strip()
     if title:
         cache.delete(_key(title))
+        if cache.get(_poster_key(title)) is not None:  # on the list: read now, so the next look has the edit
+            from urllib.parse import quote
+            from .mood_view import pickipedia_url
+            cache.delete(_poster_key(title) + ':asked')
+            _ask(title, f"{pickipedia_url()}/wiki/{quote(title.replace(' ', '_'), safe=':/')}")
 
 
 def wiki_lead(url, http=None):
@@ -347,6 +424,8 @@ def wiki_lead(url, http=None):
     try:
         found = _fetch(title, base, http) or {}
         cache.set(key, found, KEPT)
+        if is_post(title):
+            _keep_poster(title, found)
     except Exception:  # noqa: BLE001 -- the link's page shows without it
         found = {}
         cache.set(key, found, MISS)
@@ -391,6 +470,7 @@ def post_of(card, base):
             'author': {'name': words(author.get('name'), 80), 'url': own(author.get('url')),
                        'avatar': own(author.get('avatar'))},
             'published': published,
+            'poster': post.get('poster') is True,
             'reads': ("a minute's read" if minutes == 1 else f"{minutes} minutes' read") if minutes else ''}
 
 
@@ -449,4 +529,6 @@ def _fetch(title, base, http=None):
         # The large first letter, on the paragraph its own page sets it on (lead_of's 'cap').
         post['cap'] = lead.pop('cap')
         lead['post'] = post
+        if post['poster']:
+            lead['bands'] = bands(html, base)
     return lead

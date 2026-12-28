@@ -1,0 +1,27 @@
+{% comment %}A short post's bands, as its page on PickiPedia has them (skins.broadside/poster.css; change one, change the
+other): the shorter a paragraph, the louder it is set. --n is the square root of its characters, --w its longest
+word, which always fits (services/wiki_lead.bands). On the list, .bands-row: its first band, and a stripe for each of
+the rest.{% endcomment %}
+<style>
+  @font-face { font-family: "Caprasimo"; src: url("/moods/caprasimo.woff2") format("woff2"); font-display: block; }
+  .bands { --loud: .5; container-type: inline-size; display: block; margin: 4px 0 8px; border-radius: 10px; overflow: hidden;
+           font-family: "Caprasimo", "Cooper Black", Georgia, serif; }
+  .bands .band { display: block; margin: 0; padding: clamp(14px, 3cqw, 30px) clamp(16px, 3.6cqw, 36px); line-height: 1.12;
+                 letter-spacing: -.01em; overflow-wrap: anywhere; text-wrap: pretty;
+                 font-size: clamp(17px, min(100cqw * var(--loud) / var(--n), 140cqw / var(--w)), 64px); }
+  .bands .band:nth-child(3n + 1) { background: light-dark(#9a3b1b, #33140c); color: light-dark(#ffeccb, #ffb48a); }
+  .bands .band:nth-child(3n + 2) { background: light-dark(#f1bf4b, #2e2409); color: light-dark(#2b1a10, #f4cf6a); }
+  .bands .band:nth-child(3n) { background: light-dark(#1f4a3d, #0f2a22); color: light-dark(#f6ead0, #a9e0c2); }
+  .bands .band a { color: inherit; text-decoration: underline; text-decoration-thickness: .05em; text-underline-offset: .12em; }
+  a.bands:hover { text-decoration: none; filter: brightness(1.06); }
+  .bands.bands-row .band { padding: 14px 18px; font-size: clamp(17px, 2.9cqw, 23px); line-height: 1.2; }
+  .bands.bands-row .band.stripe { height: 7px; padding: 0; }
+  .thelink:has(.bands) > .body { flex: 1; min-width: 0; }
+  .bands-by { display: flex; align-items: center; gap: 9px; margin: 0 0 6px; font-size: 13.5px; color: var(--muted); }
+  .bands-by img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; object-position: 50% 22%; }
+  .bands-by .who { color: var(--ink); font-weight: 650; }
+  .bands-by button { all: unset; cursor: pointer; color: var(--accent); }
+  .bands-by button:hover { text-decoration: underline; }
+  .bands-by button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (max-width: 560px) { .bands { --loud: 1.05; } }
+</style>

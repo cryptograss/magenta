@@ -493,6 +493,9 @@ def promote(message, by, url=None, title=None, tags=None, http=None, with_news=F
                                    title=(title or '').strip()[:MAX_TITLE] or title_for(url, http),
                                    tags=_clean_tags(tags))
     _changed()
+    if not cid:
+        from .wiki_lead import poster
+        poster(tiding.address)  # a short post's poster is read now, behind this, so the list has it to draw
     return (tiding, True) if with_news else tiding
 
 
@@ -1208,6 +1211,7 @@ def listed(limit=LISTED, viewer=None, order='top'):
     from .links import current
     from .mood_view import prose, snippet_of
     from .retract import DELETED
+    from .wiki_lead import poster
     index = current()
     knob = knobs.global_values([knobs.TIDINGS_PINNED, 'tidings_age_hours', 'tidings_gravity', 'tidings_comment_weight'])
     pins = list(knob[knobs.TIDINGS_PINNED] or [])
@@ -1253,6 +1257,7 @@ def listed(limit=LISTED, viewer=None, order='top'):
             'snippet': snippet_of(text)[:200],
             'release': release_cid(tiding.url) or '',
             'poster': release_embed(release_cid(tiding.url))['poster'] if release_cid(tiding.url) else '',
+            'bands': None if release_cid(tiding.url) else poster(tiding.address),
             'comments': count(_tree(message.id, index)) + said.get(str(tiding.id), 0),
             'talk': people_said(_tree(message.id, index), agents) + people.get(str(tiding.id), 0),
             'tags': tiding.tags or [],
