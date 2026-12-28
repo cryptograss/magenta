@@ -420,6 +420,7 @@
     }
   }
 </script>
+{% if tiding.wiki.bands %}{% include "conversations/_bands.html" %}{% endif %}
 {% include "conversations/mood_tiding_tools.html" %}
 {% if viewer %}
 <script>
@@ -671,7 +672,13 @@
             title="{% if tiding.mine %}Take your upvote back{% else %}Upvote{% endif %}" aria-label="upvote">▲</button>
       <span class="score">{{ tiding.score }}</span></span>
     <span class="body">
+      {% if tiding.wiki.bands %}{% with w=tiding.wiki %}
+      <!-- A short post marked __POSTER__: its poster, whole, as its page on PickiPedia has it; its words stand for a title. -->
+      <article class="bands">{% for band in w.bands %}<p class="band" style="--n:{{ band.n }};--w:{{ band.w }}">{{ band.html|safe }}</p>{% endfor %}</article>
+      <div class="bands-by">{% if w.post.author.avatar %}<img src="{{ w.post.author.avatar }}" alt="" width="30" height="30">{% endif %}<span>{% if w.post.author.url %}<a class="who" href="{{ w.post.author.url }}" target="_blank" rel="noopener">{{ w.post.author.name }}</a>{% else %}<b class="who">{{ w.post.author.name }}</b>{% endif %}{% if w.post.published %} · {{ w.post.published }}{% endif %} · <a href="{{ tiding.url }}" target="_blank" rel="noopener">on PickiPedia</a> · <button type="button" class="copybands">copy the words</button></span></div>
+      {% endwith %}{% else %}
       <a class="title" href="{{ tiding.url }}" rel="noopener noreferrer" target="_blank">{{ tiding.title }}</a><span class="host">({{ tiding.host }})</span>{% if tiding.may_retitle %}<button type="button" class="retitle" data-tiding="{{ tiding.id }}" title="Give it another title">✎</button>{% endif %}
+      {% endif %}
       <div class="meta muted">{% if tiding.embed.kind == 'release' %}uploaded by {{ tiding.said_by|default:"someone" }} · promoted by {{ tiding.by|default:"someone" }}{% elif tiding.said_by == tiding.by %}posted and promoted by {{ tiding.by|default:"someone" }}{% else %}posted by {{ tiding.said_by|default:"someone" }} · promoted by {{ tiding.by|default:"someone" }}{% endif %}
         · {{ tiding.at|date:"M j, g:i A" }} · <a href="/moods/{{ tiding.mood }}/#m-{{ tiding.message }}" title="as said, in #{{ tiding.mood }}">in #{{ tiding.mood }}</a>{% if not work %} · <a class="share" href="/tidings/{{ tiding.id }}/" target="_top" title="This tiding's own address, to share: on a phone, the share sheet; elsewhere, copied">🔗 share</a>{% endif %}{% if tiding.may_withdraw %}<button type="button" class="withdraw" data-tiding="{{ tiding.id }}" data-back="/tidings/?embed=1" title="Take it off Tidings">take it off</button>{% endif %}
         {% if tiding.may_withdraw %}<button type="button" class="mute" data-mute="/api/tidings/{{ tiding.id }}/" title="{% if tiding.muted %}Its 'new comment by' lines are quiet in the Mood; click to hear them again{% else %}Keep this link's 'new comment by' lines out of the Mood{% endif %}">{% if tiding.muted %}🔇 muted in mood{% else %}🔊 in mood{% endif %}</button>{% endif %}</div>
@@ -681,7 +688,7 @@
       <div class="post"><div class="words">{{ tiding.post|safe }}</div></div>
       {% endif %}
       {% if tiding.tags %}<div class="tags">{% for tag in tiding.tags %}<span class="chip">#{{ tag }}</span>{% endfor %}</div>{% endif %}
-      {% if tiding.wiki %}{% with w=tiding.wiki %}
+      {% if tiding.wiki and not tiding.wiki.bands %}{% with w=tiding.wiki %}
       <!-- A PickiPedia page, as an article opens (Justin, 11 Nov: "the first couple paragraphs or so ... as well
            as a pic if there is one"): its picture, its first paragraphs (services/wiki_lead), and the way to the rest. -->
       <article class="wikilead{% if w.post %} broadside{% if w.more %} more{% endif %}{% endif %}{% if w.file %} file{% endif %}">
@@ -1100,6 +1107,15 @@
     }
   })();
 </script>
+{% if tiding.wiki.bands %}<script>
+  // A poster's words, copied as they were written.
+  document.querySelector('.copybands').addEventListener('click', async e => {
+    const b = e.currentTarget, was = 'copy the words';
+    const words = [...document.querySelectorAll('.bands .band')].map(p => p.textContent.replace(/\s+/g, ' ').trim()).join('\n\n');
+    try { await navigator.clipboard.writeText(words); b.textContent = '✓ copied'; } catch (err) { b.textContent = "couldn't copy"; }
+    setTimeout(() => { b.textContent = was; }, 1500);
+  });
+</script>{% endif %}
 <script>
   // 🔗 share: the tiding's own address, never this frame's ?embed=1, which has no card where it's pasted
   // (Justin, 13 Nov). A phone's share sheet where there is one; else it's copied, and says so.
@@ -1108,7 +1124,7 @@
     if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
     e.preventDefault();
     const url = new URL(a.getAttribute('href'), location.origin).href;
-    const title = (document.querySelector('.thelink .title') || {}).textContent || document.title;
+    const title = JSON.parse(document.getElementById('tidingTitle').textContent) || document.title;
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
       try { await navigator.share({ title: title.trim(), url }); return; } catch (err) { if (err.name === 'AbortError') return; }
     }

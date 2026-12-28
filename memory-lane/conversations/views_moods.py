@@ -1810,6 +1810,17 @@ def app_icon(request, size, kind='icon'):
     return response
 
 
+@require_safe
+def poster_font(request):
+    """The type a short post is drawn in on Tidings (_bands.html): Caprasimo, under the SIL Open Font License."""
+    from pathlib import Path
+    from django.http import HttpResponse
+    font = Path(__file__).parent / 'assets' / 'fonts' / 'caprasimo.woff2'
+    response = HttpResponse(font.read_bytes(), content_type='font/woff2')
+    response['Cache-Control'] = 'public, max-age=31536000, immutable'
+    return response
+
+
 SERVICE_WORKER = """// magenta: here so the page can be installed as an app. It caches
 // nothing: every request goes to the network, as if it weren't here --
 // but for a share from another app, kept for the page to offer.

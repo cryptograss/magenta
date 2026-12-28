@@ -62,6 +62,7 @@ urlpatterns = [
     path('moods/share/', views_moods.app_share, name='mood_app_share'),  # before <mood>: a share, not a Mood
     path('moods/icon-<int:size>.png', views_moods.app_icon, name='mood_app_icon'),
     path('moods/mark-<int:size>.png', views_moods.app_icon, {'kind': 'mark'}, name='mood_app_mark'),
+    path('moods/caprasimo.woff2', views_moods.poster_font, name='mood_poster_font'),
     path('moods/<mood:slug>/instructions/', views_settings.instructions_page, name='mood_instructions'),
     path('moods/<mood:slug>/rules/', views_settings.rules_page, name='mood_rules'),
     path('moods/<mood:slug>/', views_moods.moods_page, name='mood'),

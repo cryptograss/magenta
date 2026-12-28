@@ -44,7 +44,7 @@
   .links .meta { font-size: 12.5px; color: var(--muted); margin-top: 1px; }
   /* A release on Tidings: its poster still and ▶ beside it, and its title opens its page here, where it plays
      and is talked about by the moment (tiding_links.discussion); its Release page is a step further. */
-  .links li.release .body { flex: 1; min-width: 0; }
+  .links li.release .body, .links li.short .body { flex: 1; min-width: 0; }
   .links a.rthumb { flex: none; position: relative; display: block; width: 104px; height: 64px; border-radius: 7px; overflow: hidden;
                     background: linear-gradient(135deg, var(--accent-soft), var(--code)); order: 0; }
   .links a.rthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -104,6 +104,7 @@
     parent.postMessage({ magentaGo: to.pathname + to.search + to.hash }, location.origin);
   });
 </script>{% endif %}
+{% include "conversations/_bands.html" %}
 {% include "conversations/mood_tiding_tools.html" %}
 </head>
 <body>
@@ -130,15 +131,15 @@
   {% if tidings.links %}
   <ol class="links">
   {% for link in tidings.links %}
-    <li id="t-{{ link.id }}" class="{% if link.pinned %}pinned{% endif %}{% if link.release %} release{% endif %}">
+    <li id="t-{{ link.id }}" class="{% if link.pinned %}pinned{% endif %}{% if link.release %} release{% endif %}{% if link.bands %} short{% endif %}">
       <span class="rank"><span class="num">{{ forloop.counter }}</span>
         <button type="button" class="vote{% if link.mine %} mine{% endif %}" data-vote="/api/tidings/{{ link.id }}/vote/"
                 title="{% if link.mine %}Take your upvote back{% else %}Upvote{% endif %}" aria-label="upvote">▲</button>
         <span class="score">{{ link.score }}</span></span>
       {% if link.release %}<a class="rthumb" href="/tidings/{{ link.id }}/?embed=1" title="Play it, and see what's said at which moment"><img loading="lazy" src="{{ link.poster }}" alt="" onerror="this.remove()"><span class="play" aria-hidden="true">▶</span></a>{% endif %}
       <span class="body">
-        {% if link.release %}<span class="chip rel">release</span><a class="title" href="/tidings/{{ link.id }}/?embed=1">{{ link.title }}</a>{% else %}<a class="title" href="{{ link.url }}" rel="noopener noreferrer" target="_blank">{{ link.title }}</a>{% endif %}<span class="host">({{ link.host }})</span>{% if link.pinned %}<span class="pin" title="Pinned to the top">📌</span>{% endif %}{% if link.may_retitle %}<button type="button" class="retitle" data-tiding="{{ link.id }}" title="Give it another title">✎</button>{% endif %}
-        <div class="meta">{% if link.release %}uploaded by {{ link.said_by|default:"someone" }} · promoted by {{ link.by|default:"someone" }}{% elif link.said_by == link.by %}posted and promoted by {{ link.by|default:"someone" }}{% else %}posted by {{ link.said_by|default:"someone" }} · promoted by {{ link.by|default:"someone" }}{% endif %}
+        {% if link.bands %}{% with b=link.bands %}<a class="bands bands-row" href="/tidings/{{ link.id }}/?embed=1" title="{{ link.title }}: all of it, and what's said about it"><span class="band">{{ b.first.plain|safe }}</span>{% for stripe in b.stripes %}<span class="band stripe" aria-hidden="true"></span>{% endfor %}</a>{% endwith %}{% else %}{% if link.release %}<span class="chip rel">release</span><a class="title" href="/tidings/{{ link.id }}/?embed=1">{{ link.title }}</a>{% else %}<a class="title" href="{{ link.url }}" rel="noopener noreferrer" target="_blank">{{ link.title }}</a>{% endif %}<span class="host">({{ link.host }})</span>{% endif %}{% if link.pinned %}<span class="pin" title="Pinned to the top">📌</span>{% endif %}{% if link.may_retitle and not link.bands %}<button type="button" class="retitle" data-tiding="{{ link.id }}" title="Give it another title">✎</button>{% endif %}
+        <div class="meta">{% if link.bands %}{{ link.bands.author }}{% if link.bands.published %} · {{ link.bands.published }}{% endif %} · {% endif %}{% if link.release %}uploaded by {{ link.said_by|default:"someone" }} · promoted by {{ link.by|default:"someone" }}{% elif link.said_by == link.by %}posted and promoted by {{ link.by|default:"someone" }}{% else %}posted by {{ link.said_by|default:"someone" }} · promoted by {{ link.by|default:"someone" }}{% endif %}
           · <a href="/tidings/{{ link.id }}/?embed=1">{{ link.comments }} comment{{ link.comments|pluralize }}</a>
           · <a href="/moods/{{ link.mood }}/#m-{{ link.message }}" title="{{ link.said_by }}: “{{ link.snippet }}”">{{ link.at|date:"M j, g:i A" }} in #{{ link.mood }}</a>{% if link.may_withdraw %}<button type="button" class="withdraw" data-tiding="{{ link.id }}" title="Take it off Tidings">take it off</button>{% endif %}{% if link.may_pin %}<button type="button" class="pinit" data-tiding="{{ link.id }}" data-on="{{ link.pinned|yesno:'0,1' }}" title="{% if link.pinned %}Let it go from the top{% else %}Keep it at the top of Tidings{% endif %}">{% if link.pinned %}unpin{% else %}pin{% endif %}</button>{% endif %}</div>
       </span>
