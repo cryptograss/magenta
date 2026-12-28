@@ -506,7 +506,7 @@ def api_alarms(request):
 
     Body: {"job": "cron-health", "stage": "maybelle disk", "state": "red"|"green",
            "url": "<the build>", "note": "<why, in a few words>", "urgent": true}.
-    `urgent`, with red: it can't wait. What #ops hears of it, and when: services/alarms.py.
+    `urgent`, with red: it can't wait. {"job": ..., "state": "beat"}: the job is there. What #ops hears of it, and when: services/alarms.py.
     """
     from .services import alarms
 
@@ -517,9 +517,11 @@ def api_alarms(request):
         return JsonResponse({'error': 'unauthorized'}, status=401)
     try:
         body = json.loads(request.body)
-        job, stage, state = str(body['job']).strip(), str(body['stage']).strip(), str(body['state'])
+        job, stage, state = str(body['job']).strip(), str(body.get('stage') or '').strip(), str(body['state'])
     except (ValueError, KeyError, TypeError):
         return JsonResponse({'error': 'expected {"job": ..., "stage": ..., "state": ...}'}, status=400)
+    if state == 'beat':
+        return JsonResponse({'job': job, 'state': state, 'watched': alarms.beat(job)}, status=201)
     if not job or not stage or state not in alarms.STATES:
         return JsonResponse({'error': f'job and stage: words; state: one of {alarms.STATES}'}, status=400)
     url = str(body.get('url') or '')
