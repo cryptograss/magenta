@@ -477,8 +477,8 @@ def also_then(tour, first, last):
         days = show.days()
         if days and days[0] <= last and days[-1] >= first:
             out.append((show.place, days[0], days[-1], show))
-    for a in Appointment.objects.filter(start__lte=last).filter(Q(end__gte=first) | Q(end__isnull=True, start__gte=first)):
-        out.append((('🤫 ' if a.hush else '') + a.title, a.start, a.end or a.start, None))
+    for a, start, end in Appointment.during(first, last):
+        out.append((('🤫 ' if a.hush else '') + a.title, start, end, None))
     return sorted(out, key=lambda x: x[1])
 
 

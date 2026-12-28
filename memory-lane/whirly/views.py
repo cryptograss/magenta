@@ -586,7 +586,7 @@ def _day_rows(first, last, today):
         for d in on:
             if d in by_day:
                 by_day[d].append(show)
-    appointments = list(Appointment.objects.filter(start__lte=last).filter(Q(end__gte=first) | Q(end__isnull=True, start__gte=first)))
+    appointments = Appointment.during(first, last)
     media_on = {}
     for item in (MediaItem.objects.filter(date__gte=first, date__lte=last, status__in=[MediaItem.BOOKED, MediaItem.OUT])
                  .select_related('contact')):           # what airs or came out that day; not the day it was pitched
@@ -603,7 +603,7 @@ def _day_rows(first, last, today):
             'day': d, 'offset': n, 'today': n == 0, 'past': n < 0, 'weekend': d.weekday() >= 5,
             'month_ends': (d + timedelta(1)).month != d.month,
             'shows': sorted(by_day[d], key=lambda s: (order.get(s.status, 9), s.place)),
-            'appointments': [a for a in appointments if a.covers(d)],
+            'appointments': [a for a, start, end in appointments if start <= d <= end],
             'media': media_on.get(d, []),
             'moon': cal.moon(d),
             'block': (f'{blocks[d][0]:,}', blocks[d][1]) if d in blocks else None,

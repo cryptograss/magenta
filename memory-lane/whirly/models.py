@@ -583,7 +583,7 @@ class Access(models.Model):
 
 class Appointment(models.Model):
     """Not a show of ours, but in the calendar: a festival we're going to, a birthday, somebody's appointment, a flight,
-    someone else's show we want to know about. Private, as everything here is; `hush` marks one that isn't announced, so
+    someone else's show we want to know about. A birthday comes round every year from its first. Private, as everything here is; `hush` marks one that isn't announced, so
     whoever sees it knows not to pass it on (Justin, #interfaces.other-web, 28 Dec 2026)."""
 
     FESTIVAL = 'festival'
@@ -612,8 +612,31 @@ class Appointment(models.Model):
     def __str__(self):
         return self.title
 
-    def covers(self, day):
-        return self.start <= day <= (self.end or self.start)
+    @property
+    def yearly(self):
+        return self.kind == self.BIRTHDAY
+
+    def times(self, first, last):
+        """[(first day, last day)] each time it falls in those days: once, but a birthday every year from its start.
+        One on 29 February is on the 28th in a year without it."""
+        length = (self.end or self.start) - self.start
+        years = range(max(self.start.year, first.year - 1), last.year + 1) if self.yearly else [self.start.year]
+        out = []
+        for year in years:
+            try:
+                start = self.start.replace(year=year)
+            except ValueError:
+                start = self.start.replace(year=year, day=28)
+            if start <= last and start + length >= first:
+                out.append((start, start + length))
+        return out
+
+    @classmethod
+    def during(cls, first, last):
+        """[(entry, first day, last day)] for everything that falls in those days, a birthday once for each year."""
+        found = cls.objects.filter(start__lte=last).filter(
+            models.Q(kind=cls.BIRTHDAY) | models.Q(end__gte=first) | models.Q(end__isnull=True, start__gte=first))
+        return [(item, start, end) for item in found for start, end in item.times(first, last)]
 
 
 class Column(models.Model):

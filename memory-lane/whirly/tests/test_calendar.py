@@ -259,6 +259,28 @@ class NotOursTest(TestCase):
         self.client.post(f'/whirly/appointments/{item.pk}/', {'title': item.title, 'kind': 'show', 'start': day})     # announced now
         self.assertNotIn('🤫 Sample', self.client.get('/whirly/').content.decode())
 
+    def test_a_birthday_comes_round(self):
+        pat = Appointment.objects.create(title="Pat's birthday", kind='birthday', start=date(2027, 3, 3))
+        Appointment.objects.create(title='Dentist', kind='appointment', start=date(2027, 3, 3))
+        leap = Appointment.objects.create(title="Jo's birthday", kind='birthday', start=date(2028, 2, 29))
+        eve = Appointment.objects.create(title="Sam's birthday", kind='birthday', start=date(2026, 12, 31), end=date(2027, 1, 1))
+
+        def said(first, last):
+            return sorted((a.title, start.isoformat()) for a, start, _ in Appointment.during(first, last))
+        self.assertEqual(said(date(2027, 3, 1), date(2027, 3, 31)), [('Dentist', '2027-03-03'), ("Pat's birthday", '2027-03-03')])
+        self.assertEqual(said(date(2031, 3, 1), date(2031, 3, 31)), [("Pat's birthday", '2031-03-03')])
+        self.assertEqual(said(date(2026, 3, 1), date(2026, 3, 31)), [])                      # not before its first
+        self.assertEqual(pat.times(date(2028, 1, 1), date(2029, 12, 31)),
+                         [(date(2028, 3, 3), date(2028, 3, 3)), (date(2029, 3, 3), date(2029, 3, 3))])
+        self.assertEqual([t[0] for t in leap.times(date(2028, 1, 1), date(2029, 12, 31))], [date(2028, 2, 29), date(2029, 2, 28)])
+        self.assertEqual(eve.times(date(2030, 1, 1), date(2030, 1, 5)), [(date(2029, 12, 31), date(2030, 1, 1))])
+
+    def test_a_birthday_on_the_page(self):
+        start = cal.read_day('1 June', self.today).replace(year=self.today.year - 5)
+        item = Appointment.objects.create(title="Pat's birthday", kind='birthday', start=start)
+        self.assertContains(self.client.get('/whirly/?before=0&after=365'), "Pat&#x27;s birthday <span")
+        self.assertContains(self.client.get(f'/whirly/appointments/{item.pk}/'), 'Birthday, every year from')
+
     def test_pasted(self):
         day = (self.today + timedelta(40)).isoformat()
         events = [{'title': "Pat's birthday", 'kind': 'birthday', 'start': day, 'end': day, 'url': '', 'unannounced': '', 'notes': ''},

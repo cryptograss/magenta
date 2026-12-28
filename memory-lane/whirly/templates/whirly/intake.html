@@ -93,7 +93,7 @@
     <div class="row">
       <div><label for="{{ f }}start">First day{% if p.day %}: {{ p.day|date:"l j F Y" }}{% endif %}</label><input type="date" id="{{ f }}start" name="{{ f }}start" value="{{ p.start }}"></div>
       <div><label for="{{ f }}end">Last day (if more)</label><input type="date" id="{{ f }}end" name="{{ f }}end" value="{{ p.end }}"></div>
-      <div><label for="{{ f }}what">Kind</label><select id="{{ f }}what" name="{{ f }}what">{% for value, label in kinds %}<option value="{{ value }}"{% if p.what == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div><label for="{{ f }}what">Kind</label><select id="{{ f }}what" name="{{ f }}what">{% for value, label in kinds %}<option value="{{ value }}"{% if p.what == value %} selected{% endif %}>{{ label }}{% if value == 'birthday' %}, every year{% endif %}</option>{% endfor %}</select></div>
       <div><label for="{{ f }}url">Link</label><input type="url" id="{{ f }}url" name="{{ f }}url" value="{{ p.url }}" placeholder="https://"></div>
     </div>
     <label class="hush"><input type="checkbox" name="{{ f }}hush" value="yes"{% if p.hush %} checked{% endif %}> 🤫 Not announced yet</label>

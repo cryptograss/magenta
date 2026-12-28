@@ -44,7 +44,7 @@
     <div class="row">
       <div><label for="p-start">First day</label><input type="date" id="p-start" name="start" required></div>
       <div><label for="p-end">Last day (if more)</label><input type="date" id="p-end" name="end"></div>
-      <div><label for="p-kind">Kind</label><select id="p-kind" name="kind">{% for value, label in kinds %}<option value="{{ value }}"{% if value == 'other' %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div><label for="p-kind">Kind</label><select id="p-kind" name="kind">{% for value, label in kinds %}<option value="{{ value }}"{% if value == 'other' %} selected{% endif %}>{{ label }}{% if value == 'birthday' %}, every year{% endif %}</option>{% endfor %}</select></div>
       <div><label for="p-url">Link</label><input type="url" id="p-url" name="url" placeholder="https://"></div>
     </div>
     <label class="hush"><input type="checkbox" name="hush" value="yes"> 🤫 Not announced yet</label>
