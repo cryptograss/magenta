@@ -110,6 +110,7 @@ HEADLINE_MIN = 14    # a cut leaves at least this much ("BETA: the pane's displa
 LEADS = {'merge': ('merge',), 'deploy': ('redeploy', 'deploy'), 'verify': ('verify',), 'decide': ('decide',),
          'review': ('review',)}
 _WIKILINK = re.compile(r'\[\[([^\[\]|]+?)(?:\|([^\[\]]+?))?\]\]')
+_BRANCH_FIRST = re.compile(r'^[\w.-]+:[\w.-]+/\S*[^\s:,;]:\s+(\S.{7,})$')
 _CUT = re.compile(r': | \(|; |\. | — | – | - ')
 # What holds someone else up comes first; an emergent's own job, last.
 NEED_ORDER = ('merge', 'deploy', 'review', 'decide', 'verify', 'hands', 'make', 'work')
@@ -125,6 +126,10 @@ def headline(item, limit=HEADLINE_MAX):
     first, _, rest = text.partition(' ')
     if first.lower().rstrip(':') in LEADS.get(item.get('type') or type_of(item), ()) and len(rest) >= 3:
         text = rest
+    # "magenta:re/foo: what it does": a merge's row says what it does, not only what its branch is called.
+    named = _BRANCH_FIRST.match(text)
+    if named and (item.get('type') or type_of(item)) == 'merge':
+        text = named.group(1)
     if len(text) <= HEADLINE_WHOLE:
         return text
     for cut in _CUT.finditer(text):
@@ -135,6 +140,21 @@ def headline(item, limit=HEADLINE_MAX):
     if len(text) <= limit:
         return text
     return text[:limit - 1].rsplit(' ', 1)[0].rstrip(' ,;:(') + '…'
+
+
+def own(item, emergents):
+    """Whether an item is the emergents' own: their type of job ('work'), or it names emergents only. The rest wait
+    on a person."""
+    from .glance import person_key
+    who = [person_key(w) for w in item.get('who') or []]
+    return item.get('type') == 'work' or bool(who and all(w in emergents for w in who))
+
+
+def with_own(items):
+    """Each item with 'own': the emergents' own job, which the list puts after what waits on people."""
+    from conversations.models import ThinkingEntity
+    emergents = set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
+    return [{**item, 'own': own(item, emergents)} for item in items]
 
 
 def said_url(said):

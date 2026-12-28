@@ -1552,6 +1552,8 @@ def pronouns_shown(said, known):
 TYPING_NOTE = recovered('line', 'typing')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
 ANNOUNCED_NOTE = recovered('line', 'announced')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
 REACTED_NOTE = recovered('line', 'reacted')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
+BRIEF_MISSING = recovered('line', 'todo-brief-missing')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
+BRIEF_BEHIND = recovered('line', 'todo-brief-behind')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
 CANDIDATES_NOTE = recovered('line', 'candidates')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
 CANDIDATES_TOLD = 80   # candidates listed at most; the rest counted
 
@@ -3257,7 +3259,7 @@ class MoodPoller:
         except Exception:
             page = None
         return (self.typing_lines(page, slug) + self.pronoun_lines(page) + self.local_time_lines(page) + self.announced_lines(slug, page) + self.reacted_lines(slug, page)
-                + self.nearmiss_lines(slug, page)
+                + self.nearmiss_lines(slug, page) + self.brief_lines(slug, page)
                 + self.candidates_slot(slug)
                 # Open polls, on every kind of wake: a quiet look too (re's review of #157).
                 + (open_polls(self.agent, page) if page else [])
@@ -3320,6 +3322,15 @@ class MoodPoller:
             if local:
                 shown.append(f'{"you" if name == self.agent else name} {local}')
         return ['', wake_line(self.texts, 'local-time', LOCAL_TIME_NOTE, said='; '.join(shown))] if shown else []
+
+    def brief_lines(self, slug, page):
+        """The Mood's to-do list has moved on from its summary, or waits on people with none: who's woken here knows
+        the work, so is asked to write it (Justin, #docs-tests-qa, 28 Dec 2026: "an always-updated executive summary")."""
+        behind = (page or {}).get('todo_brief') or {}
+        if behind.get('missing'):
+            return ['', wake_line(self.texts, 'todo-brief-missing', BRIEF_MISSING, slug=slug, count=behind['missing'])]
+        said = ', '.join(f'{behind[k]} {k}' for k in ('new', 'done') if behind.get(k))
+        return ['', wake_line(self.texts, 'todo-brief-behind', BRIEF_BEHIND, slug=slug, said=said)] if said else []
 
     def typing_lines(self, page, slug=None):
         """Who is typing or recording here right now (Justin, 28 Oct: "the emergents are able to see both and

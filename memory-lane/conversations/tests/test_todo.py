@@ -1,5 +1,7 @@
 """A Mood's to-do list: YAML on PickiPedia, shown beside the Mood, pointed to in every wake."""
 
+from unittest import mock
+
 from django.core.cache import cache
 from django.test import Client, SimpleTestCase, TestCase
 
@@ -187,6 +189,70 @@ class ForMoodTest(TestCase):
         cache.set('todo:magenta-interface', {'page': 'p', 'edit': 'e', 'exists': True, 'items': []}, 60)
         self.assertEqual(Client().get('/api/moods/magenta-interface/todo/').json()['edit'], 'e')
         self.assertEqual(Client().get('/api/moods/nowhere/todo/').status_code, 404)
+
+
+class BriefTest(TestCase):
+    """The list's summary, first in it, and whether the list has moved on since (Justin, 28 Dec 2026)."""
+
+    BRIEF = ('- brief: |\n    **Justin, first:** merge it.\n    - The rest can wait: [[Magenta:Tour]].\n  by: re\n  at: 26725435\n')
+
+    def setUp(self):
+        from conversations.models import ThinkingEntity
+        cache.clear()
+        self.mood = Mood.objects.create(slug='brief', title='brief')
+        ThinkingEntity.objects.get_or_create(name='re', defaults={'is_biological_human': False})
+
+    def read(self, *tasks, brief=BRIEF, own=()):
+        body = brief + ''.join(f'- task: {t}\n  who: justin\n  kind: hands\n' for t in tasks) \
+            + ''.join(f'- task: {t}\n  who: re\n  kind: check\n' for t in own)
+        cache.delete(f'todo:{self.mood.slug}')
+        return todo.for_mood(self.mood, http=FakeWiki({'VersionControl:Todo/brief': f'<todo>\n{body}</todo>'}))
+
+    def test_it_heads_the_list_and_is_no_item_of_it(self):
+        found = self.read('Put the key in the vault')
+        self.assertEqual([i['task'] for i in found['items']], ['Put the key in the vault'])
+        self.assertEqual(found['brief'], {'text': '**Justin, first:** merge it.\n- The rest can wait: [[Magenta:Tour]].',
+                                          'by': 're', 'at': '26725435', 'new': [], 'done': 0})
+        self.assertIsNone(todo.brief_behind('brief'))
+
+    def test_it_says_what_came_and_went_since_it_was_written(self):
+        self.read('Put the key in the vault', 'Try the door')
+        found = self.read('Try the door', 'Send the letter')
+        self.assertEqual((found['brief']['new'], found['brief']['done']), (['Send the letter'], 1))
+        self.assertEqual(todo.brief_behind('brief'), {'new': 1, 'done': 1})
+        again = self.read('Try the door', 'Send the letter', brief=self.BRIEF.replace('26725435', '26725500'))
+        self.assertEqual((again['brief']['new'], again['brief']['done']), ([], 0))
+        self.assertIsNone(todo.brief_behind('brief'))
+
+    def test_the_emergents_own_jobs_are_marked_and_never_put_it_behind(self):
+        self.read('Put the key in the vault')
+        found = self.read('Put the key in the vault', own=['See the tests pass'])
+        self.assertEqual([i['own'] for i in found['items']], [False, True])
+        self.assertIsNone(todo.brief_behind('brief'))
+
+    def test_a_list_with_five_for_people_and_none_wants_one(self):
+        self.assertIsNone(self.read(*'abcd', brief='')['brief'])
+        self.assertIsNone(todo.brief_behind('brief'))
+        self.read(*'abcde', brief='')
+        self.assertEqual(todo.brief_behind('brief'), {'missing': 5})
+
+    def test_a_list_that_cant_be_read_leaves_it_as_it_was(self):
+        self.read('a')
+        self.read('a', 'b')
+        cache.delete('todo:brief')
+        todo.for_mood(self.mood, http=FakeWiki({'VersionControl:Todo/brief': '<todo>\n- task: "x\n</todo>'}))
+        self.assertEqual(todo.brief_behind('brief'), {'new': 1, 'done': 0})
+
+    def test_a_wake_says_so(self):
+        from poller.mood_poller import MoodPoller
+        lines = lambda behind: ' '.join(MoodPoller.brief_lines(mock.Mock(texts=None), 'brief', {'todo_brief': behind}))
+        self.assertEqual(lines(None), '')
+        self.assertIn('VersionControl:Todo/brief) has moved on from its summary: 2 new, 1 done', lines({'new': 2, 'done': 1}))
+        self.assertIn('has 7 items waiting on people and no summary', lines({'missing': 7}))
+
+    def test_the_moods_page_carries_it_for_the_runner(self):
+        self.read(*'abcde', brief='')
+        self.assertEqual(self.client.get('/api/moods/brief/turns/').json()['todo_brief'], {'missing': 5})
 
 
 class WakeTest(TestCase):

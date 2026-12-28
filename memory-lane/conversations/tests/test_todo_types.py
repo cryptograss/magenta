@@ -32,6 +32,16 @@ class TypeTest(TestCase):
         self.assertEqual(rows['decide']['open'], 1)
 
 
+class MergeHeadlineTest(TestCase):
+
+    def test_a_merges_row_says_what_it_does_not_what_its_branch_is_called(self):
+        line = lambda task, kind='merge': tt.headline({'task': task, 'kind': kind})
+        self.assertEqual(line('Merge magenta:re/pi-look-only-paths: a look-only turn on Pi reads only its files'),
+                         'a look-only turn on Pi reads only its files')
+        self.assertEqual(line('Merge magenta:magent/foo'), 'magenta:magent/foo')
+        self.assertEqual(line('Say what magenta:re/foo: does', 'decide'), 'Say what magenta:re/foo: does')
+
+
 class SaidTest(TestCase):
     """Each item says which message asked for it, and is written short (Justin, 21 Nov, #at-a-glance: "a maximum
     of 120 characters and a link to a message, so that the human can see the conversation that prompted the
@@ -81,7 +91,7 @@ class HeadlineTest(TestCase):
 
     def test_the_type_s_own_verb_is_left_to_its_glyph(self):
         self.assertEqual(self.line('Merge magenta:magent/at-a-glance: the right pane\'s second leaf, who\'s on what',
-                                   'merge'), 'magenta:magent/at-a-glance')
+                                   'merge'), "the right pane's second leaf, who's on what")
         self.assertEqual(self.line('Redeploy maybelle', 'deploy'), 'maybelle')
         self.assertEqual(self.line('Decide: unpin all 11 Coconut remnants?', 'decide'), 'unpin all 11 Coconut remnants?')
         self.assertEqual(self.line('Merge', 'merge'), 'Merge')                       # nothing else to show
@@ -291,11 +301,11 @@ class PageTest(TestCase):
                 found = (params or {}).get('title') == 'Cryptograss:Moods/m1/todo'
                 return mock.Mock(status_code=200 if found else 404, text=page)
         make, merge = todo.all_todos(http=Wiki())['items']   # newest first: the page's last
-        self.assertEqual((merge['headline'], merge['type'], merge['who_keys']), ('magenta:magent/foo', 'merge', ['justin']))
+        self.assertEqual((merge['headline'], merge['type'], merge['who_keys']), ('a long account of what it does and why it matters', 'merge', ['justin']))
         self.assertEqual((make['headline'], make['who_keys']), ('Chart a song', []))
         self.assertLess(merge['rank'], make['rank'])
         html = self.client.get('/todo/?embed=1').content.decode()
         self.assertIn('id="todo-items"', html)                 # the items, for the page to group, sort and filter
-        self.assertIn('"headline": "magenta:magent/foo"', html)
+        self.assertIn('"headline": "a long account of what it does and why it matters"', html)
         self.assertIn('id="todoWhos"', html)
         self.assertEqual(self.client.get(f'/api/moods/{m.slug}/todo/').json()['types']['merge'][0], '🪢')
