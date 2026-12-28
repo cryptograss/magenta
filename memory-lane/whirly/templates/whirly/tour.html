@@ -62,7 +62,7 @@
 {% endblock %}
 {# calendar_map.html is this page too, for every show to come: `tour` is empty there. #}
 {% block main %}
-{% block top %}<p class="muted"><a href="{% url 'whirly:tours' %}">← Tours</a></p>
+{% block top %}<p class="muted"><a href="{% url 'whirly:board' %}#tours">← Shows and tours</a></p>
 <h1>{{ tour.name }}</h1>
 {% if tour.notes %}<p class="lede" style="white-space:pre-wrap">{{ tour.notes }}</p>{% endif %}{% endblock %}
 {% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}

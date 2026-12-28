@@ -11,7 +11,7 @@
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 {% endblock %}
 {% block main %}
-<p class="muted"><a href="{% url 'whirly:calendar' %}">← Calendar</a> · <a href="{% url 'whirly:board' %}">Shows</a></p>
+<p class="muted"><a href="{% url 'whirly:front' %}#calendar">← Calendar</a> · <a href="{% url 'whirly:board' %}">Shows</a></p>
 <h1>{% if show.venue %}{{ show.venue.name }}{% else %}{{ show.scene.name }}{% endif %}
   <span class="pill {{ show.status }}">{{ show.get_status_display }}</span>{% if show.show_type %} <span class="pill">{{ show.get_show_type_display|lower }}</span>{% endif %}{% if show.production %} <span class="pill">{{ show.production }}</span>{% endif %}{% for m in show.merch %} <span class="pill">{{ m }}</span>{% endfor %}</h1>
 <p class="lede">

@@ -7,7 +7,7 @@
   .err { color: var(--err); }
 {% endblock %}
 {% block main %}
-<p class="muted"><a href="{% url 'whirly:calendar' %}">← Calendar</a></p>
+<p class="muted"><a href="{% url 'whirly:front' %}#calendar">← Calendar</a></p>
 <h1>Your own columns</h1>
 <p class="lede">Columns of the band's own on the calendar, after the block: a practice log, who has the van, what we're working up. Click a day's box on the calendar to write in it. Deleting a column deletes what's written in it.</p>
 {% if error %}<p class="err">{{ error }}</p>{% endif %}

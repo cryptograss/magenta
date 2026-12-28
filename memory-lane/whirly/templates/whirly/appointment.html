@@ -2,7 +2,7 @@
 {% block title %}{{ item.title }}{% endblock %}
 {% block style %}.row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } form.box { max-width: 560px; }{% endblock %}
 {% block main %}
-<p class="muted"><a href="{% url 'whirly:calendar' %}">← Calendar</a></p>
+<p class="muted"><a href="{% url 'whirly:front' %}#calendar">← Calendar</a></p>
 <h1>{{ item.title }}</h1>
 <p class="lede">{{ item.get_kind_display }} · {{ item.start|date:"D j M Y" }}{% if item.end %} to {{ item.end|date:"D j M Y" }}{% endif %}{% if item.added_by %} · added by {{ item.added_by }}{% endif %}{% if item.url %} · <a href="{{ item.url }}" rel="noopener">link ↗</a>{% endif %}</p>
 <form class="box" method="post">{% csrf_token %}

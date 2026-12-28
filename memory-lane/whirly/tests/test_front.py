@@ -1,7 +1,8 @@
 """Whirly's front page (Justin, 19 Dec 2026): the box anything is pasted into, read in private or in public; the
-next five days, the mail, the next shows; Whirly's settings; a confirmed show's page on PickiPedia."""
+calendar, the mail, the next shows; Whirly's settings; a confirmed show's page on PickiPedia."""
 
 import json
+import re
 import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -60,10 +61,9 @@ class FrontPageTest(Base):
         page = self.client.get('/whirly/').content.decode()
         self.assertIn('name="pasted"', page)
         self.assertIn('id="how-private" value="private" checked', page)        # private unless rocked over
-        self.assertEqual(page.count('data-href="/whirly/calendar/"'), 5)        # five days, each to the calendar
-        days = page.split('<table class="days">')[1].split('</table>')[0]
+        days = page.split('<table class="cal">')[1].split('</table>')[0]
         self.assertIn('Sample Hall', days)
-        self.assertNotIn('Far Room', days)
+        self.assertIn('Far Room', days)                                         # the whole calendar, not the next few days
         nexts = page.split('Our next shows')[1].split('Mail in')[0]
         self.assertIn('Sample Hall', nexts)
         self.assertIn('Far Room', nexts)
@@ -74,8 +74,24 @@ class FrontPageTest(Base):
         self.assertIn('1 new', page)
         self.assertIn('Re: Avails?', page.split('Mail out')[1])
 
-    def test_the_calendar_has_its_own_address_now(self):
-        self.assertIn('<table class="cal"', self.client.get('/whirly/calendar/').content.decode())
+    def test_the_calendars_old_address_leads_to_it(self):
+        self.assertRedirects(self.client.get('/whirly/calendar/?before=1&after=400'), '/whirly/?before=1&after=400#calendar')
+        self.assertEqual(Client().get('/whirly/calendar/').status_code, 403)
+
+    def test_the_bar(self):
+        def bar(url):
+            page = self.client.get(url).content.decode()
+            within = page.split('<nav class="within"')[1].split('</nav>')[0] if '<nav class="within"' in page else ''
+            on = lambda html: re.findall(r'aria-current="page">([^<]+)<', html)  # noqa: E731
+            return on(page.split('<nav>')[1].split('</nav>')[0]), re.findall(r'>([^<]+)</a>', within), on(within)
+        comms, settings = ['Mail', 'Texts', 'Contacts'], ['Settings', "Who's in"]
+        self.assertEqual(bar('/whirly/'), ([], [], []))
+        self.assertEqual(bar('/whirly/board/'), (['Shows'], [], []))
+        self.assertEqual(bar('/whirly/mail/'), (['Comms'], comms, ['Mail']))
+        self.assertEqual(bar('/whirly/texts/'), (['Comms'], comms, ['Texts']))
+        self.assertEqual(bar('/whirly/contacts/'), (['Comms'], comms, ['Contacts']))
+        self.assertEqual(bar('/whirly/settings/'), (['Settings'], settings, ['Settings']))
+        self.assertEqual(bar('/whirly/people/'), (['Settings'], settings, ["Who's in"]))
 
     def test_private(self):
         self.assertEqual(Client().get('/whirly/').status_code, 403)

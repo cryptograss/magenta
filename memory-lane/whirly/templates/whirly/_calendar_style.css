@@ -1,0 +1,57 @@
+  .top { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; justify-content: space-between; }
+  .adds { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; align-items: center; }
+  .adds .hint { font-size: 12.5px; }
+  dialog.add { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink);
+               padding: 14px 16px; width: min(560px, calc(100vw - 24px)); }
+  dialog.add::backdrop { background: rgba(0, 0, 0, .35); }
+  dialog.add h2 { margin: 0 0 8px; }
+  dialog.add .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  dialog.add .tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+  dialog.add .tabs button[aria-pressed="false"] { border-color: var(--line); background: var(--panel); color: var(--muted); font-weight: 500; }
+  dialog.add .foot { display: flex; gap: 8px; justify-content: flex-end; margin: 12px 0 0; }
+  @media (max-width: 480px) { dialog.add .row, .row3 { grid-template-columns: 1fr; } }
+  /* The calendar scrolls in a box of its own, so the page opens at its top (Justin, 16 Dec 2026). */
+  .calbox { position: relative; }
+  .wrap { overflow: auto; height: min(70vh, 720px); min-height: 320px; border: 1px solid var(--line);
+          border-radius: 8px; background: var(--panel); overscroll-behavior: contain; }
+  table.cal { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 13px; }
+  .cal th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font-size: 11.5px;
+            color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .cal td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .cal td.n, .cal td.dow, .cal td.date, .cal td.blk, .cal td.moon { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .cal td.n { text-align: right; color: var(--muted); }
+  .cal td.blk { color: var(--muted); font-size: 12px; }
+  .cal td.blk .est { opacity: .75; }
+  .cal tr.weekend td.dow, .cal tr.weekend td.date { color: var(--accent); }
+  .cal tr.past td { opacity: .55; }
+  .cal tr.today td { background: var(--accent-soft); opacity: 1; }
+  .cal tbody tr[data-day] { cursor: copy; }
+  .cal tbody tr[data-day]:hover td:not(.mine) { background: var(--accent-soft); }
+  .cal td.dow .t { font-size: 11px; color: var(--muted); margin-left: 3px; }
+  /* Back to today, once it's scrolled out of the box (Justin, 17 Dec 2026). */
+  #to-today { position: fixed; right: 18px; bottom: 18px; z-index: 2; box-shadow: 0 2px 8px rgba(0,0,0,.25);
+              background: var(--panel); }
+  #to-today[hidden] { display: none; }
+  .cal tr.today td.n { color: var(--accent); font-weight: 700; }
+  .cal tr.month td { padding: 10px 8px 4px; font-weight: 700; font-size: 12.5px; color: var(--ink); background: var(--bg);
+                     border-bottom: 1px solid var(--line); opacity: 1; }
+  .show { display: inline-block; margin: 1px 4px 1px 0; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line);
+          font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+  .show:hover { text-decoration: none; border-color: var(--accent); }
+  .show.maybe { border-style: dashed; }
+  .show.wanted { color: var(--muted); }
+  .show.pitched { color: #3b7dd8; border-color: #3b7dd8; }
+  .show.held { color: var(--warn); border-color: var(--warn); }
+  .show.confirmed { color: #fff; background: var(--ok); border-color: var(--ok); font-weight: 600; }
+  .show.played { color: var(--ok); border-color: var(--ok); }
+  .show .ty { font-size: 11px; opacity: .8; margin-left: 3px; }
+  .appt { display: inline-block; margin: 1px 4px 1px 0; font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+  .appt .k { font-size: 11px; color: var(--muted); }
+  .moon .ev { font-weight: 700; font-size: 11.5px; margin-left: 2px; }
+  .moon .pct { color: var(--muted); font-size: 12px; }
+  td.mine { min-width: 7em; cursor: text; }
+  td.mine:hover { outline: 1px dashed var(--line); outline-offset: -3px; }
+  td.mine:empty::after { content: ''; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+  p.more { margin: 10px 0; display: flex; gap: 14px; font-size: 13px; }
+  .undated { margin: 0 0 12px; font-size: 13px; }

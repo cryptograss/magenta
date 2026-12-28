@@ -18,10 +18,33 @@
   .scenes { list-style: none; margin: 0; padding: 0; }
   .scenes li { padding: 3px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
   details.closed { margin-top: 14px; }
+  .tours { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: baseline; margin: 0 0 16px; font-size: 13px; }
+  .tours a.tour { padding: 2px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); }
+  .tours a.tour:hover { border-color: var(--accent); text-decoration: none; }
+  .tours summary { cursor: pointer; color: var(--accent); }
+  .tours details[open] { flex-basis: 100%; }
+  .tours form { max-width: 560px; margin-top: 8px; }
+  .tours textarea { min-height: 8.5em; }
+  .err { color: var(--err); font-weight: 600; }
 {% endblock %}
 {% block main %}
 <h1>Shows</h1>
 <p class="private">Private: the dates here are the band's until a show is confirmed, and deal terms and lodging stay here always.</p>
+
+<div class="tours" id="tours">
+  <strong>Tours</strong>
+  {% for t, n, when in tours %}<a class="tour" href="{% url 'whirly:tour' t.pk %}">🗺️ {{ t.name }} <span class="muted">{{ n }} show{{ n|pluralize }}{% if when %} · {{ when }}{% endif %}</span></a>{% endfor %}
+  <details{% if tour_error %} open{% endif %}><summary>+ A new tour</summary>
+<form class="box" method="post" action="{% url 'whirly:tours' %}">{% csrf_token %}
+  {% if tour_error %}<p class="err" role="alert">{{ tour_error }}</p>{% endif %}
+  <label for="t-name">Its name</label>
+  <input type="text" id="t-name" name="name" required maxlength="200" value="{{ typed.name }}" placeholder="Summer 2027, up the coast">
+  <label for="t-lines">Its first shows, one a line: a place, and when. Loose is fine; no days at all is fine too</label>
+  <textarea id="t-lines" name="lines" placeholder="Asheville, July 5&#10;New York sometime between July 15th and July 27th&#10;Floyd, Virginia, July 8-10&#10;Burlington, VT, early August">{{ typed.lines }}</textarea>
+  <p style="margin-bottom:0"><button type="submit">Put it on the map</button></p>
+</form>
+  </details>
+</div>
 
 <div class="cols">
 {% for status, label, shows in columns %}
@@ -34,6 +57,7 @@
         {% if s.venue and s.scene %}{{ s.scene.name }} · {% elif s.venue.where %}{{ s.venue.where }} · {% endif %}
         {% if s.date %}{{ s.date|date:"D j M Y" }}{% elif s.maybe_dates %}maybe {{ s.maybe_text }}{% elif s.date_note %}{{ s.date_note }}{% else %}no date yet{% endif %}
         {% if s.contact %}<br>with {{ s.contact.name }}{% endif %}
+        {% if s.tour %}<br>🗺️ {{ s.tour.name }}{% endif %}
       </div>
     </a>
     {% empty %}

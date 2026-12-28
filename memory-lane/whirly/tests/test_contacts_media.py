@@ -214,7 +214,7 @@ class MediaTest(TestCase):
         self.assertIn('WSMP: Sunday Sample Hour', self.client.get('/whirly/media/?kind=radio').content.decode())
         self.assertNotIn('WSMP: Sunday Sample Hour', self.client.get('/whirly/media/?kind=podcast').content.decode())
         # on the calendar, the day it airs
-        cal_page = self.client.get('/whirly/calendar/').content.decode()
+        cal_page = self.client.get('/whirly/').content.decode()
         self.assertIn('WSMP: Sunday Sample Hour', cal_page)
         self.assertIn('radio play, booked', cal_page)
         # and on the contact's page
@@ -243,7 +243,7 @@ class MediaTest(TestCase):
         self.assertIn('sent to 2', page)
         self.assertNotIn('name="to" value="%d"' % self.jo.pk, page)     # not offered again
         # a pitch isn't on the calendar
-        self.assertNotIn('Sample Record Out Now', self.client.get('/whirly/calendar/').content.decode())
+        self.assertNotIn('Sample Record Out Now', self.client.get('/whirly/').content.decode())
 
     def test_private(self):
         anyone = Client()
