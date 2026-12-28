@@ -13,7 +13,7 @@
 {% endif %}
 <div class="adds">
   <button type="button" data-add="show">+ A show</button>
-  <button type="button" class="quiet" data-add="else">+ Something else: a fest, a family day, travel</button>
+  <button type="button" class="quiet" data-add="else">+ Something else: a birthday, an appointment, someone's show</button>
   <span class="muted hint">or click a day</span>
 </div>
 <dialog class="add" id="add">
@@ -40,13 +40,14 @@
     <datalist id="scene-names">{% for sc in scenes %}<option value="{{ sc.name }}">{% endfor %}</datalist>
   </form>
   <form method="post" action="{% url 'whirly:appointment_add' %}" data-pane="else" hidden>{% csrf_token %}
-    <label for="p-title">What</label><input type="text" id="p-title" name="title" required placeholder="a festival we're going to">
+    <label for="p-title">What</label><input type="text" id="p-title" name="title" required placeholder="a birthday, a dentist, a friend's show">
     <div class="row">
       <div><label for="p-start">First day</label><input type="date" id="p-start" name="start" required></div>
       <div><label for="p-end">Last day (if more)</label><input type="date" id="p-end" name="end"></div>
-      <div><label for="p-kind">Kind</label><select id="p-kind" name="kind">{% for value, label in kinds %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+      <div><label for="p-kind">Kind</label><select id="p-kind" name="kind">{% for value, label in kinds %}<option value="{{ value }}"{% if value == 'other' %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div><label for="p-url">Link</label><input type="url" id="p-url" name="url" placeholder="https://"></div>
     </div>
+    <label class="hush"><input type="checkbox" name="hush" value="yes"> 🤫 Not announced yet</label>
     <p class="foot"><button type="button" class="quiet" data-close>Never mind</button><button type="submit">Add it</button></p>
   </form>
 </dialog>
@@ -70,7 +71,7 @@
       <td class="dow">{{ r.day|date:"D" }}</td>
       <td class="date">{{ r.day|date:"j M" }}</td>
       <td>{% for s in r.shows %}<a class="show {{ s.status }}{% if not s.settled %} maybe{% endif %}" href="{% url 'whirly:show' s.pk %}" title="{{ s.get_status_display }}{% if not s.settled %}, not settled{% endif %}{% if s.production %}; {{ s.production }}{% endif %}">{{ s.place }}{% if not s.settled %}?{% endif %}{% if s.show_type %}<span class="ty">{{ s.get_show_type_display|lower }}</span>{% endif %}</a>{% endfor %}</td>
-      <td>{% for m in r.media %}<a class="appt" href="{% url 'whirly:media_item' m.pk %}">{{ m.label }} <span class="k">{{ m.get_kind_display|lower }}{% if m.status == 'booked' %}, booked{% endif %}</span></a>{% endfor %}{% for a in r.appointments %}<a class="appt" href="{% url 'whirly:appointment' a.pk %}">{{ a.title }} <span class="k">{{ a.get_kind_display|lower }}</span></a>{% endfor %}</td>
+      <td>{% for m in r.media %}<a class="appt" href="{% url 'whirly:media_item' m.pk %}">{{ m.label }} <span class="k">{{ m.get_kind_display|lower }}{% if m.status == 'booked' %}, booked{% endif %}</span></a>{% endfor %}{% for a in r.appointments %}<a class="appt" href="{% url 'whirly:appointment' a.pk %}"{% if a.hush %} title="Not announced yet: keep it to ourselves"{% endif %}>{% if a.hush %}🤫 {% endif %}{{ a.title }} <span class="k">{{ a.get_kind_display|lower }}</span></a>{% endfor %}</td>
       <td class="moon" title="{{ r.moon.percent }}% lit, {% if r.moon.waxing %}waxing{% else %}waning{% endif %}{% if r.moon.at %}; {{ r.moon.event }} at {{ r.moon.at_text }}{% endif %}">{{ r.moon.emoji }} <span class="pct">{{ r.moon.percent }}%</span>{% if r.moon.event %}<span class="ev">{{ r.moon.event }}</span>{% endif %}</td>
       <td class="blk">{% if r.block %}{% if r.block.1 %}{{ r.block.0 }}{% else %}<span class="est">≈{{ r.block.0 }}</span>{% endif %}{% endif %}</td>
       {% for c, text in r.cells %}<td class="mine" data-column="{{ c.pk }}" data-day="{{ r.day|date:'Y-m-d' }}" title="{{ c.name }}, {{ r.day|date:'j M' }}: click to write">{{ text }}</td>{% endfor %}

@@ -39,13 +39,13 @@
 {% elif item.note and item.state == 'read' %}<p class="err">{{ item.note }}</p>{% endif %}
 
 {% for n, p, error in cards %}{% if p.saved %}
-  <div class="box proposal done">✓ Saved: {% if p.saved.kind == 'contact' %}<a href="{% url 'whirly:contact' p.saved.pk %}">{{ p.saved.name }}</a>, a contact{% elif p.saved.kind == 'show' %}<a href="{% url 'whirly:show' p.saved.pk %}">{{ p.saved.name }}</a>, a wanted show{% else %}{{ p.saved.name }}, a place{% endif %}.
+  <div class="box proposal done">✓ Saved: {% if p.saved.kind == 'contact' %}<a href="{% url 'whirly:contact' p.saved.pk %}">{{ p.saved.name }}</a>, a contact{% elif p.saved.kind == 'show' %}<a href="{% url 'whirly:show' p.saved.pk %}">{{ p.saved.name }}</a>, a wanted show{% elif p.saved.kind == 'event' %}<a href="{% url 'whirly:appointment' p.saved.pk %}">{{ p.saved.name }}</a>, on the calendar{% else %}{{ p.saved.name }}, a place{% endif %}.
     {% if p.saved.kind == 'place' %}{% if p.page.page %}<a href="{{ p.page.page_url }}">Its PickiPedia page</a>.{% else %}<a href="{{ p.page.new_page_url }}" target="_blank" rel="noopener">Start its PickiPedia page ↗</a>{% if p.infobox %} with this:<pre class="infobox">{{ p.infobox }}</pre>{% endif %}{% endif %}{% endif %}
     {% if p.wiki %}{% for title, how, url in p.wiki.pages %}{% if forloop.first %}On PickiPedia: {% else %}, {% endif %}<a href="{{ url }}">{{ title }}</a>{% if how == 'there' %} (there already, left as it was){% endif %}{% if forloop.last %}.{% endif %}{% endfor %}
       {% if p.wiki.moved %}You changed the days, so this year's page wasn't made.{% endif %}
       {% if p.wiki.why %}<form class="foot" method="post">{% csrf_token %}<span class="err">Not all on PickiPedia: {{ p.wiki.why }}.</span> <button type="submit" name="form" value="wiki" class="quiet">Try again</button></form>{% endif %}{% endif %}</div>
 {% elif p.dropped %}
-  <div class="box proposal done muted">Left out: {% firstof p.name p.venue p.scene %}.</div>
+  <div class="box proposal done muted">Left out: {% firstof p.name p.title p.venue p.scene %}.</div>
 {% endif %}{% endfor %}
 
 {% if open %}<form method="post" id="cards">{% csrf_token %}
@@ -55,7 +55,7 @@
 {% for n, p, error in cards %}{% if not p.saved and not p.dropped %}{% with pre=n|stringformat:"s" %}{% with f="p"|add:pre|add:"-" %}
   <fieldset class="box proposal" id="p-{{ n }}"><input type="hidden" name="{{ f }}kind" value="{{ p.kind }}">
     <label class="take"><input type="checkbox" name="{{ f }}take" value="yes"{% if not p.left_out %} checked{% endif %}>
-      {% if p.kind == 'contact' %}A contact{% elif p.kind == 'show' %}A show, wanted{% else %}A place{% endif %}</label>
+      {% if p.kind == 'contact' %}A contact{% elif p.kind == 'show' %}A show, wanted{% elif p.kind == 'event' %}On the calendar, not a show of ours{% else %}A place{% endif %}</label>
     {% if error %}<p class="err">{{ error }}</p>{% endif %}
     {% if p.filled %}<input type="hidden" name="{{ f }}filled" value="yes">{% endif %}
     {% if p.found.why %}<p class="muted small">{{ p.venue }} wasn't looked up: {{ p.found.why }}.</p>
@@ -87,6 +87,16 @@
       <div><label for="{{ f }}type">Type</label><select id="{{ f }}type" name="{{ f }}show_type"><option value="">not said</option>
         {% for value, label in types %}<option value="{{ value }}"{% if p.show_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     </div>
+    <label for="{{ f }}notes">Notes</label><textarea id="{{ f }}notes" name="{{ f }}notes">{{ p.notes }}</textarea>
+  {% elif p.kind == 'event' %}
+    <label for="{{ f }}title">What</label><input type="text" id="{{ f }}title" name="{{ f }}title" value="{{ p.title }}">
+    <div class="row">
+      <div><label for="{{ f }}start">First day{% if p.day %}: {{ p.day|date:"l j F Y" }}{% endif %}</label><input type="date" id="{{ f }}start" name="{{ f }}start" value="{{ p.start }}"></div>
+      <div><label for="{{ f }}end">Last day (if more)</label><input type="date" id="{{ f }}end" name="{{ f }}end" value="{{ p.end }}"></div>
+      <div><label for="{{ f }}what">Kind</label><select id="{{ f }}what" name="{{ f }}what">{% for value, label in kinds %}<option value="{{ value }}"{% if p.what == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div><label for="{{ f }}url">Link</label><input type="url" id="{{ f }}url" name="{{ f }}url" value="{{ p.url }}" placeholder="https://"></div>
+    </div>
+    <label class="hush"><input type="checkbox" name="{{ f }}hush" value="yes"{% if p.hush %} checked{% endif %}> 🤫 Not announced yet</label>
     <label for="{{ f }}notes">Notes</label><textarea id="{{ f }}notes" name="{{ f }}notes">{{ p.notes }}</textarea>
   {% else %}
     <div class="row">
@@ -123,7 +133,7 @@
   ask(12).catch(() => { says.textContent = "It couldn't be looked up just now. Open this page again for another go."; });
 })();
 </script>{% endif %}
-{% elif not cards %}{% if item.state == 'read' or item.state == 'answered' %}<p class="muted" style="margin-top:12px">Nothing was read out of it: no contact, no show, no place.</p>{% endif %}{% endif %}
+{% elif not cards %}{% if item.state == 'read' or item.state == 'answered' %}<p class="muted" style="margin-top:12px">Nothing was read out of it: no contact, no show, no place, no date for the calendar.</p>{% endif %}{% endif %}
 
 <form method="post" style="margin-top:22px" onsubmit="return confirm('Forget what was pasted, and what was read from it? Anything already saved stays.')">{% csrf_token %}
   <button type="submit" name="form" value="forget" class="quiet">Forget this</button></form>

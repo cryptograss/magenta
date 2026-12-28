@@ -582,19 +582,26 @@ class Access(models.Model):
 
 
 class Appointment(models.Model):
-    """Not a show, but in the calendar: a festival we're going to, a family birthday, a flight. Private."""
+    """Not a show of ours, but in the calendar: a festival we're going to, a birthday, somebody's appointment, a flight,
+    someone else's show we want to know about. Private, as everything here is; `hush` marks one that isn't announced, so
+    whoever sees it knows not to pass it on (Justin, #interfaces.other-web, 28 Dec 2026)."""
 
     FESTIVAL = 'festival'
+    SHOW = 'show'
+    BIRTHDAY = 'birthday'
+    APPOINTMENT = 'appointment'
     FAMILY = 'family'
     TRAVEL = 'travel'
     OTHER = 'other'
-    KINDS = [(FESTIVAL, 'Festival'), (FAMILY, 'Family'), (TRAVEL, 'Travel'), (OTHER, 'Other')]
+    KINDS = [(BIRTHDAY, 'Birthday'), (APPOINTMENT, 'Appointment'), (SHOW, "Someone else's show"), (FESTIVAL, 'Festival'),
+             (FAMILY, 'Family'), (TRAVEL, 'Travel'), (OTHER, 'Other')]
 
     title = models.CharField(max_length=200)
     kind = models.CharField(max_length=20, choices=KINDS, default=OTHER)
     start = models.DateField()
     end = models.DateField(null=True, blank=True, help_text='The last day, if more than one.')
     url = models.URLField(blank=True)
+    hush = models.BooleanField(default=False, help_text="Not announced yet: not to be passed on.")
     notes = models.TextField(blank=True)
     added_by = models.CharField(max_length=100, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

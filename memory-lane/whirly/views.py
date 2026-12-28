@@ -648,21 +648,30 @@ def _calendar(request):
     }
 
 
+def _appointment_from(post, item, kind='kind'):
+    """Put a form on a calendar entry and save it; False, with nothing saved, if it lacks a title or a first day."""
+    title, start = (post.get('title') or '').strip()[:200], _date(post.get('start'))
+    if not (title and start):
+        return False
+    end = _date(post.get('end'))
+    if end and end < start:
+        start, end = end, start
+    url = (post.get('url') or '').strip()
+    item.title, item.start, item.end = title, start, end if end != start else None
+    if post.get(kind) in dict(Appointment.KINDS):
+        item.kind = post.get(kind)
+    item.url = url[:200] if url.startswith(('https://', 'http://')) else ''
+    item.hush = post.get('hush') == 'yes'
+    item.notes = (post.get('notes') or '').strip()
+    item.save()
+    return True
+
+
 @require_POST
 @private
 def appointment_add(request):
-    title = (request.POST.get('title') or '').strip()[:200]
-    start = _date(request.POST.get('start'))
-    if not (title and start):
+    if not _appointment_from(request.POST, Appointment(added_by=request.whirly_reader)):
         return HttpResponseBadRequest('An appointment needs a title and a first day.')
-    end = _date(request.POST.get('end'))
-    if end and end < start:
-        start, end = end, start
-    kind = request.POST.get('kind') if request.POST.get('kind') in dict(Appointment.KINDS) else Appointment.OTHER
-    url = (request.POST.get('url') or '').strip()
-    Appointment.objects.create(title=title, kind=kind, start=start, end=end if end != start else None,
-                               url=url[:200] if url.startswith(('https://', 'http://')) else '',
-                               notes=(request.POST.get('notes') or '').strip(), added_by=request.whirly_reader)
     return _to_calendar()
 
 
@@ -673,18 +682,7 @@ def appointment(request, pk):
         if request.POST.get('form') == 'delete':
             item.delete()
             return _to_calendar()
-        title = (request.POST.get('title') or '').strip()[:200]
-        start = _date(request.POST.get('start'))
-        if title and start:
-            end = _date(request.POST.get('end'))
-            item.title, item.start = title, start
-            item.end = end if end and end > start else None
-            if request.POST.get('kind') in dict(Appointment.KINDS):
-                item.kind = request.POST.get('kind')
-            url = (request.POST.get('url') or '').strip()
-            item.url = url[:200] if url.startswith(('https://', 'http://')) else ''
-            item.notes = (request.POST.get('notes') or '').strip()
-            item.save()
+        _appointment_from(request.POST, item)
         return redirect('whirly:appointment', pk=item.pk)
     return render(request, 'whirly/appointment.html', {
         'here': 'front', 'item': item, 'kinds': Appointment.KINDS, 'reader': request.whirly_reader})
@@ -1420,6 +1418,8 @@ def _typed(proposal, part):
         kept.update(places=part.getlist('place'), tags=part.getlist('tags'))
     if 'filled' in kept:                                 # drawn with what was looked up in it, and its box for the wiki
         kept.update(filled=True, wiki_off='wiki' not in part)
+    if proposal['kind'] == 'event':
+        kept['hush'] = 'hush' in part
     return {**proposal, **kept, 'left_out': 'take' not in part}
 
 
@@ -1429,6 +1429,9 @@ def _save_card(proposal, part, made, who):
     if proposal['kind'] == 'contact':
         onto = Contact.objects.filter(pk=part.get('onto')).first() if (part.get('onto') or '').isdigit() else None
         return _add_to(onto, part) if onto else _save_contact(part)
+    if proposal['kind'] == 'event':
+        event = Appointment(added_by=who)
+        return (event, '') if _appointment_from(part, event, kind='what') else (None, 'It needs a title and a first day.')
     scene = _scene(part.get('scene'))
     if proposal['kind'] == 'place':
         place = _venue(part.get('name'), scene)
@@ -1484,8 +1487,9 @@ def _save_intake(pk, post, who):
             if proposal['kind'] == 'contact':
                 made[n] = thing
             proposal['to_wiki'] = 'filled' in part and 'wiki' in part
+            called = {'show': 'place', 'event': 'title'}.get(proposal['kind'], 'name')
             proposal['saved'] = {'kind': proposal['kind'], 'pk': thing.pk,
-                                 'name': thing.place if proposal['kind'] == 'show' else thing.name}
+                                 'name': getattr(thing, called)}
         if errors:
             transaction.set_rollback(True, using=db)
         else:
@@ -1562,6 +1566,8 @@ def _card(n, proposal, people):
         p['have'] = _already(p)
     elif p['kind'] == 'place':
         p['infobox'] = reading.infobox(p)
+    elif p['kind'] == 'event':
+        p['day'] = _date(p.get('start'))
     elif p['kind'] == 'show':
         p = lookup.fill(p)
         found = p.get('found') or {}
@@ -1583,7 +1589,7 @@ def _card(n, proposal, people):
 
 @private
 def intake(request, pk):
-    """One thing pasted, and what was read out of it: contacts, shows and places, each a card on one form, saved at
+    """One thing pasted, and what was read out of it: contacts, shows, places and days for the calendar, each a card on one form, saved at
     one press (Justin, 24 Dec 2026: "make these kinds of things happen in one swoop")."""
     item = get_object_or_404(Intake, pk=pk)
     errors = {}
@@ -1615,7 +1621,7 @@ def intake(request, pk):
         'cards': cards, 'open': item.open_proposals,
         'people': [(f'n{n}', p.get('name')) for n, p in people], 'contacts': Contact.listed(),
         'wiki_places': wiki.for_forms(),
-        'tags': Tag.objects.all(), 'types': Show.TYPES,
+        'tags': Tag.objects.all(), 'types': Show.TYPES, 'kinds': Appointment.KINDS,
         'waiting': item.state == Intake.ASKED,
         # The festivals among them still to be looked up: the page asks for it, so the cards needn't wait.
         'looking': [item.proposals[n]['venue'] for n in lookup.wanted(item.proposals)] if item.state == Intake.READ and reading.key() else [],
