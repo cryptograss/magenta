@@ -14,6 +14,9 @@
   .small { font-size: 12.5px; margin: 4px 0; }
   .infobox { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font-size: 12.5px; }
   @media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
+  .found { border-left: 3px solid var(--accent); padding: 2px 0 2px 10px; margin: 6px 0 8px; overflow-wrap: anywhere; }
+  label.wiki { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0 0; color: var(--ink); font-size: 13px; }
+  .looking { max-width: 860px; margin: 12px 0 0; color: var(--muted); }
   .foot { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; }
   .note { border-left: 3px solid var(--accent); padding-left: 10px; margin: 12px 0; max-width: 860px; white-space: pre-wrap; }
 {% endblock %}
@@ -37,18 +40,35 @@
 
 {% for n, p, error in cards %}{% if p.saved %}
   <div class="box proposal done">✓ Saved: {% if p.saved.kind == 'contact' %}<a href="{% url 'whirly:contact' p.saved.pk %}">{{ p.saved.name }}</a>, a contact{% elif p.saved.kind == 'show' %}<a href="{% url 'whirly:show' p.saved.pk %}">{{ p.saved.name }}</a>, a wanted show{% else %}{{ p.saved.name }}, a place{% endif %}.
-    {% if p.saved.kind == 'place' %}{% if p.page.page %}<a href="{{ p.page.page_url }}">Its PickiPedia page</a>.{% else %}<a href="{{ p.page.new_page_url }}" target="_blank" rel="noopener">Start its PickiPedia page ↗</a>{% if p.infobox %} with this:<pre class="infobox">{{ p.infobox }}</pre>{% endif %}{% endif %}{% endif %}</div>
+    {% if p.saved.kind == 'place' %}{% if p.page.page %}<a href="{{ p.page.page_url }}">Its PickiPedia page</a>.{% else %}<a href="{{ p.page.new_page_url }}" target="_blank" rel="noopener">Start its PickiPedia page ↗</a>{% if p.infobox %} with this:<pre class="infobox">{{ p.infobox }}</pre>{% endif %}{% endif %}{% endif %}
+    {% if p.wiki %}{% for title, how, url in p.wiki.pages %}{% if forloop.first %}On PickiPedia: {% else %}, {% endif %}<a href="{{ url }}">{{ title }}</a>{% if how == 'there' %} (there already, left as it was){% endif %}{% if forloop.last %}.{% endif %}{% endfor %}
+      {% if p.wiki.moved %}You changed the days, so this year's page wasn't made.{% endif %}
+      {% if p.wiki.why %}<form class="foot" method="post">{% csrf_token %}<span class="err">Not all on PickiPedia: {{ p.wiki.why }}.</span> <button type="submit" name="form" value="wiki" class="quiet">Try again</button></form>{% endif %}{% endif %}</div>
 {% elif p.dropped %}
   <div class="box proposal done muted">Left out: {% firstof p.name p.venue p.scene %}.</div>
 {% endif %}{% endfor %}
 
 {% if open %}<form method="post" id="cards">{% csrf_token %}
+{% if looking %}<p class="looking" id="looking"><span id="looking-says">Looking up {{ looking|join:", " }} on the web: its days, where it is, how to play it. About ten seconds.</span>
+  <button type="submit" name="form" value="keep" formnovalidate class="quiet" id="keep" hidden>Fill it in</button></p>{% endif %}
 {% if errors %}<p class="err">Nothing is saved yet: see below.</p>{% endif %}
 {% for n, p, error in cards %}{% if not p.saved and not p.dropped %}{% with pre=n|stringformat:"s" %}{% with f="p"|add:pre|add:"-" %}
   <fieldset class="box proposal" id="p-{{ n }}"><input type="hidden" name="{{ f }}kind" value="{{ p.kind }}">
     <label class="take"><input type="checkbox" name="{{ f }}take" value="yes"{% if not p.left_out %} checked{% endif %}>
       {% if p.kind == 'contact' %}A contact{% elif p.kind == 'show' %}A show, wanted{% else %}A place{% endif %}</label>
     {% if error %}<p class="err">{{ error }}</p>{% endif %}
+    {% if p.filled %}<input type="hidden" name="{{ f }}filled" value="yes">{% endif %}
+    {% if p.found.why %}<p class="muted small">{{ p.venue }} wasn't looked up: {{ p.found.why }}.</p>
+    {% elif p.looked %}<div class="found small"><strong>{{ p.found.name|default:p.venue }}</strong>{% if p.found.year %} {{ p.found.year }}{% endif %}, looked up on the web.
+      {% if p.found.announced %}{{ p.looked.days }} (<a href="{{ p.found.source }}" target="_blank" rel="noopener noreferrer">its page</a> says “{{ p.found.dates_seen }}”).
+      {% elif p.looked.days %}<span class="err">It gave {{ p.looked.days }}, but that couldn't be matched to the page it's from, so it isn't filled in{% if p.found.source %}: <a href="{{ p.found.source }}" target="_blank" rel="noopener noreferrer">check here</a>{% endif %}.</span>
+      {% else %}Its days aren't announced, as far as it could find.{% endif %}
+      {% if p.looked.last %}Last time: {{ p.looked.last }}.{% endif %}
+      {% if p.looked.where %}{{ p.looked.where }}.{% endif %}
+      {% if p.found.website %}<a href="{{ p.found.website }}" target="_blank" rel="noopener noreferrer">{{ p.found.website }}</a>{% endif %}
+      {% if p.found.note %}<br>{{ p.found.note }}{% endif %}
+      {% if p.looked.pages %}<label class="wiki"><input type="checkbox" name="{{ f }}wiki" value="yes"{% if not p.wiki_off %} checked{% endif %}>
+        <span>Put it on PickiPedia too: {{ p.looked.pages|join:" and " }}. Only what's in this box goes, never the contact or the notes.</span></label>{% endif %}</div>{% endif %}
   {% if p.kind == 'contact' %}
     {% if p.have %}<label for="{{ f }}onto">Already in Whirly?</label><select id="{{ f }}onto" name="{{ f }}onto">
       <option value="{{ p.have.pk }}">Yes: add this to {{ p.have }}</option><option value="new"{% if p.onto == 'new' %} selected{% endif %}>No: this is someone else</option></select>
@@ -61,6 +81,7 @@
         {% for ref, name in people %}<option value="{{ ref }}"{% if ref == p.with %} selected{% endif %}>{{ name }} (above)</option>{% endfor %}
         {% for c in contacts %}{% with ref=c.pk|stringformat:"s" %}<option value="{{ ref }}"{% if ref == p.with %} selected{% endif %}>{{ c }}</option>{% endwith %}{% endfor %}</select></div>
       <div><label for="{{ f }}date">Date{% if p.day %}: {{ p.day|date:"l j F Y" }}{% endif %}</label><input type="date" id="{{ f }}date" name="{{ f }}date" value="{{ p.date }}"></div>
+      <div><label for="{{ f }}maybe">Or possible days</label><input type="text" id="{{ f }}maybe" name="{{ f }}maybe_dates" value="{{ p.maybe_dates|default:"" }}" placeholder="March 12 to 14, 3/20/2027"></div>
       <div><label for="{{ f }}window">When, in words</label><input type="text" id="{{ f }}window" name="{{ f }}date_note" value="{{ p.date_note }}"></div>
       <div><label for="{{ f }}scene">Scene</label><input type="text" id="{{ f }}scene" name="{{ f }}scene" value="{{ p.scene }}" placeholder="Nashville, Tampa Bay…"></div>
       <div><label for="{{ f }}type">Type</label><select id="{{ f }}type" name="{{ f }}show_type"><option value="">not said</option>
@@ -81,6 +102,27 @@
     <span class="muted small">All of it at once. What you untick is left out.</span></div>
 </form>
 {% include "whirly/_places.html" %}
+{% if looking %}<script>
+// The festivals are looked up while the cards can already be read. What's found goes in where nothing was typed: at once
+// if nobody has touched the form, else when they press for it.
+(() => {
+  const form = document.getElementById('cards'), says = document.getElementById('looking-says'), keep = document.getElementById('keep');
+  let touched = false;
+  form.addEventListener('input', () => { touched = true; });
+  const body = new FormData();
+  body.set('form', 'look');
+  body.set('csrfmiddlewaretoken', form.elements.csrfmiddlewaretoken.value);
+  const ask = again => fetch(location.pathname, { method: 'POST', body })
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(r => {
+      if (!r.done && again) return new Promise(go => setTimeout(go, 5000)).then(() => ask(again - 1));
+      if (!touched) { form.requestSubmit(keep); return; }
+      says.textContent = 'Looked up. What you typed stays; the rest can be filled in.';
+      keep.hidden = false;
+    });
+  ask(12).catch(() => { says.textContent = "It couldn't be looked up just now. Open this page again for another go."; });
+})();
+</script>{% endif %}
 {% elif not cards %}{% if item.state == 'read' or item.state == 'answered' %}<p class="muted" style="margin-top:12px">Nothing was read out of it: no contact, no show, no place.</p>{% endif %}{% endif %}
 
 <form method="post" style="margin-top:22px" onsubmit="return confirm('Forget what was pasted, and what was read from it? Anything already saved stays.')">{% csrf_token %}

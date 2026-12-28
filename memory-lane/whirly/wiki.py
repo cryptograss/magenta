@@ -83,6 +83,13 @@ def places():
     return found
 
 
+def add(facts):
+    """A page just made from here, known at once rather than at the next ask of the wiki."""
+    found = dict(places())
+    found[_key(facts['title'])] = facts
+    cache.set(KEY, found, KEEP_FOR if len(found) > 1 else MISS_FOR)
+
+
 def page(title, kind=None):
     """What PickiPedia says of one page, or None. kind: 'venue' or 'scene' (or several, as PLACES), to match only that."""
     facts = places().get(_key(title)) if title else None
