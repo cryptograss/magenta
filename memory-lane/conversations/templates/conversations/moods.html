@@ -1147,6 +1147,9 @@
                     color: var(--ink); font-size: 13.5px; }
   .aturn.folded .ahead .preview { display: block; }
   .aturn.folded .abody { display: none; }
+  #copiedNote { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 46; pointer-events: none;
+                max-width: calc(100vw - 24px); padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px;
+                background: var(--panel); color: var(--ink); font-size: 13px; box-shadow: 0 2px 10px rgba(0,0,0,.18); }
   .aspent { font-size: 11.5px; color: var(--muted); padding: 0 0 2px 26px; }
   .aspent:empty, .aturn.folded > .aspent { display: none; }
   .abody { padding-left: 10px; }
@@ -6445,6 +6448,118 @@
     if (!a) return;
     e.preventDefault();
     copyLink(a, a.getAttribute('href'));
+  });
+
+  // --- copying the talk ---------------------------------------------------------
+  // Two messages or more selected and copied: who said what, and nothing else on the page -- no times, marks,
+  // buttons, steps, thinking or events (Justin, #interfaces, 28 Dec 2026). Within one message, or among an agent's
+  // steps, copying is the browser's own. A folded turn in the selection gives its messages too: its fold is the
+  // page's doing, and a conversation with its answers missing reads as if there were none.
+  const COPY_BLOCKS = /^(P|DIV|UL|OL|LI|PRE|BLOCKQUOTE|H[1-6]|TABLE|TR|DETAILS|SECTION|FIGURE|FIGCAPTION)$/;
+  const COPY_SKIPS = 'button:not(.pchoice), .wake, .sr-only, .badges, .pfill, .pcount, .pwho, .pfoot, .yarnplay, '
+    + 'details.transcript > summary, audio, video, iframe, svg, script, style';
+  // A piece of a message as plain text: paragraphs a line apart, lists, quotes and code keeping their shape.
+  function copyText(root) {
+    let out = '', gap = 0, fresh = true;  // fresh: at the start of the text or of a list item, where no gap goes
+    const space = n => { if (!fresh) gap = Math.max(gap, n); };
+    const put = s => {
+      if (gap) { out = out.replace(/[ \t]+$/, '') + '\n'.repeat(gap); gap = 0; }
+      out += s; fresh = false;
+    };
+    const walk = (node, pre, depth) => {
+      if (node.nodeType === 3) {
+        let s = node.nodeValue || '';
+        if (!pre) {
+          s = s.replace(/[ \t\r\n]+/g, ' ');
+          if (gap || fresh || /\s$/.test(out)) s = s.replace(/^ /, '');
+        }
+        if (s) put(s);
+        return;
+      }
+      const tag = node.tagName || '';
+      if (tag === 'BR') { if (!fresh) { put(''); out = out.replace(/[ \t]+$/, '') + '\n'; } return; }
+      if (tag === 'BLOCKQUOTE') {
+        const inner = copyText(node);
+        space(2);
+        if (inner) put(inner.split('\n').map(l => l ? '> ' + l : '>').join('\n'));
+        space(2);
+        return;
+      }
+      const block = COPY_BLOCKS.test(tag);
+      const apart = /^(P|PRE|H[1-6]|TABLE)$/.test(tag) || (/^(UL|OL)$/.test(tag) && !depth) ? 2 : 1;
+      if (block) space(apart);
+      if (tag === 'LI') {
+        const list = node.parentNode, items = [...list.childNodes].filter(n => n.tagName === 'LI');
+        put('  '.repeat(Math.max(0, depth - 1)) + (list.tagName === 'OL' ? `${(list.start || 1) + items.indexOf(node)}. ` : '- '));
+        fresh = true;
+      }
+      if (/^T[DH]$/.test(tag) && [...node.parentNode.childNodes].some(n => n !== node && /^T[DH]$/.test(n.tagName || '')
+          && node.compareDocumentPosition(n) & 2)) { put('\t'); }
+      for (const child of node.childNodes) walk(child, pre || tag === 'PRE', depth + (/^(UL|OL)$/.test(tag) ? 1 : 0));
+      if (tag === 'LI') fresh = false;
+      if (block) space(apart);
+    };
+    for (const child of root.childNodes) walk(child, false, 0);
+    return out.replace(/[ \t]+\n/g, '\n').trim();
+  }
+  // The part of one message's words that a selection covers; all of them, for a fold whose heading it covers.
+  function copiedPart(body, range, whole) {
+    const part = document.createRange();
+    part.selectNodeContents(body);
+    if (!whole) {
+      if (!range.intersectsNode(body)) return '';
+      if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
+      if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+    }
+    const words = part.cloneContents();
+    words.querySelectorAll(COPY_SKIPS).forEach(n => n.remove());
+    if (words.querySelector('details.transcript')) words.querySelectorAll('.memo-preview').forEach(n => n.remove());
+    return copyText(words);
+  }
+  // [{ who, text }] for each message a selection covers, in order. A fold's heading stands for what's folded in it:
+  // a selection that ends on one takes its messages, though they sit just past where it ends.
+  function copiedTalk(range) {
+    const turnsEl = document.getElementById('turns');
+    if (!turnsEl || !range.intersectsNode(turnsEl)) return [];
+    const covers = head => {
+      if (!head || !range.intersectsNode(head)) return false;
+      const r = document.createRange();
+      r.selectNodeContents(head);
+      if (range.compareBoundaryPoints(Range.START_TO_START, r) > 0) r.setStart(range.startContainer, range.startOffset);
+      if (range.compareBoundaryPoints(Range.END_TO_END, r) < 0) r.setEnd(range.endContainer, range.endOffset);
+      return !!r.toString().trim();
+    };
+    const folded = new Set();
+    turnsEl.querySelectorAll('.aturn.folded').forEach(b => { if (covers(b.querySelector(':scope > .ahead'))) folded.add(b); });
+    turnsEl.querySelectorAll('.runhead').forEach(h => { if (h._shut && covers(h)) h._turns.forEach(b => folded.add(b)); });
+    const said = [];
+    turnsEl.querySelectorAll('.turn[data-who]:not(.deleted)').forEach(el => {
+      if (el.closest('.work')) return;  // its words along the way are among its steps
+      const body = el.querySelector(':scope > .body');
+      const text = body && copiedPart(body, range, folded.has(el.closest('.aturn')));
+      if (text) said.push({ who: el.dataset.who, text });
+    });
+    return said;
+  }
+  // The name once for each run of messages by the same person.
+  function talkText(said) {
+    return said.map((m, i) => (i && said[i - 1].who === m.who ? '' : shown(m.who) + ': ') + m.text).join('\n\n');
+  }
+  document.addEventListener('copy', e => {
+    if (e.defaultPrevented || !e.clipboardData || (e.target.closest && e.target.closest('input, textarea, [contenteditable]'))) return;
+    const sel = getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+    const said = copiedTalk(sel.getRangeAt(0));
+    if (said.length < 2) return;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', talkText(said));
+    document.getElementById('copiedNote')?.remove();
+    const note = document.createElement('div');
+    note.id = 'copiedNote';
+    note.textContent = `Copied ${said.length} messages: names and words only`;
+    document.body.appendChild(note);
+    announce(note.textContent);
+    setTimeout(() => note.remove(), 2500);
   });
 
   // --- an agent's turn, gathered under one header --------------------------------
