@@ -63,7 +63,7 @@
     </span>
     <button type="submit">Read it</button>
     {% if can_read %}{% include "whirly/_scan.html" %}{% endif %}
-    <span class="says" id="says-private"{% if public %} hidden{% endif %}>{% if can_read %}Private: a small model reads it from Whirly's own server. It stays out of the Moods and the record, and it can't open a link: paste the words themselves.{% else %}Private, and no model key yet: only the plain parts are read (an email, a phone number, a website, Instagram, the first line as a name).{% endif %}</span>
+    <span class="says" id="says-private"{% if public %} hidden{% endif %}>{% if can_read %}Private: a small model reads it from Whirly's own server. It stays out of the Moods and the record, and it can't open a link: paste the words themselves. A festival named in it is looked up on the web, by its name and year and nothing else.{% else %}Private, and no model key yet: only the plain parts are read (an email, a phone number, a website, Instagram, the first line as a name).{% endif %}</span>
     <span class="says" id="says-public"{% if not public %} hidden{% endif %}>Public: {{ reader_name }} reads it in #{{ reader_mood }}, on the record, and can open the websites it names. For what anyone may know: a venue's site, a festival's lineup. Not for what someone told us privately.</span>
   </div>
   <p class="muted" style="font-size:12px; margin:8px 0 0">Either way nothing is saved from it until you look each thing over and save it: contacts, and gigs worth wanting.{% if app_url and not in_app %} <a href="{{ app_url }}">📲 Whirly is an app too</a>: its own icon on your phone, and in Android's share sheet.{% endif %}</p>

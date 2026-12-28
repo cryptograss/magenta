@@ -15,6 +15,7 @@ import secrets
 from datetime import date, timedelta
 from functools import lru_cache, wraps
 
+from django.core.cache import cache
 from django.db import OperationalError, router, transaction
 from django.db.models import Count, F, Max, Prefetch, Q
 from django.db.models.functions import Coalesce
@@ -32,11 +33,11 @@ from . import app
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
-from . import atlas, instagram, jmap, mail, marks, pictures, prefs, showpage, telnyx, texts, tours
+from . import atlas, instagram, jmap, lookup, mail, marks, pictures, prefs, showpage, telnyx, texts, tours
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailFolder, MailState, MediaItem,
-                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Tour, Venue, instagram_handle)
+                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Tour, Venue, instagram_handle, wiki_url)
 from . import reading
 from .routers import has_own
 
@@ -1406,6 +1407,8 @@ def _typed(proposal, part):
     kept = {k: v for k, v in part.dict().items() if k not in ('take', 'place', 'tags')}
     if proposal['kind'] == 'contact':
         kept.update(places=part.getlist('place'), tags=part.getlist('tags'))
+    if 'filled' in kept:                                 # drawn with what was looked up in it, and its box for the wiki
+        kept.update(filled=True, wiki_off='wiki' not in part)
     return {**proposal, **kept, 'left_out': 'take' not in part}
 
 
@@ -1431,9 +1434,16 @@ def _save_card(proposal, part, made, who):
     ref = part.get('contact') or ''
     contact = (made.get(int(ref[1:])) if re.fullmatch(r'n\d{1,4}', ref) else
                Contact.objects.filter(pk=ref).first() if ref.isdigit() else None)
+    day = _date(part.get('date'))
+    try:
+        maybe = [] if day else [d.isoformat() for d in cal.parse_dates(part.get('maybe_dates'))]
+    except ValueError as e:
+        return None, f'Possible days: {e}.'
+    notes, found = (part.get('notes') or '').strip(), proposal.get('found') or {}
+    if 'filled' in part and 'wiki' not in part and lookup.where(found) and not (venue and venue.page):
+        notes = '\n'.join(filter(None, [notes, 'Where: ' + lookup.where(found)]))      # no page to say so
     show = Show(scene=scene or venue.scene, venue=venue, contact=contact, status=Show.WANTED,
-                date=_date(part.get('date')), date_note=(part.get('date_note') or '').strip()[:200],
-                notes=(part.get('notes') or '').strip())
+                date=day, maybe_dates=maybe, date_note=(part.get('date_note') or '').strip()[:200], notes=notes)
     show.set_kind_from(part)
     show.save()
     Note.objects.create(show=show, kind=Note.STATUS, written_by=who, body='wanted: added from what was pasted')
@@ -1462,6 +1472,7 @@ def _save_intake(pk, post, who):
                 continue
             if proposal['kind'] == 'contact':
                 made[n] = thing
+            proposal['to_wiki'] = 'filled' in part and 'wiki' in part
             proposal['saved'] = {'kind': proposal['kind'], 'pk': thing.pk,
                                  'name': thing.place if proposal['kind'] == 'show' else thing.name}
         if errors:
@@ -1473,18 +1484,80 @@ def _save_intake(pk, post, who):
     return errors
 
 
+def _look(pk):
+    """Look up the festivals among an intake's cards, once at a time, and keep what's found beside each. False if
+    somebody's page is at it already."""
+    if not cache.add(f'whirly:look:{pk}', 1, 90):
+        return False
+    try:
+        found = lookup.look_all(Intake.objects.get(pk=pk).proposals)      # seconds long: nothing is locked meanwhile
+        db = router.db_for_write(Intake)
+        with transaction.atomic(using=db):
+            item = Intake.objects.using(db).select_for_update().get(pk=pk)
+            for n, said in found.items():
+                if not item.proposals[n].get('saved') and not item.proposals[n].get('dropped'):
+                    item.proposals[n]['found'] = said
+            item.save(update_fields=['proposals'])
+    finally:
+        cache.delete(f'whirly:look:{pk}')
+    return True
+
+
+def _keep(pk, post):
+    """Keep what has been typed so far, nothing saved from it, with what was looked up put where it's blank."""
+    db = router.db_for_write(Intake)
+    with transaction.atomic(using=db):
+        item = Intake.objects.using(db).select_for_update().get(pk=pk)
+        for n, p in enumerate(item.proposals or []):
+            if f'p{n}-kind' in post and not p.get('saved') and not p.get('dropped'):
+                item.proposals[n] = lookup.fill(_typed(reading.renewed(p), _part(post, f'p{n}-')))
+        item.save(update_fields=['proposals'])
+
+
+def _put_up(pk, who):
+    """The festivals just saved whose box was ticked, put on PickiPedia; how it went is kept on each card. After the
+    save, and apart from it: the wiki being away loses nothing."""
+    item = Intake.objects.get(pk=pk)
+    for n, p in enumerate(item.proposals or []):
+        if not p.get('to_wiki') or (p.get('wiki') and not p['wiki'].get('why')):
+            continue
+        show = Show.objects.select_related('venue', 'scene').filter(pk=(p.get('saved') or {}).get('pk')).first()
+        if show is None or show.venue is None:
+            continue
+        found = dict(p.get('found') or {})
+        moved = bool(lookup.days(found)) and show.days() != lookup.days(found)
+        if moved:                                        # the days were put right by hand: the page isn't to say the others
+            found['announced'] = False
+        done = lookup.put_up(show.venue.name, found, show.scene.name if show.scene else '', who)
+        if moved and not done['why']:
+            done['moved'] = True
+        if done['title'] and not show.venue.wiki_title:
+            show.venue.wiki_title = done['title']
+            show.venue.save(update_fields=['wiki_title', 'updated_at'])
+        item.proposals[n]['wiki'] = done
+    item.save(update_fields=['proposals'])
+
+
 def _card(n, proposal, people):
     """What the page needs to draw one card: the proposal, and who we already have that it's about."""
     p = reading.renewed(dict(proposal))
     if p.get('saved') or p.get('dropped'):
         if p['kind'] == 'place' and p.get('saved'):
             p.update(infobox=reading.infobox(p), page=Venue(name=p['saved']['name']))
+        if p.get('wiki'):
+            p['wiki'] = {**p['wiki'], 'pages': [(title, how, wiki_url(title)) for title, how in p['wiki']['pages']]}
         return p
     if p['kind'] == 'contact':
         p['have'] = _already(p)
     elif p['kind'] == 'place':
         p['infobox'] = reading.infobox(p)
     elif p['kind'] == 'show':
+        p = lookup.fill(p)
+        found = p.get('found') or {}
+        if found and not found.get('why'):
+            p['looked'] = {'days': lookup.in_words(found['start'], found['end']), 'where': lookup.where(found),
+                           'last': lookup.in_words(found['last_start'], found['last_end']),
+                           'pages': [title for title, _ in lookup.pages(p.get('venue') or '', found)]}
         p['day'] = _date(p.get('date'))
         # Who it's with: what was picked, else the card of that name, else the contact of that name we have.
         name, ref = (p.get('contact') or '').strip().casefold(), p.get('contact') or ''
@@ -1508,10 +1581,19 @@ def intake(request, pk):
         if form == 'forget':
             item.delete()
             return redirect('whirly:front')
+        if form == 'look':                               # asked by the page itself, once it's drawn
+            return JsonResponse({'done': _look(item.pk)})
+        if form == 'keep':
+            _keep(item.pk, request.POST)
+            return redirect('whirly:intake', pk=item.pk)
+        if form == 'wiki':
+            _put_up(item.pk, request.whirly_reader)
+            return redirect('whirly:intake', pk=item.pk)
         if form != 'save':
             return HttpResponseBadRequest('Which form?')
         errors = _save_intake(item.pk, request.POST, request.whirly_reader)
         if not errors:
+            _put_up(item.pk, request.whirly_reader)
             return redirect('whirly:intake', pk=item.pk)
         item.refresh_from_db()
     people = [(n, p) for n, p in enumerate(item.proposals or [])
@@ -1524,6 +1606,8 @@ def intake(request, pk):
         'wiki_places': wiki.for_forms(),
         'tags': Tag.objects.all(), 'types': Show.TYPES,
         'waiting': item.state == Intake.ASKED,
+        # The festivals among them still to be looked up: the page asks for it, so the cards needn't wait.
+        'looking': [item.proposals[n]['venue'] for n in lookup.wanted(item.proposals)] if item.state == Intake.READ and reading.key() else [],
         # A link read in private wasn't opened: one press has the emergent open it, in public.
         'openable': not item.public and bool(LINK.search(item.text)) and len(item.text) <= intakes.MAX_PUBLIC,
         'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),

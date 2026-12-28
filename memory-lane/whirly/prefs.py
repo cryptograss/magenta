@@ -15,6 +15,9 @@ PREFS = {
                                  "A PickiPedia page, in the Instructions namespace: how what's pasted in private is read "
                                  "into cards. A change counts within two minutes of a trusted editor's saving or "
                                  "verifying it. Until there's such a revision, the copy in Whirly's code is used."),
+    'lookup_instructions': ('Instructions:Whirly/Look-up', 'How it looks a festival up',
+                            "A PickiPedia page, as above. When a festival is pasted in private, the same model searches the "
+                            "web for its days, its place and how an act applies, given only the festival's name and year."),
     'reader': ('magent', 'Who reads what is pasted in public',
                'An emergent, by name. It is woken in the Mood below, as a task of its own.'),
     'reader_mood': ('jams-and-events.whirly-ingest', 'The Mood it reads in',
