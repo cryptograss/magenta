@@ -505,7 +505,8 @@ def api_alarms(request):
     """A Jenkins job on maybelle says one of its checks turned red, or green again.
 
     Body: {"job": "cron-health", "stage": "maybelle disk", "state": "red"|"green",
-           "url": "<the build>", "note": "..."}. Said in #ops (services/alarms.py).
+           "url": "<the build>", "note": "<why, in a few words>", "urgent": true}.
+    `urgent`, with red: it can't wait. What #ops hears of it, and when: services/alarms.py.
     """
     from .services import alarms
 
@@ -524,7 +525,7 @@ def api_alarms(request):
     url = str(body.get('url') or '')
     if url and not url.startswith('https://'):
         return JsonResponse({'error': 'url: https:// only'}, status=400)
-    row = alarms.record(job, stage, state, url=url, note=str(body.get('note') or ''))
+    row = alarms.record(job, stage, state, url=url, note=str(body.get('note') or ''), urgent=body.get('urgent') is True)
     if row is None:
         return JsonResponse({'error': 'no #ops to say it in'}, status=503)
     return JsonResponse({'job': job, 'stage': stage, 'state': state}, status=201)

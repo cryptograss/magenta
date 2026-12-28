@@ -356,6 +356,17 @@ class CandidatesTest(WorkRepo):
                          {'ref': 'magenta#7', 'branch': 're/foo', 'number': 7, 'title': 'the re/foo work',
                           'about': 'The foo work: it makes foo faster.', 'state': 'open'})
 
+    def test_a_candidate_whose_tests_failed_says_where(self):
+        # magent and re, 23 Dec 2026: a failed branch test reached nobody before its merge.
+        from unittest import mock
+        run = {'url': 'https://jenkins.test/job/branch-tests/7/', 'number': 7}
+        for state, said in (('failed', run['url']), ('passed', ''), ('testing', ''), ('stopped', ''), ('no ci/test', '')):
+            with mock.patch.object(ramp, 'test_runs_fast', return_value={('magenta', self.head): {**run, 'state': state}}):
+                self.assertEqual([c['failed'] for c in ramp.candidates()], [said], state)
+        # An older commit's failure isn't its head's.
+        with mock.patch.object(ramp, 'test_runs_fast', return_value={('magenta', 'b' * 40): {**run, 'state': 'failed'}}):
+            self.assertEqual([c['failed'] for c in ramp.candidates()], [''])
+
     def test_a_short_description(self):
         self.assertEqual(ramp.short_description('Deploy: none\nWorked on by: x'), '')
         self.assertEqual(ramp.short_description('Worked on by: x\n\nThe point.'), 'The point.')

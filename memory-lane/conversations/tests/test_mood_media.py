@@ -16,6 +16,7 @@ from importers_and_parsers.claude_code_v2 import import_line_from_claude_code_v2
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 32 + b'pixels'
 JPEG = b'\xff\xd8\xff\xe0' + b'jpeg bytes'
+PDF = b'%PDF-1.7 pdf bytes'
 
 
 class SniffAndStoreTest(TestCase):
@@ -243,6 +244,31 @@ class UploadAndServeTest(TestCase):
         self.assertEqual(served.content, PNG)
         self.assertEqual(self.client.get(url.replace('.png', '.gif')).status_code, 404)
         self.assertEqual(self.client.get('/moods/media/' + '0' * 64 + '.png').status_code, 404)
+
+    def test_a_pdf_is_kept_as_sent_and_linked_by_its_name(self):
+        """Justin, 22 Dec 2026: "seems like I can't attach PDFs to magenta messages?" """
+        with self.as_sky():
+            response = self.client.post('/api/moods/m26/media/?name=Dee%27s%20%5Bposter%5D%20%28final%29.PDF', PDF,
+                                        content_type='application/octet-stream')
+        self.assertEqual(response.status_code, 201)
+        said = response.json()
+        self.assertTrue(said['url'].endswith('.pdf'))
+        self.assertEqual(said['markdown'], f"📄 [Dee's poster final.pdf]({said['url']})")  # nothing left to end the link early
+        self.assertFalse(said['mine'])  # no license line: it's for pictures
+        served = self.client.get(said['url'])
+        self.assertEqual((served.content, served['Content-Type']), (PDF, 'application/pdf'))
+        self.assertEqual(served['X-Content-Type-Options'], 'nosniff')
+        self.assertTrue(served['Content-Disposition'].startswith('inline'))
+        self.assertNotIn('Content-Security-Policy', served)  # Chrome won't open a PDF in a sandbox
+        shown = render_html(said['markdown'])
+        self.assertIn(f'href="{said["url"]}" target="_blank" rel="noopener">', shown)
+        self.assertIn('poster final.pdf</a>', shown)
+
+    def test_a_pdf_too_big_to_keep_says_so(self):
+        with self.as_sky(), mock.patch.object(media, 'MAX_PDF_BYTES', 10):
+            response = self.post(PDF)
+        self.assertEqual((response.status_code, Media.objects.count()), (413, 0))
+        self.assertIn('larger than', response.json()['error'])
 
     def test_what_it_claims_to_be_does_not_matter(self):
         with self.as_sky():

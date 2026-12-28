@@ -65,6 +65,16 @@ class ReportTest(TestCase):
 
 class ModelSettingTest(TestCase):
 
+    def test_a_vendor_picked_lists_its_models_without_waiting_for_a_poll(self):
+        """Justin, 24 Dec 2026: anthropic to openrouter took "like a full minute" to list the models it already had."""
+        from pathlib import Path
+        page = (Path(__file__).parents[1] / 'templates/conversations/moods.html').read_text()
+        picked = page.split("if (select.dataset.role === 'vendor' && select.value) {")[1].split('return;')[0]
+        came = page.split('catalogs[agent] = c; if (c) {')[1].split('}')[0]
+        for drawn in (picked, came):
+            self.assertIn('renderAgents(agentsNow)', drawn)
+            self.assertNotIn('poll(', drawn)
+
     def test_vendor_and_model_as_pi_names_them(self):
         for ok in ('opus', 'claude-opus-5-5', 'anthropic/claude-sonnet-5-5', 'openrouter/moonshotai/kimi-k3',
                    'openrouter/~anthropic/claude-fable-latest', 'openrouter/deepseek/deepseek-v4.1-flash:batch',

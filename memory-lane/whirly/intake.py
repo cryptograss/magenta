@@ -11,7 +11,7 @@ to answer. The emergent can open the websites named, which the private reading c
 Its answer is a block in its reply there:
 
     ```whirly
-    {"intake": 12, "contacts": [{"name": "...", ...}], "shows": [{"venue": "...", ...}], "note": "..."}
+    {"intake": 12, "contacts": [{"name": "...", ...}], "shows": [{"venue": "...", ...}], "places": [], "note": "..."}
     ```
 
 read when the reply lands (signals.py), cleaned as the private reading's answer is (reading.proposals), and kept
@@ -41,14 +41,16 @@ ANSWER = """\
 How to answer (Whirly reads this part of your reply by machine; the rest is for people):
 
 ```whirly
-{{"intake": {pk}, "contacts": [...], "shows": [...], "note": "..."}}
+{{"intake": {pk}, "contacts": [...], "shows": [...], "places": [...], "note": "..."}}
 ```
 
-One block, of JSON. contacts: a card for each person (or organization, where there's no person), each key a string,
-'' when unknown: {contact}
+{today} One block, of JSON. contacts: a card for each person (or place, where there's no person), each key but the
+lists a string, '' when unknown: {contact}
 shows: a card for each place or event we might want to play, a wanted gig: {show}
+places: a card for each place you found something out about that has no PickiPedia page (none for one that has; and
+wherever you name a place with a page, name it as its page is titled): {place}
 note: a sentence or two for whoever pasted it, on what you couldn't read or weren't sure of.
-Tags we have: {tags}. You may suggest a new one. Either list may be empty. These are proposals: a person looks each
+Tags we have: {tags}. Any list may be empty. These are proposals: a person looks each
 over in Whirly before it is saved, and sees only what is in the block.
 """
 
@@ -89,7 +91,8 @@ def ask(intake, by, key_holder=False):
             f"Intake {intake.pk}, pasted into Whirly by {by}, in public (so it is on the record here):",
             '<pasted>\n' + intake.text + '\n</pasted>',
             ANSWER.format(pk=intake.pk, contact=reading.CONTACT_WORDS.format(tags='the tags below'),
-                          show=reading.SHOW_WORDS, tags=tags),
+                          show=reading.SHOW_WORDS, place=reading.PLACE_WORDS, tags=tags,
+                          today=reading.TODAY.format(today=reading.today_in_words())),
         ])
         try:
             cap = float(prefs.get('reader_cap'))

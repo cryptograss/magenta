@@ -1,0 +1,16 @@
+{# The words of a text, with a count, and its button. `words` is what's filled in. #}
+<label for="t-text">Text <span class="muted" id="t-count"></span></label>
+<textarea id="t-text" name="text" rows="4" maxlength="{{ most }}" required>{{ words }}</textarea>
+<p style="margin:8px 0 0"><button type="submit"{% if not on %} disabled{% endif %}>Send</button></p>
+<script>
+(() => {
+  const box = document.getElementById('t-text'), count = document.getElementById('t-count');
+  const send = box.form.querySelector('button[type=submit]');
+  const say = () => { count.textContent = box.value.length > 120 ? '(' + box.value.length + ' of {{ most }})' : ''; };
+  box.addEventListener('input', say); say();
+  // A second press would send it twice.
+  const sending = on => { send.disabled = on; send.textContent = on ? 'Sending…' : 'Send'; };
+  box.form.addEventListener('submit', () => sending(true));
+  window.addEventListener('pageshow', e => { if (e.persisted) sending(false); });
+})();
+</script>

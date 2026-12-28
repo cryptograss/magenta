@@ -340,8 +340,10 @@ def api_deploy_watch(request):
     """Tell me when it's deployed (services/deploy_watches.py; Justin, #interfaces, 20 Dec 2026).
     GET ?repo=&branch=: {"watching", "servers", "done"?} for this person; GET alone: {"watching": [{repo, branch,
     servers}]}, what they wait on. POST {"repo", "branch", "on", "mood"?}: watch it, told in that Mood, or stop;
-    answers as GET with repo and branch. Any signed-in person, at either tier: it tells only them."""
-    from .services import deploy_watches, mood_auth
+    answers as GET with repo and branch. Any signed-in person, at either tier: it tells only them, but everyone
+    sees who waits (deploy_watches.with_waiting)."""
+    from django.core.cache import cache
+    from .services import deploy_watches, mood_auth, tools_ask
     from .views_admin import locked_response
     from .views_auth import _under_limit
     device = mood_auth.device_for(request)
@@ -369,6 +371,7 @@ def api_deploy_watch(request):
             deploy_watches.watch(person, repo, branch, mood=mood)
         else:
             deploy_watches.unwatch(person, repo, branch)
+        cache.delete_many([tools_ask.KEY, 'moods-live'])  # the pills say who waits: at the next poll, not in 15 s
     except deploy_watches.Invalid as e:
         return JsonResponse({'error': str(e)}, status=400)
     except (ValueError, KeyError, TypeError, AttributeError):

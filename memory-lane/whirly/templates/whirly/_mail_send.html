@@ -1,4 +1,4 @@
-{# The fields of an email to send. `f` holds what's filled in: sender, to, subject, text. #}
+{# The fields of an email to send. `f` holds what's filled in: sender, to, subject, text. The form around it is multipart, for the files. #}
 <div class="row">
   <div><label for="m-from">From <span class="muted">(which of our addresses it comes from, and where the answer lands)</span></label><select id="m-from" name="sender" required>
     {% if f.sender and f.sender not in senders %}<option value="{{ f.sender }}" selected>{{ f.sender }}</option>{% endif %}
@@ -8,3 +8,45 @@
 </div>
 <label for="m-subject">Subject</label><input type="text" id="m-subject" name="subject" value="{{ f.subject|default:'' }}">
 <label for="m-text">Message</label><textarea id="m-text" name="text" rows="10" required>{{ f.text|default:'' }}</textarea>
+<label for="m-files">Attach files <span class="muted">(up to 18 MB together)</span></label>
+<input type="file" id="m-files" name="files" multiple>
+<ul id="m-picked" style="list-style:none;margin:4px 0 0;padding:0;font-size:13px"></ul>
+<script>
+(() => {
+  // Picking again adds to what's picked, where a bare file input would swap it; each can be taken off.
+  const input = document.getElementById('m-files'), list = document.getElementById('m-picked');
+  const form = input.form, MOST = 18 * 1024 * 1024;
+  const size = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
+  let picked = [];
+  const show = () => {
+    const held = new DataTransfer();
+    picked.forEach(f => held.items.add(f));
+    input.files = held.files;
+    list.replaceChildren(...picked.map((f, n) => {
+      const li = document.createElement('li'), off = document.createElement('button');
+      off.type = 'button'; off.className = 'quiet'; off.textContent = '×';
+      off.style.cssText = 'padding:0 7px;margin-right:6px';
+      off.setAttribute('aria-label', 'Take off ' + f.name);
+      off.onclick = () => { picked.splice(n, 1); show(); };
+      li.append(off, f.name + ' · ' + size(f.size));
+      li.style.margin = '3px 0';
+      return li;
+    }));
+    const total = picked.reduce((sum, f) => sum + f.size, 0);
+    input.setCustomValidity(total > MOST ? 'Those files are ' + size(total) + ' together. 18 MB is the most.' : '');
+  };
+  input.addEventListener('change', () => {
+    for (const f of input.files)
+      if (!picked.some(p => p.name === f.name && p.size === f.size && p.lastModified === f.lastModified)) picked.push(f);
+    show();
+  });
+  // Files take a while to go: a second press would send it twice.
+  const sending = on => {
+    const send = form.querySelector('button[type=submit]');         // it comes after this script on the page
+    send.disabled = on;
+    send.textContent = on ? 'Sending…' : 'Send';
+  };
+  form.addEventListener('submit', () => sending(true));
+  window.addEventListener('pageshow', e => { if (e.persisted) sending(false); });
+})();
+</script>

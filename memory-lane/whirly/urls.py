@@ -1,14 +1,22 @@
 from django.urls import path
 
-from . import views
+from . import app, views
 
 app_name = 'whirly'
 
 urlpatterns = [
     path('', views.front, name='front'),
+    # Its app, on its own hostname (app.py).
+    path('manifest.webmanifest', app.manifest, name='app_manifest'),
+    path('sw.js', app.worker, name='app_worker'),
+    path('icon-<int:size>.png', app.icon, name='app_icon'),
+    path('share/', app.share, name='app_share'),
+    path('app/hand/', app.hand, name='app_hand'),
+    path('app/enter/', app.enter, name='app_enter'),
     path('read/<int:pk>/', views.intake, name='intake'),
     path('settings/', views.settings_page, name='settings'),
     path('calendar/', views.calendar, name='calendar'),
+    path('calendar/map/', views.calendar_map, name='calendar_map'),
     path('board/', views.board, name='board'),
     path('appointments/new/', views.appointment_add, name='appointment_add'),
     path('appointments/<int:pk>/', views.appointment, name='appointment'),
@@ -30,8 +38,19 @@ urlpatterns = [
     path('import/', views.import_sheet, name='import'),
     path('people/', views.people, name='people'),
     path('scenes/', views.scenes, name='scenes'),
+    path('tours/', views.tours_page, name='tours'),
+    path('tours/land.json', views.tour_land, name='tour_land'),
+    path('tours/towns/', views.tour_towns, name='tour_towns'),
+    path('tours/<int:pk>/', views.tour, name='tour'),
     path('epks/', views.epks, name='epks'),
     path('public/', views.public, name='public'),
     path('mail/', views.mailbox, name='mail'),
     path('mail/<int:pk>/', views.mail_item, name='mail_item'),
+    path('mail/<int:pk>/file/<int:n>/', views.mail_file, name='mail_file'),
+    path('texts/', views.texts_page, name='texts'),
+    path('texts/hook/', views.texts_hook, name='texts_hook'),
+    path('texts/file/<int:pk>/', views.text_file, name='text_file'),
+    path('texts/with/<str:number>/', views.text_thread, name='text_thread'),
+    path('texting/', views.texting, name='texting'),
+    path('texting/privacy/', views.texting, {'which': 'privacy'}, name='texting_privacy'),
 ]

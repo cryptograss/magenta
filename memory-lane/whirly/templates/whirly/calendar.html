@@ -62,7 +62,7 @@
 {% endblock %}
 {% block main %}
 <div class="top">
-  <h1>Calendar</h1>
+  <h1>Calendar {% include "whirly/_calendar_views.html" with view="days" %}</h1>
   <div class="legend">
     {% for value, label in statuses %}<span class="show {{ value }}">{{ label }}</span>{% endfor %}
     <span class="show maybe">dashed: not settled</span>

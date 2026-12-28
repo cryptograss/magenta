@@ -19,6 +19,7 @@
   {% if show.venue.where %} · {{ show.venue.where }}{% endif %}
   {% if show.venue.wiki_title %} · <a href="{{ show.venue.wiki_url }}">the venue on PickiPedia</a>{% elif show.venue %} · no PickiPedia page for the venue yet: <a href="{{ show.venue.new_page_url }}">make one</a>{% endif %}
   · {% if show.date %}{{ show.date|date:"l j F Y" }}{% elif show.maybe_text %}maybe {{ show.maybe_text }}{% elif show.date_note %}{{ show.date_note }}{% else %}no date yet{% endif %}
+  {% if show.tour %} · on the tour <a href="{% url 'whirly:tour' show.tour_id %}">{{ show.tour.name }}</a>{% endif %}
   {% if show.wiki_show_title %} · <a href="https://pickipedia.xyz/wiki/{{ show.wiki_show_title|urlencode }}">its Show page</a>{% endif %}
 </p>
 
@@ -68,6 +69,8 @@
       <div class="body">{{ n.body }}</div>
     </div>
     {% empty %}<p class="muted">Nothing yet.</p>{% endfor %}
+    {% if texts %}<h2>Texts</h2>
+    {% for t in texts %}<div class="note"><div class="meta"><a href="{% url 'whirly:text_thread' t.theirs %}">{% if t.contact %}{{ t.contact.name }}{% else %}{{ t.number }}{% endif %}</a> · {% if t.direction == 'out' %}sent{% if t.sent_by %} by {{ t.sent_by }}{% endif %}{% else %}from them{% endif %} · {{ t.at|date:"j M Y, H:i" }}</div><div class="body">{{ t.text|default:"(a picture)" }}</div></div>{% endfor %}{% endif %}
   </section>
 
   <section>

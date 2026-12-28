@@ -1,18 +1,20 @@
-{# A contact's fields. `c` is a Contact or a dict of what was read; `chosen` the tag names ticked; `p` prefixes ids. #}
+{# A contact's fields. `c` is a Contact or a dict of what was read; `chosen` the tag names ticked; `p` prefixes ids, `f` names. #}
 <div class="row">
-  <div><label for="{{ p }}name">Name</label><input type="text" id="{{ p }}name" name="name" value="{{ c.name|default:'' }}" required></div>
-  <div><label for="{{ p }}org">Station, show, venue, outlet</label><input type="text" id="{{ p }}org" name="organization" value="{{ c.organization|default:'' }}"></div>
-  <div><label for="{{ p }}role">Role</label><input type="text" id="{{ p }}role" name="role" value="{{ c.role|default:'' }}" placeholder="talent buyer, DJ, host, writer…"></div>
-  <div><label for="{{ p }}email">Email</label><input type="text" id="{{ p }}email" name="email" value="{{ c.email|default:'' }}"></div>
-  <div><label for="{{ p }}phone">Phone</label><input type="text" id="{{ p }}phone" name="phone" value="{{ c.phone|default:'' }}"></div>
-  <div><label for="{{ p }}web">Website</label><input type="text" id="{{ p }}web" name="website" value="{{ c.website|default:'' }}" placeholder="https://"></div>
-  <div><label for="{{ p }}venues">Venues</label><input type="text" id="{{ p }}venues" name="venue_names" value="{{ c.venue_names|default:'' }}" placeholder="comma-separated"></div>
-  <div><label for="{{ p }}scenes">Scenes</label><input type="text" id="{{ p }}scenes" name="scene_names" value="{{ c.scene_names|default:'' }}" placeholder="St. Pete, Nashville…"></div>
-  <div><label for="{{ p }}ig">Instagram</label><input type="text" id="{{ p }}ig" name="instagram" value="{{ c.instagram|default:'' }}" placeholder="@handle or a link"></div>
+  <div><label for="{{ p }}name">Name</label><input type="text" id="{{ p }}name" name="{{ f }}name" value="{{ c.name|default:'' }}"{% if not f %} required{% endif %}></div>
+  <div><label for="{{ p }}email">Email</label><input type="text" id="{{ p }}email" name="{{ f }}email" value="{{ c.email|default:'' }}"></div>
+  <div><label for="{{ p }}phone">Phone</label><input type="text" id="{{ p }}phone" name="{{ f }}phone" value="{{ c.phone|default:'' }}"></div>
+  <div><label for="{{ p }}web">Website</label><input type="text" id="{{ p }}web" name="{{ f }}website" value="{{ c.website|default:'' }}" placeholder="https://"></div>
+  <div><label for="{{ p }}scenes">Scenes</label><input type="text" id="{{ p }}scenes" name="{{ f }}scene_names" value="{{ c.scene_names|default:'' }}" placeholder="St. Pete, Nashville…"></div>
+  <div><label for="{{ p }}ig">Instagram</label><input type="text" id="{{ p }}ig" name="{{ f }}instagram" value="{{ c.instagram|default:'' }}" placeholder="@handle or a link"></div>
 </div>
-<label for="{{ p }}socials">Other socials</label><textarea id="{{ p }}socials" name="socials" rows="2" placeholder="TikTok, Facebook, Bluesky, YouTube… one link a line">{{ c.socials|default:'' }}</textarea>
+<label>Where they work: venues, festivals, stations, shows, papers</label>
+<div class="places" data-places>
+  {% for name in c.places %}{% if name %}<div class="place"><input type="text" name="{{ f }}place" value="{{ name }}" list="places" aria-label="A place" autocomplete="off"><div class="says"></div></div>{% endif %}{% endfor %}
+  <div class="place"><input type="text" name="{{ f }}place" value="" list="places" placeholder="{% if c.places %}another{% else %}Dee's Country Cocktail Lounge{% endif %}" aria-label="A place" autocomplete="off"><div class="says"></div></div>
+</div>
+<label for="{{ p }}socials">Other socials</label><textarea id="{{ p }}socials" name="{{ f }}socials" rows="2" placeholder="TikTok, Facebook, Bluesky, YouTube… one link a line">{{ c.socials|default:'' }}</textarea>
 <label>Tags</label>
-<div class="tags">{% for t in tags %}<label class="tag"><input type="checkbox" name="tags" value="{{ t.name }}"{% if t.name in chosen %} checked{% endif %}> {{ t.name }}</label>{% endfor %}
-  <input type="text" name="new_tags" value="{{ c.new_tags|default:'' }}" placeholder="new tags, comma-separated" style="width:auto; flex:1; min-width:12em"></div>
-<label for="{{ p }}how">How we know them</label><input type="text" id="{{ p }}how" name="how_we_know_them" value="{{ c.how_we_know_them|default:'' }}">
-<label for="{{ p }}notes">Notes</label><textarea id="{{ p }}notes" name="notes">{{ c.notes|default:'' }}</textarea>
+<div class="tags">{% for t in tags %}<label class="tag"><input type="checkbox" name="{{ f }}tags" value="{{ t.name }}"{% if t.name in chosen %} checked{% endif %}> {{ t.name }}</label>{% endfor %}
+  <input type="text" name="{{ f }}new_tags" value="{{ c.new_tags|default:'' }}" placeholder="new tags, comma-separated: owner, sound…" style="width:auto; flex:1; min-width:12em"></div>
+<label for="{{ p }}how">How we know them</label><input type="text" id="{{ p }}how" name="{{ f }}how_we_know_them" value="{{ c.how_we_know_them|default:'' }}">
+<label for="{{ p }}notes">Notes</label><textarea id="{{ p }}notes" name="{{ f }}notes">{{ c.notes|default:'' }}</textarea>

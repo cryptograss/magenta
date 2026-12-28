@@ -7,30 +7,36 @@ nothing private is in it. The public page shows only what the contemplation call
 we want, the venues in them we're after, confirmed dates, and the EPKs marked public.
 """
 
+import gzip
+import json
+import mimetypes
 import re
 import secrets
 from datetime import date, timedelta
-from functools import wraps
+from functools import lru_cache, wraps
 
-from django.db import OperationalError
-from django.db.models import Count, F, Max, Q
+from django.db import OperationalError, router, transaction
+from django.db.models import Count, F, Max, Prefetch, Q
 from django.db.models.functions import Coalesce
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse, QueryDict, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import content_disposition_header
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from conversations.services import mood_auth
 
+from . import app
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
-from . import instagram, jmap, mail, marks, pictures, prefs, showpage
+from . import atlas, instagram, jmap, mail, marks, pictures, prefs, showpage, telnyx, texts, tours
 from . import wiki
 from .importing import import_contacts
-from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailState, MediaItem,
-                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Venue, instagram_handle)
+from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailFolder, MailState, MediaItem,
+                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Tour, Venue, instagram_handle)
 from . import reading
 from .routers import has_own
 
@@ -73,6 +79,8 @@ def private(view):
         who = reader_of(request)
         if who is None:
             signed_in = mood_auth.device_for(request) is not None
+            if not signed_in and app.here(request) and request.method == 'GET':
+                return app.start(request)          # its app, on its own hostname: signed in by way of magenta
             return render(request, 'whirly/closed.html', {'signed_in': signed_in}, status=403)
         request.whirly_reader = who
         return view(request, *args, **kwargs)
@@ -106,8 +114,8 @@ def board(request):
         'columns': columns,
         'closed': closed,
         'scenes': Scene.objects.annotate(n_shows=Count('shows')).order_by('-wanted', 'name'),
-        'wiki_venues': wiki.titles('venue'),
-        'contacts': Contact.objects.order_by('name'),
+        'wiki_venues': wiki.titles(('venue', 'festival')),
+        'contacts': Contact.listed(),
         'statuses': [st for st in Show.STATUSES if st[0] in OPEN],
         'types': Show.TYPES, 'runs': Show.RUNS,
         'reader': request.whirly_reader,
@@ -231,17 +239,18 @@ def _show_page(request, show, error=''):
         'onward': show.ONWARD.get(show.status, []),
         'notes': show.whirly_notes.order_by(Coalesce('happened_at', 'created_at').desc(), '-id'),
         'pitches': show.pitches.select_related('contact', 'epk'),
-        'contacts': Contact.objects.order_by('name'),
+        'texts': show.texts.select_related('contact')[:30],
+        'contacts': Contact.listed(),
         'epks': EPK.objects.all(),
         'kinds': [k for k in Note.KINDS if k[0] != Note.STATUS],
-        'wiki_venues': wiki.titles('venue'),
+        'wiki_venues': wiki.titles(('venue', 'festival')),
         'band_zone': cal.zone().key,
         'can_write_page': showpage.enabled(),
         'reader': request.whirly_reader,
     }, status=400 if error else 200)
 
 
-CONTACT_FIELDS = {'name': 200, 'role': 100, 'organization': 200, 'email': 254, 'phone': 50, 'website': 200}
+CONTACT_FIELDS = {'name': 200, 'email': 254, 'phone': 50, 'website': 200}
 
 
 def _contact_from(post, contact=None):
@@ -271,14 +280,64 @@ def _save_contact(post, contact=None):
     contact.save()
     tags = list(Tag.objects.filter(name__in=post.getlist('tags'))) + Tag.names(post.get('new_tags'))
     contact.tags.set(tags)
-    # Venues and scenes by name, as the import takes them (Skyler, #general, 17 Dec 2026: "you should be able
-    # to fill out all the aspects of the form"). One scene given is the scene of a new venue.
-    if 'scene_names' in post or 'venue_names' in post:
-        scenes = [s for s in (Scene.named(n)[0] for n in _names(post.get('scene_names'))) if s]
-        home = scenes[0] if len(scenes) == 1 else None
-        venues = [v for v in (Venue.named(n, home)[0] for n in _names(post.get('venue_names'))) if v]
+    scenes, places = _where_from(post)
+    if scenes is not None:
         contact.scenes.set(scenes)
-        contact.venues.set(venues)
+    if places is not None:
+        contact.venues.set(places)
+    return contact, ''
+
+
+def _where_from(post):
+    """The scenes and the places a contact's form names, made if new; None for either the form didn't have (Skyler,
+    #general, 17 Dec 2026: "you should be able to fill out all the aspects of the form"). A place is a box each, since a
+    name can have a comma in it. One scene given is the scene of a new place."""
+    scenes = places = None
+    if 'scene_names' in post:
+        scenes = [s for s in (Scene.named(n)[0] for n in _names(post.get('scene_names'))) if s]
+    if 'place' in post:
+        home = scenes[0] if scenes and len(scenes) == 1 else None
+        places = [v for v in (Venue.named(n, home)[0] for n in post.getlist('place')) if v]
+    return scenes, places
+
+
+def _already(card):
+    """The contact we have that a card read from a paste is about: the same email or phone number, or else the same
+    name, if only one has it. None if there's none."""
+    people = Contact.objects.order_by('pk')
+    if card.get('email') and (found := people.filter(email__iexact=card['email']).first()):
+        return found
+    numbers = set(texts.numbers(card.get('phone') or ''))
+    if numbers and (found := next((c for c in people.exclude(phone='') if numbers & set(texts.numbers(c.phone))), None)):
+        return found
+    named = list(people.filter(name__iexact=(card.get('name') or '').strip())[:2])
+    return named[0] if len(named) == 1 else None
+
+
+def _add_to(contact, post):
+    """What a form says of someone we already have: it fills in what's blank, adds the tags, places and scenes, and
+    puts what differs in the notes. Nothing we had is written over. Returns (contact, error)."""
+    said, error = _contact_from(post)
+    if error:
+        return contact, error
+    more = []
+    for field in ('email', 'phone', 'website', 'instagram', 'how_we_know_them'):
+        new, had = getattr(said, field), getattr(contact, field)
+        same = (texts.numbers(new) == texts.numbers(had) if field == 'phone' and texts.numbers(new)
+                else new.casefold() == had.casefold())
+        if new and not had:
+            setattr(contact, field, new)
+        elif new and not same:
+            more.append(f"{field.replace('_', ' ').capitalize()}: {new}")
+    contact.socials = '\n'.join(dict.fromkeys(filter(None, contact.socials.splitlines() + said.socials.splitlines())))
+    for line in more + [said.notes]:
+        if line and line not in contact.notes:
+            contact.notes = '\n'.join(filter(None, [contact.notes, line]))
+    contact.save()
+    contact.tags.add(*Tag.objects.filter(name__in=post.getlist('tags')), *Tag.names(post.get('new_tags')))
+    scenes, places = _where_from(post)
+    contact.scenes.add(*(scenes or []))
+    contact.venues.add(*(places or []))
     return contact, ''
 
 
@@ -302,7 +361,7 @@ def _contacts_page(request, read=None, error=''):
         'contacts': people,
         'tags': Tag.objects.annotate(n=Count('contacts')).order_by('name'),
         'tag': tag,
-        'read': read, 'error': error,
+        'wiki_places': wiki.for_forms(), 'read': read, 'error': error, 'can_read': bool(reading.key()),
         'reader': request.whirly_reader,
     }, status=400 if error else 200)
 
@@ -314,7 +373,8 @@ def contacts(request):
     if request.method == 'POST':
         contact, error = _save_contact(request.POST)
         if error:
-            return _contacts_page(request, read={**request.POST.dict(), 'tags': request.POST.getlist('tags')},
+            return _contacts_page(request, read={**request.POST.dict(), 'tags': request.POST.getlist('tags'),
+                                        'places': request.POST.getlist('place')},
                                   error=error)
         return redirect('whirly:contact', pk=contact.pk)
     return _contacts_page(request)
@@ -334,12 +394,13 @@ def contact(request, pk):
         person.refresh_from_db()
     return render(request, 'whirly/contact.html', {
         'here': 'contacts',
-        'person': person,
+        'person': person, 'places': person.venues.select_related('scene'), 'wiki_places': wiki.for_forms(),
         'tags': Tag.objects.all(),
         'mine': set(person.tags.values_list('name', flat=True)),
         'shows': person.shows.select_related('venue', 'scene'),
         'media': person.media.select_related('press_release'),
-        'mail': person.mail.order_by('-received_at')[:50],
+        'mail': person.mail.here().order_by('-received_at')[:50],
+        'texts': person.texts.all()[:20], 'numbers': [(n, texts.shown(n)) for n in texts.numbers(person.phone)],
         'notes': person.whirly_notes.order_by('-created_at')[:50],
         'error': error,
         'reader': request.whirly_reader,
@@ -564,9 +625,9 @@ def calendar(request):
         'statuses': [st for st in Show.STATUSES if st[0] in OPEN],
         'types': Show.TYPES, 'runs': Show.RUNS,
         'kinds': Appointment.KINDS,
-        'contacts': Contact.objects.order_by('name'),
+        'contacts': Contact.listed(),
         'scenes': Scene.objects.order_by('name'),
-        'wiki_venues': wiki.titles('venue'),
+        'wiki_venues': wiki.titles(('venue', 'festival')),
         'zone': cal.zone().key,
         'reader': request.whirly_reader,
     })
@@ -690,7 +751,7 @@ def _media_from(post, item):
 
 def _media_context(request):
     return {'kinds': MediaItem.KINDS, 'media_statuses': MediaItem.STATUSES,
-            'contacts': Contact.objects.prefetch_related('tags').order_by('name'),
+            'contacts': Contact.listed().prefetch_related('tags'),
             'releases': PressRelease.objects.all(), 'reader': request.whirly_reader}
 
 
@@ -750,11 +811,11 @@ def press_release(request, pk):
         if form == 'send':
             on = _date(request.POST.get('sent_on')) or date.today()
             already = set(release.sent.values_list('contact_id', flat=True))
-            for person in Contact.objects.filter(pk__in=request.POST.getlist('to')).prefetch_related('tags'):
+            for person in Contact.objects.filter(pk__in=request.POST.getlist('to')).prefetch_related('tags', 'venues'):
                 if person.pk in already:
                     continue
                 MediaItem.objects.create(kind=MediaItem.kind_for(person), status=MediaItem.PITCHED,
-                                         outlet=person.organization[:200], contact=person, press_release=release,
+                                         outlet=person.at[:200], contact=person, press_release=release,
                                          date=on, notes=f'Sent "{release.title}"')
         elif form == 'details':
             # Two people at it at once (Justin, 19 Dec 2026: "collaborative"): a save from an older copy than the
@@ -861,7 +922,7 @@ def _press_release_page(request, release, status=200, theirs=None, error=''):
     sent_to = {i.contact_id for i in sent}
     images = _press_images(release)
     tag = request.GET.get('tag', '')
-    people = Contact.objects.prefetch_related('tags').order_by('name')
+    people = Contact.listed().prefetch_related('tags')
     if tag:
         people = people.filter(tags__name=tag)
     return render(request, 'whirly/press_release.html', {
@@ -870,9 +931,12 @@ def _press_release_page(request, release, status=200, theirs=None, error=''):
         'today': date.today(), 'reader': request.whirly_reader,
         'shown': marks.to_html(release.body, images), 'images': list(images.values()), 'error': error,
         'wikitext': marks.to_wikitext(release.body, _press_images(release, public=True,
-                                                                  absolute=request.build_absolute_uri)
+                                                                  absolute=app.at_magenta if app.here(request)
+                                                                  else request.build_absolute_uri)
                                       if release.token else None),
-        'public_url': request.build_absolute_uri(reverse('whirly:press_public', args=[release.token])) if release.token else '',
+        # One address for the press, magenta's, whichever hostname it's read off.
+        'public_url': (app.at_magenta if app.here(request) else request.build_absolute_uri)(
+            reverse('whirly:press_public', args=[release.token])) if release.token else '',
         'theirs': theirs}, status=status)
 
 
@@ -911,39 +975,120 @@ def _send_from(request, answering=None):
         return None, 'Whom to? No address there.'
     if not text:
         return None, 'Nothing to send: the message is empty.'
+    attached = request.FILES.getlist('files')
+    again = ' Pick the files again before you send.' if attached else ''    # a browser won't let a page refill them
+    if sum(f.size for f in attached) > mail.MAX_FILES_BYTES:
+        return None, (f'Those files are over {mail.MAX_FILES_BYTES // 2**20} MB together, more than many mailboxes take. '
+                      f'Send a link to the big ones instead.{again}')
     try:
-        return mail.send(sender, to, subject, text, request.whirly_reader, answering=answering), ''
+        return mail.send(sender, to, subject, text, request.whirly_reader, answering=answering, attached=attached), ''
     except jmap.JMAPError as e:
-        return None, f"Fastmail didn't send it: {e}"
+        return None, f"Fastmail didn't send it: {e}.{again}"
+
+
+def _folder_from(request):
+    """The folder a form names: a new one typed in, or one picked ('inbox' is none). Returns (folder or None, error)."""
+    name = ' '.join((request.POST.get('new_folder') or '').split())[:60]
+    if name:
+        return (MailFolder.objects.filter(name__iexact=name).first()
+                or MailFolder.objects.create(name=name, created_by=request.whirly_reader)), ''
+    picked = request.POST.get('folder') or ''
+    if picked == 'inbox':
+        return None, ''
+    folder = MailFolder.objects.filter(pk=picked).first() if picked.isdecimal() else None
+    return folder, '' if folder else 'Pick a folder, or name a new one.'
+
+
+def _trash_or_back(items, back, by):
+    """Delete emails, or put them back; returns what went wrong, in words."""
+    try:
+        error = mail.put_back(items) if back else mail.trash(items, by)
+    except jmap.JMAPError as e:
+        error = str(e)
+    return f"Fastmail wouldn't {'put back' if back else 'delete'} all of that: {error}. Try again." if error else ''
+
+
+def _sort_mail(request):
+    """The mail page's forms about emails already here: tick some and move, delete or put them back; add, rename or
+    remove a folder. Returns (where to go next, error)."""
+    form, do = request.POST['form'], request.POST.get('do')
+    if form == 'ticked':
+        items = Mail.objects.filter(pk__in=[pk for pk in request.POST.getlist('mail') if pk.isdecimal()])
+        if not items:
+            return None, 'Tick an email first.'
+        if do in ('delete', 'back'):
+            return request.get_full_path(), _trash_or_back(items, do == 'back', request.whirly_reader)
+        folder, error = _folder_from(request)
+        if not error:
+            items.update(folder=folder)
+        return request.get_full_path(), error
+    if form == 'folder_add':
+        folder, error = _folder_from(request)
+        return folder and f"{reverse('whirly:mail')}?folder={folder.pk}", error
+    pk = request.POST.get('pk') or ''
+    folder = MailFolder.objects.filter(pk=pk).first() if pk.isdecimal() else None
+    if folder is None:
+        return None, 'That folder is gone.'
+    if do == 'remove':
+        folder.delete()                                  # its emails go back to the inbox
+        return reverse('whirly:mail'), ''
+    name = ' '.join((request.POST.get('name') or '').split())[:60]
+    if not name:
+        return None, 'A folder needs a name.'
+    if MailFolder.objects.filter(name__iexact=name).exclude(pk=folder.pk).exists():
+        return None, f"There's already a folder called {name}."
+    folder.name = name
+    folder.save(update_fields=['name'])
+    return request.get_full_path(), ''
 
 
 @private
 def mailbox(request):
-    """What's come in to booking@, media@ and the rest, newest first; and a new email."""
-    error, sent = '', None
-    if request.method == 'POST':
+    """Whirly's mail, newest first: the inbox (what's come in and isn't in a folder), a folder, what we sent, one
+    address of ours, everything, or the trash; and a new email."""
+    error, wrong, sent = '', '', None
+    if request.method == 'POST' and request.POST.get('form') in ('ticked', 'folder_add', 'folder_edit'):
+        onward, wrong = _sort_mail(request)
+        if not wrong:
+            return redirect(onward)
+    elif request.method == 'POST':
         sent, error = _send_from(request)
         if sent:
             return redirect('whirly:mail_item', pk=sent.pk)
-    which = request.GET.get('to', '')
-    items = Mail.objects.select_related('contact', 'show')
-    if which:
-        items = items.filter(ours=which)
-    if request.GET.get('dir') in (Mail.IN, Mail.OUT):
-        items = items.filter(direction=request.GET['dir'])
+    which, picked = request.GET.get('to', ''), request.GET.get('folder', '')
+    folder = get_object_or_404(MailFolder, pk=picked) if picked.isdecimal() else None
+    here = Mail.objects.here()
+    items = here.select_related('contact', 'show', 'folder')
+    if request.GET.get('trash'):
+        view = 'trash'
+        items = Mail.objects.exclude(trashed_at=None).select_related('contact', 'show', 'folder').order_by('-trashed_at')
+    elif folder:
+        view, items = 'folder', items.filter(folder=folder)
+    elif which:
+        view, items = 'to', items.filter(ours=which)
+    elif request.GET.get('dir') == Mail.OUT:
+        view, items = 'sent', items.filter(direction=Mail.OUT)
+    elif request.GET.get('all'):
+        view = 'all'
+    else:
+        view, items = 'inbox', items.filter(direction=Mail.IN, folder=None)
     state = MailState.objects.filter(name='email').first()
     return render(request, 'whirly/mail.html', {
-        'here': 'mail', 'items': items[:300], 'which': which, 'dir': request.GET.get('dir', ''),
-        'addresses': Mail.objects.exclude(ours='').values('ours').annotate(n=Count('id')).order_by('ours'),
-        'on': mail.on(), 'state': state, 'senders': mail.senders(), 'error': error,
+        'here': 'mail', 'items': items[:300], 'which': which, 'view': view, 'folder': folder,
+        'folders': MailFolder.objects.annotate(n=Count('mail', filter=Q(mail__trashed_at=None)),
+                                               fresh=Count('mail', filter=Q(mail__trashed_at=None, mail__seen=False))),
+        'inbox': here.filter(direction=Mail.IN, folder=None).count(),
+        'trashed': Mail.objects.exclude(trashed_at=None).count(),
+        'addresses': here.exclude(ours='').values('ours').annotate(n=Count('id')).order_by('ours'),
+        'on': mail.on(), 'state': state, 'senders': mail.senders(), 'error': error, 'wrong': wrong,
         'form': request.POST if error else {'sender': 'booking@justinholmes.com', 'to': request.GET.get('write', '')},
-        'contacts': Contact.objects.exclude(email='').order_by('name'),
-    }, status=400 if error else 200)
+        'contacts': Contact.listed().exclude(email=''),
+    }, status=400 if error or wrong else 200)
 
 
 @private
 def mail_item(request, pk):
-    item = get_object_or_404(Mail.objects.select_related('contact', 'show'), pk=pk)
+    item = get_object_or_404(Mail.objects.select_related('contact', 'show', 'folder'), pk=pk)
     error = ''
     if request.method == 'POST':
         form = request.POST.get('form')
@@ -954,8 +1099,21 @@ def mail_item(request, pk):
         elif form == 'file':
             item.contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
             item.show = Show.objects.filter(pk=request.POST.get('show') or None).first()
-            item.save(update_fields=['contact', 'show'])
-            return redirect('whirly:mail_item', pk=item.pk)
+            fields = ['contact', 'show']
+            if request.POST.get('folder') or request.POST.get('new_folder'):
+                folder, error = _folder_from(request)
+                if not error:
+                    item.folder = folder
+                    fields.append('folder')
+            item.save(update_fields=fields)
+            if not error:
+                return redirect('whirly:mail_item', pk=item.pk)
+        elif form in ('delete', 'back'):
+            error = _trash_or_back([item], form == 'back', request.whirly_reader)
+            if not error and form == 'back':
+                return redirect('whirly:mail_item', pk=item.pk)
+            if not error:                                       # on to the list it was in
+                return redirect(reverse('whirly:mail') + (f'?folder={item.folder_id}' if item.folder_id else ''))
         elif form == 'unseen':
             item.seen = False
             item.save(update_fields=['seen'])
@@ -965,7 +1123,7 @@ def mail_item(request, pk):
     elif not item.seen:
         item.seen = True
         item.save(update_fields=['seen'])
-    thread = Mail.objects.filter(thread_id=item.thread_id).exclude(pk=item.pk).order_by('received_at') \
+    thread = Mail.objects.here().filter(thread_id=item.thread_id).exclude(pk=item.pk).order_by('received_at') \
         if item.thread_id else Mail.objects.none()
     subject = item.subject if item.subject.lower().startswith('re:') else f'Re: {item.subject}'.strip()
     quoted = '\n'.join('> ' + line for line in item.text.splitlines()[:200])
@@ -976,9 +1134,174 @@ def mail_item(request, pk):
         'here': 'mail', 'item': item, 'thread': thread, 'error': error, 'senders': mail.senders(item.ours),
         'reply': {'sender': item.ours if mail.ours(item.ours) else '', 'to': item.answer_to, 'subject': subject,
                   'text': text},
-        'contacts': Contact.objects.order_by('name'),
+        'contacts': Contact.listed(), 'folders': MailFolder.objects.all(),
         'shows': Show.objects.select_related('venue').order_by('-date')[:300],
     }, status=400 if error else 200)
+
+
+SHOWN_FILES = {'application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'}
+
+
+def _streamed(got):
+    with got:
+        yield from got.iter_content(64 * 1024)
+
+
+@require_GET
+@private
+def mail_file(request, pk, n):
+    """One of an email's files, from the mailbox. Anyone can email us anything, so only a PDF or a plain picture
+    opens in the browser; the rest (a web page or an SVG could run as magenta) is only ever saved."""
+    item = get_object_or_404(Mail, pk=pk)
+    try:
+        found = mail.open_file(item, n)
+    except jmap.JMAPError as e:
+        return HttpResponse(f"Fastmail didn't give the file: {e}", status=502, content_type='text/plain; charset=utf-8')
+    if found is None:
+        raise Http404("That file isn't in the mailbox any more.")
+    name, kind, got = found
+    response = StreamingHttpResponse(_streamed(got), content_type=kind)
+    response['Content-Disposition'] = content_disposition_header(kind not in SHOWN_FILES, name)
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=300'
+    return response
+
+
+# --- texts: Whirly's own number, at Telnyx (Justin, 23 Dec 2026) ---
+
+@csrf_exempt                    # Telnyx's, and known by its signature
+@require_POST
+@own_database
+def texts_hook(request):
+    """Telnyx tells us a text came in, or where one we sent got to. Anything it didn't sign is refused."""
+    if not texts.on() or not telnyx.signed(request.body, request.headers.get('Telnyx-Signature-Ed25519', ''),
+                                           request.headers.get('Telnyx-Timestamp', '')):
+        return HttpResponse('Not signed by Telnyx.', status=403, content_type='text/plain')
+    try:
+        data = json.loads(request.body)['data']
+        kind, payload = data['event_type'], data['payload']
+    except (ValueError, KeyError, TypeError):
+        return HttpResponseBadRequest('Not an event.')
+    if kind == 'message.received':
+        texts.keep({**payload, 'direction': 'inbound'})
+    elif kind in ('message.sent', 'message.finalized'):
+        texts.keep({**payload, 'direction': 'outbound'})
+    return HttpResponse(status=204)
+
+
+def _text_from(request, to):
+    """Send what the form says to a number; returns (Text or None, error)."""
+    words = (request.POST.get('text') or '').strip()
+    if not texts.on():
+        return None, 'Texts are off: Whirly has no number yet.'
+    if not words:
+        return None, 'Nothing to send: the text is empty.'
+    if len(words) > texts.MOST:
+        return None, f"That's {len(words)} characters; a text takes {texts.MOST} at most."
+    try:
+        return texts.send(to, words, request.whirly_reader), ''
+    except telnyx.TelnyxError as e:
+        if e.code == telnyx.STOPPED:
+            return None, "Not sent: they've texted STOP, so nothing may be sent to them unless they text START."
+        if e.maybe:
+            return None, f"It may or may not have gone: {e}. If it did, it shows up here in a minute, so look before sending it again."
+        return None, f"Telnyx didn't send it: {e}"
+
+
+@private
+def texts_page(request):
+    """Every conversation, newest first; and a text to someone new."""
+    error = ''
+    form = {'to': request.GET.get('write', ''),
+            'text': f"Hi, it's {prefs.get('artists')}'s booking. \n\nReply STOP to opt out."}
+    if request.method == 'POST':
+        form = {'to': request.POST.get('to', ''), 'text': request.POST.get('text', '')}
+        found = texts.numbers(form['to'])
+        if len(found) != 1:
+            error = 'One phone number, with its area code.' if not found else 'One number at a time.'
+        else:
+            sent, error = _text_from(request, found[0])
+            if sent:
+                return redirect('whirly:text_thread', number=sent.theirs)
+    return render(request, 'whirly/texts.html', {
+        'here': 'texts', 'talks': texts.conversations(), 'on': texts.on(), 'ours': texts.shown(telnyx.number()),
+        'state': MailState.objects.filter(name='texts').first(), 'error': error, 'form': form, 'most': texts.MOST,
+        'open': bool(error or request.GET.get('write')),
+        'contacts': Contact.listed().exclude(phone=''), 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@private
+def text_thread(request, number):
+    """Everything said with one number, oldest first, and the next thing to say."""
+    talk = Text.objects.filter(theirs=number)
+    last = talk.select_related('contact', 'show').order_by('-at', '-id').first()
+    if last is None:
+        raise Http404('No texts with that number.')
+    error = ''
+    if request.method == 'POST':
+        form = request.POST.get('form')
+        if form == 'send':
+            sent, error = _text_from(request, number)
+            if sent:
+                return redirect('whirly:text_thread', number=number)
+        elif form == 'file':
+            contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
+            show = Show.objects.filter(pk=request.POST.get('show') or None).first()
+            talk.update(contact=contact)
+            # What was said about an earlier show stays with it: only the texts since, and the unfiled, move.
+            talk.filter(Q(show=last.show) | Q(show=None)).update(show=show)
+            if contact and not contact.phone:
+                contact.phone = texts.shown(number)
+                contact.save(update_fields=['phone', 'updated_at'])
+            return redirect('whirly:text_thread', number=number)
+        elif form == 'unseen':
+            newest = talk.filter(direction=Text.IN).order_by('-at', '-id').first()
+            if newest:
+                Text.objects.filter(pk=newest.pk).update(seen=False)
+            return redirect('whirly:texts')
+        else:
+            return HttpResponseBadRequest('Which form?')
+    else:
+        talk.filter(direction=Text.IN, seen=False).update(seen=True)
+        if last.contact is None and (known := texts.whose(number)):         # added to the contacts since
+            talk.filter(contact=None).update(contact=known)
+            last.contact = known
+    said = list(talk.select_related('show').prefetch_related(
+        Prefetch('files', TextFile.objects.defer('data'))).order_by('-at', '-id')[:300])
+    return render(request, 'whirly/text_thread.html', {
+        'here': 'texts', 'number': number, 'shown': texts.shown(number), 'contact': last.contact, 'show': last.show,
+        'said': said[::-1], 'on': texts.on(), 'error': error, 'text': request.POST.get('text', '') if error else '',
+        'most': texts.MOST, 'contacts': Contact.listed(),
+        'shows': Show.objects.select_related('venue').order_by('-date')[:300], 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@require_GET
+@private
+def text_file(request, pk):
+    """A picture that came with a text. As with mail (mail_file), only plain pictures and PDFs open in the browser."""
+    file = get_object_or_404(TextFile, pk=pk)
+    try:
+        data = texts.data_of(file)
+    except telnyx.TelnyxError as e:
+        return HttpResponse(f"Telnyx didn't give the file: {e}", status=502, content_type='text/plain; charset=utf-8')
+    kind = mail.file_type(file.mime)
+    response = HttpResponse(data, content_type=kind)
+    name = f'text-{file.text_id}-{file.n + 1}{mimetypes.guess_extension(kind) or ""}'
+    response['Content-Disposition'] = content_disposition_header(kind not in SHOWN_FILES, name)
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=86400'
+    return response
+
+
+@require_GET
+@own_database
+def texting(request, which='terms'):
+    """The public word on our texts: what they are, how to stop them, and what becomes of a number. The carriers'
+    registration (10DLC) asks for the address of each."""
+    return render(request, 'whirly/texting.html', {'which': which, 'artists': prefs.get('artists'),
+                                                   'ours': texts.shown(telnyx.number())})
 
 
 # --- the front page: paste anything, and what's coming (Justin, 19 Dec 2026) ---
@@ -997,6 +1320,8 @@ def front(request):
     or in public (an emergent, in a Mood, on the record); the next five days; what's come in and gone out by
     mail; our next shows; and what waits for someone."""
     error, pasted, public = '', '', False
+    if request.method == 'POST' and (item := app.seen(request)):
+        return redirect('whirly:intake', pk=item.pk)
     if request.method == 'POST':
         pasted, public = _shown(request.POST.get('pasted')), request.POST.get('how') == 'public'
         card = request.FILES.get('card')
@@ -1011,6 +1336,7 @@ def front(request):
             else:
                 item = Intake.objects.create(text=pasted or '(a photo of a card)', public=False,
                                              by=request.whirly_reader)
+                app.remember(request, item)
                 item.proposals, item.how = reading.read(pasted, list(Tag.objects.values_list('name', flat=True)), photo)
                 if item.how == 'plain':
                     item.note = "The model couldn't read the photo just now; try again, or type what's on it."
@@ -1026,11 +1352,14 @@ def front(request):
             # A post linked in it is read from Instagram first, and kept under what was pasted (whirly/instagram.py).
             pasted = instagram.with_captions(pasted, room=intakes.MAX_PUBLIC if public else reading.MAX_CHARS)
             item = Intake.objects.create(text=pasted, public=public, by=request.whirly_reader)
+            app.remember(request, item)
             if public:
                 device = mood_auth.device_for(request)
                 intakes.ask(item, request.whirly_reader, key_holder=getattr(device, 'tier', '') == 'key')
             else:
-                item.proposals, item.how = reading.read(pasted, list(Tag.objects.values_list('name', flat=True)))
+                item.proposals, item.how, why = reading.read_why(pasted, list(Tag.objects.values_list('name', flat=True)))
+                if why:
+                    item.note = f"The small model didn't read this: {why}. What's below was picked out without it."
                 item.save()
             return redirect('whirly:intake', pk=item.pk)
     today = cal.today()
@@ -1041,7 +1370,7 @@ def front(request):
     counts = {status: 0 for status in OPEN}
     for status in shows.filter(status__in=OPEN).values_list('status', flat=True):
         counts[status] += 1
-    letters = Mail.objects.select_related('contact')
+    letters = Mail.objects.here().select_related('contact')
     waiting = [i for i in Intake.objects.all()[:40] if i.state == Intake.ASKED or i.open_proposals][:8]
     return render(request, 'whirly/front.html', {
         'here': 'front', 'error': error, 'pasted': pasted, 'public': public,
@@ -1049,73 +1378,162 @@ def front(request):
         'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),
         'rows': rows, 'coming': coming,
         'counts': [(label, counts[status]) for status, label in Show.STATUSES if status in OPEN],
+        'texts_on': texts.on(), 'text_talks': texts.conversations(5),
+        'unseen_texts': Text.objects.filter(direction=Text.IN, seen=False).count(),
         'mail_on': mail.on(),
         'mail_in': letters.filter(direction=Mail.IN)[:6], 'mail_out': letters.filter(direction=Mail.OUT)[:4],
-        'unseen': Mail.objects.filter(direction=Mail.IN, seen=False).count(),
+        'unseen': Mail.objects.here().filter(direction=Mail.IN, seen=False).count(),
         'waiting': waiting,
         'pitched_media': MediaItem.objects.filter(status=MediaItem.PITCHED).count(),
-        'reader': request.whirly_reader,
+        'reader': request.whirly_reader, 'in_app': app.here(request), 'app_url': app.address(),
     }, status=400 if error else 200)
+
+
+LINK = re.compile(r'https?://\S')
+
+
+def _part(post, prefix):
+    """The part of a form whose names begin with `prefix`, as a form of its own without it."""
+    part = QueryDict(mutable=True)
+    for name in post:
+        if name.startswith(prefix):
+            part.setlist(name[len(prefix):], post.getlist(name))
+    return part
+
+
+def _typed(proposal, part):
+    """A proposal with what was typed over it, for another go at a form that wasn't saved."""
+    kept = {k: v for k, v in part.dict().items() if k not in ('take', 'place', 'tags')}
+    if proposal['kind'] == 'contact':
+        kept.update(places=part.getlist('place'), tags=part.getlist('tags'))
+    return {**proposal, **kept, 'left_out': 'take' not in part}
+
+
+def _save_card(proposal, part, made, who):
+    """Save one card as the form has it. `made`: {card number: contact} of the contacts saved before it, for a show's
+    contact. Returns (what it became, error)."""
+    if proposal['kind'] == 'contact':
+        onto = Contact.objects.filter(pk=part.get('onto')).first() if (part.get('onto') or '').isdigit() else None
+        return _add_to(onto, part) if onto else _save_contact(part)
+    scene = _scene(part.get('scene'))
+    if proposal['kind'] == 'place':
+        place = _venue(part.get('name'), scene)
+        if place is None:
+            return None, 'A place needs a name.'
+        note = (part.get('notes') or '').strip()
+        if note and note not in place.notes:
+            place.notes = '\n'.join(filter(None, [place.notes, note]))
+            place.save(update_fields=['notes', 'updated_at'])
+        return place, ''
+    venue = _venue(part.get('venue'), scene)
+    if not (scene or venue):
+        return None, 'A show needs a scene or a venue.'
+    ref = part.get('contact') or ''
+    contact = (made.get(int(ref[1:])) if re.fullmatch(r'n\d{1,4}', ref) else
+               Contact.objects.filter(pk=ref).first() if ref.isdigit() else None)
+    show = Show(scene=scene or venue.scene, venue=venue, contact=contact, status=Show.WANTED,
+                date=_date(part.get('date')), date_note=(part.get('date_note') or '').strip()[:200],
+                notes=(part.get('notes') or '').strip())
+    show.set_kind_from(part)
+    show.save()
+    Note.objects.create(show=show, kind=Note.STATUS, written_by=who, body='wanted: added from what was pasted')
+    return show, ''
+
+
+def _save_intake(pk, post, who):
+    """Save every card ticked on the form, all of them or, if one is wrong, none: {card number: what's wrong}. The
+    contacts go first, so a show can be with one of them."""
+    db = router.db_for_write(Intake)
+    with transaction.atomic(using=db):
+        item = Intake.objects.using(db).select_for_update().get(pk=pk)
+        errors, made, typed = {}, {}, list(item.proposals or [])
+        order = {'contact': 0, 'place': 1, 'show': 2}
+        cards = [(n, reading.renewed(p)) for n, p in enumerate(item.proposals or [])
+                 if not p.get('saved') and not p.get('dropped') and f'p{n}-kind' in post]
+        for n, proposal in sorted(cards, key=lambda c: order.get(c[1].get('kind'), 3)):
+            part = _part(post, f'p{n}-')
+            typed[n] = _typed(proposal, part)
+            if 'take' not in part:
+                proposal['dropped'] = True
+                continue
+            thing, error = _save_card(proposal, part, made, who)
+            if error:
+                errors[n] = error
+                continue
+            if proposal['kind'] == 'contact':
+                made[n] = thing
+            proposal['saved'] = {'kind': proposal['kind'], 'pk': thing.pk,
+                                 'name': thing.place if proposal['kind'] == 'show' else thing.name}
+        if errors:
+            transaction.set_rollback(True, using=db)
+        else:
+            item.save(update_fields=['proposals'])
+    if errors:                                   # keep what was typed, for another go
+        Intake.objects.filter(pk=pk).update(proposals=typed)
+    return errors
+
+
+def _card(n, proposal, people):
+    """What the page needs to draw one card: the proposal, and who we already have that it's about."""
+    p = reading.renewed(dict(proposal))
+    if p.get('saved') or p.get('dropped'):
+        if p['kind'] == 'place' and p.get('saved'):
+            p.update(infobox=reading.infobox(p), page=Venue(name=p['saved']['name']))
+        return p
+    if p['kind'] == 'contact':
+        p['have'] = _already(p)
+    elif p['kind'] == 'place':
+        p['infobox'] = reading.infobox(p)
+    elif p['kind'] == 'show':
+        p['day'] = _date(p.get('date'))
+        # Who it's with: what was picked, else the card of that name, else the contact of that name we have.
+        name, ref = (p.get('contact') or '').strip().casefold(), p.get('contact') or ''
+        if not re.fullmatch(r'n?\d+', ref):
+            ref = next((f'n{i}' for i, q in people if (q.get('name') or '').strip().casefold() == name), '') if name else ''
+            if name and not ref:
+                known = _already({'name': name})
+                ref = str(known.pk) if known else ''
+        p['with'] = ref
+    return p
 
 
 @private
 def intake(request, pk):
-    """One thing pasted, and what was read out of it: each proposal a form, saved (or dropped) one at a time."""
+    """One thing pasted, and what was read out of it: contacts, shows and places, each a card on one form, saved at
+    one press (Justin, 24 Dec 2026: "make these kinds of things happen in one swoop")."""
     item = get_object_or_404(Intake, pk=pk)
-    error, at = '', None
+    errors = {}
     if request.method == 'POST':
         form = request.POST.get('form')
         if form == 'forget':
             item.delete()
             return redirect('whirly:front')
-        try:
-            at = int(request.POST.get('n'))
-            proposal = item.proposals[at]
-        except (TypeError, ValueError, IndexError):
-            return HttpResponseBadRequest('Which proposal?')
-        if proposal.get('saved') or proposal.get('dropped'):
-            return redirect('whirly:intake', pk=item.pk)
-        if form == 'drop':
-            proposal['dropped'] = True
-        elif form == 'contact' and proposal.get('kind') == 'contact':
-            contact, error = _save_contact(request.POST)
-            if not error:
-                proposal['saved'] = {'kind': 'contact', 'pk': contact.pk, 'name': contact.name}
-            else:                                     # keep what was typed, for another go
-                proposal.update({**{k: v for k, v in request.POST.dict().items() if k in reading.FIELDS + ['new_tags']},
-                                 'tags': request.POST.getlist('tags')})
-        elif form == 'show' and proposal.get('kind') == 'show':
-            scene = _scene(request.POST.get('scene'))
-            venue = _venue(request.POST.get('venue'), scene)
-            if not (scene or venue):
-                error = 'A show needs a scene or a venue.'
-            else:
-                show = Show(scene=scene or venue.scene, venue=venue, status=Show.WANTED,
-                            date=_date(request.POST.get('date')),
-                            date_note=(request.POST.get('date_note') or '').strip()[:200],
-                            notes=(request.POST.get('notes') or '').strip())
-                show.set_kind_from(request.POST)
-                show.save()
-                Note.objects.create(show=show, kind=Note.STATUS, written_by=request.whirly_reader,
-                                    body='wanted: added from what was pasted')
-                proposal['saved'] = {'kind': 'show', 'pk': show.pk, 'name': show.place}
-        else:
+        if form != 'save':
             return HttpResponseBadRequest('Which form?')
-        item.save(update_fields=['proposals'])
-        if not error:
+        errors = _save_intake(item.pk, request.POST, request.whirly_reader)
+        if not errors:
             return redirect('whirly:intake', pk=item.pk)
+        item.refresh_from_db()
+    people = [(n, p) for n, p in enumerate(item.proposals or [])
+              if p.get('kind') == 'contact' and not p.get('saved') and not p.get('dropped')]
+    cards = [(n, _card(n, p, people), errors.get(n, '')) for n, p in enumerate(item.proposals or [])]
     return render(request, 'whirly/intake.html', {
-        'here': 'front', 'item': item, 'error': error, 'error_at': at,
-        'proposals': list(enumerate(item.proposals or [])),
+        'here': 'front', 'item': item, 'errors': errors,
+        'cards': cards, 'open': item.open_proposals,
+        'people': [(f'n{n}', p.get('name')) for n, p in people], 'contacts': Contact.listed(),
+        'wiki_places': wiki.for_forms(),
         'tags': Tag.objects.all(), 'types': Show.TYPES,
         'waiting': item.state == Intake.ASKED,
+        # A link read in private wasn't opened: one press has the emergent open it, in public.
+        'openable': not item.public and bool(LINK.search(item.text)) and len(item.text) <= intakes.MAX_PUBLIC,
+        'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),
         'reader': request.whirly_reader,
-    }, status=400 if error else 200)
+    }, status=400 if errors else 200)
 
 
 @private
 def settings_page(request):
-    """Whirly's own settings: who reads what's pasted in public, with which model and whose instructions; and
+    """Whirly's own settings: the small model that reads in private; who reads what's pasted in public, with which model and whose instructions; and
     the name and title a Show page made from here carries."""
     from conversations.models import Mood, ThinkingEntity
     from conversations.services import settings as knobs
@@ -1123,6 +1541,11 @@ def settings_page(request):
     if request.method == 'POST':
         values = {key: (request.POST.get(key) or '').strip()[:300] for key in prefs.PREFS}
         try:
+            small = values['small_model']
+            if small and small != prefs.get('small_model'):
+                wrong = reading.unfit(small)
+                if wrong:
+                    raise knobs.Invalid(wrong)
             if values['reader_model']:
                 knobs.clean('model', values['reader_model'])
             if values['reader_effort']:
@@ -1152,3 +1575,178 @@ def settings_page(request):
         'here': 'settings', 'error': error, 'prefs': shown,
         'reader': request.whirly_reader,
     }, status=400 if error else 200)
+
+
+# --- tours: planned on a map (Justin, 24 Dec 2026; tours.py) ---
+
+def _sentence(error):
+    """What went wrong, ended as a sentence: with a full stop, unless it asks something."""
+    return str(error) if str(error).endswith('?') else f'{error}.'
+
+
+@private
+def tours_page(request):
+    """The tours, and a new one: a name, and as many stars as you know already."""
+    error, typed = '', {}
+    if request.method == 'POST':
+        typed = {'name': (request.POST.get('name') or '').strip()[:200], 'lines': request.POST.get('lines') or ''}
+        if not typed['name']:
+            error = 'A tour needs a name.'
+        elif Tour.objects.filter(name__iexact=typed['name']).exists():
+            error = f"There's a tour called {typed['name']} already."
+        else:
+            try:
+                with transaction.atomic(using=router.db_for_write(Tour)):
+                    made = Tour.objects.create(name=typed['name'], made_by=request.whirly_reader)
+                    if typed['lines'].strip():
+                        tours.add_lines(made, typed['lines'], request.whirly_reader)
+                return redirect('whirly:tour', pk=made.pk)
+            except tours.TourError as e:
+                error = _sentence(e)
+    listed = []
+    for t in Tour.objects.prefetch_related('shows__venue', 'shows__scene'):
+        days = [d for s in t.shows.all() if s.status not in tours.FELL_THROUGH for d in s.days()]
+        listed.append((t, len(t.shows.all()), tours.say(min(days), max(days)) if days else ''))
+    return render(request, 'whirly/tours.html', {
+        'here': 'tours', 'tours': listed, 'error': error, 'typed': typed, 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@private
+def tour(request, pk):
+    """A tour's map, its strip of days, and the list of its stars with what's open between them."""
+    one = get_object_or_404(Tour, pk=pk)
+    error, typed = '', ''
+    if request.method == 'POST':
+        try:
+            with transaction.atomic(using=router.db_for_write(Tour)):
+                gone = _change_tour(one, request.POST, request.whirly_reader)
+            return redirect('whirly:tours') if gone else redirect('whirly:tour', pk=one.pk)
+        except (tours.TourError, ValueError) as e:
+            error = _sentence(e)
+            typed = request.POST.get('lines') or ''
+            one.refresh_from_db()
+    shows = list(one.shows.select_related('venue__scene', 'scene'))
+    others = [s for s in Show.objects.select_related('venue', 'scene').filter(tour=None, status__in=OPEN) if s.place != 'somewhere']
+    return render(request, 'whirly/tour.html', {
+        'here': 'tours', 'tour': one, 'others': others,
+        'n_shows': len(shows), 'n_real': sum(1 for s in shows if not s.is_sketch),
+        **_on_the_map(one, shows), 'error': error, 'typed': typed, 'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+@private
+def calendar_map(request):
+    """The calendar as a map: every show to come, on whatever tour or none (Justin, 25 Dec 2026)."""
+    error, typed = '', ''
+    if request.method == 'POST':
+        try:
+            with transaction.atomic(using=router.db_for_write(Show)):
+                _change_shows(None, request.POST, request.whirly_reader)
+            return redirect('whirly:calendar_map')
+        except (tours.TourError, ValueError) as e:
+            error = _sentence(e)
+            typed = request.POST.get('lines') or ''
+    return render(request, 'whirly/calendar_map.html', {
+        'here': 'calendar', **_on_the_map(None, tours.coming()), 'error': error, 'typed': typed,
+        'reader': request.whirly_reader,
+    }, status=400 if error else 200)
+
+
+def _on_the_map(one, shows):
+    """What a map page draws and lists, for a tour's shows or (None) for all to come."""
+    picture, rows, off = tours.picture(one, shows)
+    return {
+        'picture': picture, 'rows': rows, 'off': off, 'placeless': {s.pk for s in off if tours.where(s) is None},
+        'places': sorted({*wiki.titles(('scene', 'venue', 'festival')), *Scene.objects.values_list('name', flat=True)}),
+    }
+
+
+def _change_shows(one, post, who):
+    """The forms a tour's page and the calendar's map both have: add shows, change one's days, take one off. `one` is the
+    tour, or None for the map of everything, where only a sketch can be taken off. False if the form is none of these."""
+    form = post.get('form')
+    if form == 'add':
+        tours.add_lines(one, post.get('lines'), who)
+    elif form == 'fill':
+        place = (post.get('place') or '').strip()
+        if not place:
+            raise tours.TourError('Name a place first')
+        tours.add(one, place, tours.read_days(post.get('when')), who)
+    elif form in ('days', 'off'):
+        show = get_object_or_404(one.shows if one else Show, pk=_int(post.get('show'), 0, 0, 2 ** 31))
+        if form == 'off':
+            if one is None and not show.is_sketch:
+                raise tours.TourError(f"{show.place} is more than a sketch by now: change where it stands on its own page")
+            tours.take_off(show)
+            return True
+        days = tours.read_days(post.get('when'))
+        if show.confirmed and len(days) != 1:
+            raise tours.TourError(f'{show.place} is {show.status}, so it needs its one day')
+        tours.set_days(show, days)
+        show.save(update_fields=['date', 'maybe_dates', 'updated_at'])
+    elif one is None:
+        raise tours.TourError('Which form?')
+    else:
+        return False
+    return True
+
+
+def _change_tour(one, post, who):
+    """What a form on a tour's page asks for. True if the tour is gone after it."""
+    if _change_shows(one, post, who):
+        return False
+    form = post.get('form')
+    if form == 'include':
+        show = Show.objects.filter(pk=_int(post.get('show'), 0, 0, 2 ** 31), tour=None).first()
+        if show is None:
+            raise tours.TourError('Choose a show first')
+        show.tour = one
+        show.save(update_fields=['tour', 'updated_at'])
+    elif form == 'details':
+        name = (post.get('name') or '').strip()[:200]
+        if not name:
+            raise tours.TourError('A tour needs a name')
+        if Tour.objects.filter(name__iexact=name).exclude(pk=one.pk).exists():
+            raise tours.TourError(f"There's a tour called {name} already")
+        one.name, one.notes = name, (post.get('notes') or '').strip()
+        one.save()
+    elif form == 'delete':
+        for show in one.shows.all():
+            tours.take_off(show)
+        one.delete()
+        return True
+    else:
+        raise tours.TourError('Which form?')
+    return False
+
+
+@lru_cache(maxsize=1)
+def _land():
+    """The map itself, zipped: coastlines, state lines and the names of towns. The same for everyone, so made once."""
+    land = json.loads(gzip.decompress((atlas.GEO / 'land.json.gz').read_bytes()))
+    land['towns'] = atlas.names_for_the_map()
+    return gzip.compress(json.dumps(land, separators=(',', ':')).encode(), mtime=0)
+
+
+@require_GET
+@private
+def tour_land(request):
+    response = HttpResponse(_land(), content_type='application/json')
+    response['Content-Encoding'] = 'gzip'
+    response['Cache-Control'] = 'private, max-age=604800'
+    return response
+
+
+@require_GET
+@private
+def tour_towns(request):
+    """Towns whose names start as typed (?q=), or the one a click on the map means (?lat=&lon=)."""
+    if 'q' in request.GET:
+        return JsonResponse({'towns': [atlas.label(t) for t in atlas.like(request.GET['q'])]})
+    try:
+        lat, lon = float(request.GET['lat']), float(request.GET['lon'])
+    except (KeyError, ValueError):
+        return HttpResponseBadRequest('Where?')
+    town = atlas.nearest((lat, lon), _int(request.GET.get('within'), 60, 5, 200))
+    return JsonResponse({'towns': [atlas.label(town)] if town else []})

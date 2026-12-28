@@ -30,8 +30,8 @@ class VenueAdmin(admin.ModelAdmin):
 
 @admin.register(Contact)
 class ContactAdmin(admin.ModelAdmin):
-    list_display = ['name', 'role', 'organization', 'email', 'phone']
-    search_fields = ['name', 'organization', 'email', 'phone']
+    list_display = ['name', 'at', 'email', 'phone']
+    search_fields = ['name', 'venues__name', 'email', 'phone']
     filter_horizontal = ['venues', 'scenes']
 
 

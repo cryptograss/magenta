@@ -1,7 +1,7 @@
 {% extends "whirly/_base.html" %}
 {% block title %}Media{% endblock %}
 {% block style %}
-  .cols { display: grid; grid-template-columns: repeat(5, minmax(170px, 1fr)); gap: 10px; overflow-x: auto; }
+  .cols { display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 10px; overflow-x: auto; }
   .col h2 { font-size: 13px; margin: 0 0 6px; }
   .card { display: block; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 7px 9px; margin-bottom: 6px; color: var(--ink); font-size: 13px; }
   .card:hover { text-decoration: none; border-color: var(--accent); }
@@ -31,7 +31,7 @@
   </section>
 {% endfor %}
 </div>
-<details class="add box"{% if not columns.0.2 and not columns.1.2 and not columns.2.2 %} open{% endif %}>
+<details class="add box"{% if not columns.0.2 and not columns.1.2 and not columns.2.2 and not columns.3.2 %} open{% endif %}>
   <summary>Add: a spin, an episode, an article</summary>
   <form method="post">{% csrf_token %}
     {% include "whirly/_media_fields.html" %}

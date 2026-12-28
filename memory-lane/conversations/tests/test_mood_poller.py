@@ -1822,9 +1822,15 @@ class ConsiderLoopTest(TestCase):
         self.assertIn('~ magenta#449 (magent/work-followups; magent; #ramp): Work pages, round three', news)
         self.assertIn('− arthel:re/x (no longer open: merged or closed)', news)
         self.assertNotIn('open now across our repositories', news)
+        # Its tests failed since: told on the next wake, with the run's address.
+        api.found = [api.found[0], {**c451, 'failed': 'https://jenkins.test/job/branch-tests/7/'}]
+        red = look(6)
+        self.assertIn('~ magenta#451 (magent/candidates; magent) [its tests failed: '
+                      'https://jenkins.test/job/branch-tests/7/console]: Candidates', red)
+        self.assertNotIn('magenta#449', red)
         # A new session (rotated, say, or a turn that never ran): the whole list again.
         api.rotated = 's-rotated'
-        again = look(7)
+        again = look(8)
         self.assertIn('Candidate branches open now across our repositories (2)', again)
         self.waker.can_wake = can
 
@@ -2957,6 +2963,17 @@ class CutOffTest(TestCase):
         self.assertEqual(poller.state['in_flight'], {})
 
 
+def until_named(proc, word):
+    """Wait until /proc shows `word` in proc's command line. Popen returns a moment before it does: up to 65 ms on a
+    busy machine, long enough to fail both tests below in branch-tests #1259 (23 Dec 2026)."""
+    import time
+    end = time.monotonic() + 10
+    while word.encode() not in Path(f'/proc/{proc.pid}/cmdline').read_bytes():
+        if time.monotonic() > end:
+            raise AssertionError(f'{word} never showed in the command line of {proc.pid}')
+        time.sleep(0.002)
+
+
 class EndOrphansTest(TestCase):
 
     def test_a_harness_left_running_is_ended(self):
@@ -2968,6 +2985,7 @@ class EndOrphansTest(TestCase):
         proc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', '--session-id', session],
                                 start_new_session=True)
         try:
+            until_named(proc, session)
             self.assertTrue(end_orphans(session))
             self.assertIsNotNone(proc.wait(10))
             self.assertFalse(end_orphans(session))
@@ -2995,6 +3013,7 @@ class SecondPollerTest(TestCase):
         import sys
         live = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', 'mood_poller.py'])
         try:
+            until_named(live, 'mood_poller.py')
             state = Path(tempfile.mkdtemp()) / 'state.json'
             flight = {'mood': 'm26', 'turns': [turn('a', 'justin', 0)], 'session': 'fork-x',
                       'started': T0.isoformat(), 'command': False, 'tries': 1, 'poller': live.pid}

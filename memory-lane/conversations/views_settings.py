@@ -13,7 +13,7 @@ from django.http import JsonResponse
 from django.conf import settings
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_GET, require_http_methods, require_safe
+from django.views.decorators.http import require_GET, require_http_methods, require_POST, require_safe
 
 from .models import Mood, Setting, ThinkingEntity
 from .services import mood_auth
@@ -270,6 +270,33 @@ def alarms_page(request):
     return render(request, 'conversations/mood_alarms.html', {'board': alarms.board(), 'embed': True})
 
 
+@require_POST
+def api_alarm_known(request):
+    """A person says a red check is expected for now (services/alarms.py: known). Body: {"id": the episode's,
+    "until": "YYYY-MM-DD", "note": "..."}; until "" takes it back."""
+    from datetime import date, datetime, timedelta, timezone
+    from .services import alarms
+    device, refused = mood_auth.key_device(request, 'mark an alarm known')
+    if refused:
+        return refused
+    if not device.entity.is_biological_human:
+        return JsonResponse({'error': 'what is known is for a person to say'}, status=403)
+    now = datetime.now(timezone.utc)
+    try:
+        body = json.loads(request.body)
+        episode, until = str(body['id']), str(body.get('until') or '')
+        # To the end of that day, UTC.
+        ends = datetime.combine(date.fromisoformat(until), datetime.max.time(), timezone.utc) if until else now
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return JsonResponse({'error': 'expected {"id": ..., "until": "YYYY-MM-DD", "note": ...}'}, status=400)
+    if until and not now < ends <= now + timedelta(days=alarms.KNOWN_DAYS + 1):
+        return JsonResponse({'error': f'until: today, or a day in the next {alarms.KNOWN_DAYS}'}, status=400)
+    row = alarms.mark_known(episode, ends, device.entity_id, str(body.get('note') or '').strip())
+    if row is None:
+        return JsonResponse({'error': 'that check is not red'}, status=404)
+    return JsonResponse({'id': episode, 'until': ends.isoformat() if until else ''}, status=201)
+
+
 @section('tasks')
 def tasks_page(request):
     """Every emergent's tasks (services/tasks.py): what each page says, when each last ran, the newest runs.
@@ -284,7 +311,7 @@ def ramp_page(request):
     githouse branch across our repositories, the last few merged, the names used, githouse's log.
     Justin, 7 Nov: "Does githouse have a UI that I can see?" -- "build the ramp view"."""
     from django.core.cache import cache
-    from .services import merge_orders, mood_auth, ramp, thumbs, work_pages as work
+    from .services import deploy_watches, merge_orders, mood_auth, ramp, thumbs, work_pages as work
     # Serve the last board at once and rebuild behind the scenes when it only aged past BOARD_FOR (11.1 s on
     # maybelle, 15 Nov); build fresh only on first boot or right after ramp.changed() marked a merge ('built': 0).
     board = ramp.board(stale_ok=bool((cache.get(ramp.KEY) or {}).get('built')))
@@ -294,6 +321,7 @@ def ramp_page(request):
     can_merge = bool(device) and device.tier == 'key' and merge_orders.can_press(device.entity_id)
     open_ = ramp.with_people(work.with_pages(thumbs.with_thumbs(ramp.with_tests(ramp.ordered(board['open'], ''), fast=True))))
     ramp.with_blocks(open_)
+    deploy_watches.with_waiting(open_)  # 🔔 who waits to be told it's deployed
     return render(request, 'conversations/mood_pulls.html',
                   {'board': board, 'open': open_,
                    # Who's on each, for the buttons that show or hide them (Justin, 9 Nov, #ramp).
@@ -411,12 +439,13 @@ def tidings_page(request):
 def _work_context(tiding_id, device):
     """{'work', 'can_merge', 'can_thumb', 'me'} for a piece of work's page; {} for any other tiding."""
     from .models import WorkTiding
-    from .services import merge_orders, ramp, thumbs, tiding_links, work_pages as work
+    from .services import deploy_watches, merge_orders, ramp, thumbs, tiding_links, work_pages as work
     page = WorkTiding.objects.filter(tiding_id=tiding_id).first()
     if page is None:
         return {}
     panel = work.panel(page)
     if panel['item']:
+        deploy_watches.with_waiting([panel['item']])
         thumbs.with_thumbs([panel['item']])  # its 👍s; its open merge asks came with it (ramp.asks)
     panel['tests'] = ramp.test_runs_fast().get((panel['repo'], panel['head'])) if panel['head'] else None
     panel['description_html'] = tiding_links.said_html(panel['description']) if panel['description'] else ''

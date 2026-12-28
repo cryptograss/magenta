@@ -1,0 +1,27 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Tours{% endblock %}
+{% block style %}
+  .tour { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .tour:last-child { border-bottom: 0; }
+  .tour a { font-weight: 600; font-size: 15px; }
+  form.new { max-width: 560px; margin-top: 22px; }
+  form.new textarea { min-height: 8.5em; }
+  .err { color: var(--err); font-weight: 600; }
+{% endblock %}
+{% block main %}
+<h1>Tours</h1>
+<p class="lede">Each one a constellation: the places we mean to play and the days it might be, on a map, with the path between them and what's still open along it. Only for us, here.</p>
+{% if tours %}<div class="box">
+  {% for t, n, when in tours %}<div class="tour"><a href="{% url 'whirly:tour' t.pk %}">{{ t.name }}</a>
+    <span class="muted">{{ n }} star{{ n|pluralize }}{% if when %} · {{ when }}{% endif %}</span></div>{% endfor %}
+</div>{% endif %}
+<form class="box new" method="post">{% csrf_token %}
+  <h2 style="margin-top:0">A new tour</h2>
+  {% if error %}<p class="err">{{ error }}</p>{% endif %}
+  <label for="t-name">Its name</label>
+  <input type="text" id="t-name" name="name" required maxlength="200" value="{{ typed.name }}" placeholder="Summer 2027, up the coast">
+  <label for="t-lines">Its first stars, one a line: a place, and when. Loose is fine; no days at all is fine too</label>
+  <textarea id="t-lines" name="lines" placeholder="Asheville, July 5&#10;New York sometime between July 15th and July 27th&#10;Floyd, Virginia, July 8-10&#10;Burlington, VT, early August">{{ typed.lines }}</textarea>
+  <p style="margin-bottom:0"><button type="submit">Put it on the map</button></p>
+</form>
+{% endblock %}

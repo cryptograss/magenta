@@ -572,6 +572,10 @@
   .thumbby { flex: none; font-size: 10.5px; line-height: 1; padding: 1px 3px; border-radius: 6px; background: var(--hover);
              color: var(--ink); margin-left: 2px; white-space: nowrap; cursor: default; }
   .thumbby.old { opacity: .5; }
+  /* Someone waits to be told it's merged and deployed (services/deploy_watches.with_waiting): amber, and first. */
+  .waitby { flex: none; font-size: 10.5px; line-height: 1; padding: 1px 3px; border-radius: 6px; white-space: nowrap; }
+  #toolsOpen .askpill.waited { border-color: #e8a33a; background: rgba(232,163,58,.22); }
+  nav a.mood .toolsask.cands .askcand.waited { background: rgba(232,163,58,.22); box-shadow: 0 0 0 1px #e8a33a; border-radius: 6px; padding: 0 3px; }
   nav a.mood .toolsask.cands .candname { max-width: 14em; }
   nav a.mood .toolsask.cands .askcand { max-width: 100%; }
   nav a.mood .toolsask .candname { min-width: 0; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -746,22 +750,19 @@
   .inner { --gutter: 36px; max-width: 760px; margin: 0 auto;
            padding: 0 max(22px, calc(var(--gutter) - max(0px, (100cqw - 760px) / 2))) 0 22px; }
 
-  /* A Mood's head: one slim line at the top that stays (Justin, 27 Oct: "I never look at the top of the mood"),
-     its description, threads and people a click away. */
+  /* A Mood's head, above the thread and staying there (Justin, 27 Oct: "I never look at the top of the mood"). One
+     fold (Justin, 25 Dec): on a computer, the emergents' settings on a line, or that and all the rest; on a phone,
+     a handle, or all of it. */
   .mood-head { max-width: 760px; margin: 0 auto; padding: 3px 12px; box-sizing: border-box; border-bottom: 1px solid var(--line); }
   .mood-head .mbar { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--muted); cursor: pointer; }
   .mood-head .mtoggle { font: inherit; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; width: 1em; flex: none; }
-  .mood-head h1 { font-size: 13px; margin: 0; color: var(--ink); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mood-head .mdesc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mood-head .macts { flex: none; display: flex; align-items: baseline; gap: 6px; }
+  .mood-head .macts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; font-size: 12.5px; }
   .mood-head .macts a { color: var(--muted); }
-  /* The bar folded away: a handle at its middle, the Moods list's turned on its side. */
+  /* On a phone, what folds it: a handle at its middle, the Moods list's turned on its side. */
   .headfold { display: flex; justify-content: center; padding: 2px 0; position: relative; z-index: 2; }
   .headfold .headhandle { width: 38px; height: 12px; padding: 0; border: 1px solid var(--line); border-radius: 7px;
                           background: var(--panel); color: var(--muted); font-size: 10px; line-height: 1; cursor: pointer; }
   .headfold .headhandle:hover { color: var(--accent); border-color: var(--accent); }
-  /* Folded on a computer, the settings sit above the handle, the width of the page. */
-  #moodbar > .hush { max-width: none; padding: 4px 16px 0; }
   .mood-head .mbody { padding: 4px 0 6px 1.6em; }
   .mood-head .mbody[hidden] { display: none; }
   .mood-head .desc { color: var(--muted); margin: 0 0 4px; font-size: 13.5px; }
@@ -770,9 +771,9 @@
   /* A thread (services: Mood.thread_of): where it came from, and the threads opened from here. */
   .mood-head .thread { font-size: 12.5px; color: var(--muted); margin: 2px 0 4px; }
   .mood-head .thread a { color: var(--accent); }
-  .mood-head .thread button, .mood-head button.newthread, .mood-head .macts button.closethread { font: inherit; font-size: 12px; border: 1px solid var(--line);
+  .mood-head .thread button, .mood-head button.newthread { font: inherit; font-size: 12px; border: 1px solid var(--line);
                                background: none; color: var(--muted); border-radius: 6px; padding: 0 7px; cursor: pointer; margin-left: 4px; }
-  .mood-head .thread button:hover, .mood-head button.newthread:hover, .mood-head .macts button.closethread:hover { color: var(--accent); border-color: var(--accent); }
+  .mood-head .thread button:hover, .mood-head button.newthread:hover { color: var(--accent); border-color: var(--accent); }
   #newBox .forkchoice { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
   #newBox .forkchoice[hidden] { display: none; }
   /* Its closed threads, to read or open again (Justin, 29 Oct): a new one of the same name is a new Mood. */
@@ -1329,7 +1330,12 @@
   #tray .att { position: relative; flex: none; width: 76px; height: 76px; border-radius: 10px; overflow: hidden;
                border: 1px solid var(--line); background: var(--hover); }
   #tray .att img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  #tray .att.up img { opacity: .55; }
+  #tray .att.up img, #tray .att.up .doc { opacity: .55; }
+  /* A PDF: its name, since there's no picture of it to show. */
+  #tray .att .doc { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 100%;
+                    padding: 4px; box-sizing: border-box; font-size: 22px; line-height: 1; }
+  #tray .att .doc small { max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+                          font-size: 10px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; color: var(--ink); }
   #tray .att .pct { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
                     font-size: 13px; font-weight: 600; color: #fff; text-shadow: 0 0 4px rgba(0,0,0,.8); }
   #tray .att:not(.up) .pct, #tray .att:not(.up) .bar { display: none; }
@@ -1994,8 +2000,8 @@
     nav, #grip { display: none; }
     body.menu-open nav { display: block; width: auto; max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
     main { padding-top: 12px; }
+    #topbar { top: -12px; margin-top: -12px; }  /* main's own padding here: at 22px the handle was under the header */
     .inner { padding: 0 max(12px, calc(var(--gutter) - max(0px, (100cqw - 760px) / 2))) 0 12px; }
-    .mood-head h1 { font-size: 19px; }
     #activity, #catchup { padding: 2px 12px 3px; }
     .hush { padding: 4px 12px 0; }
     #jump { right: 3px; }
@@ -2034,13 +2040,12 @@
   /* Faces: none on a phone (no room at the left); on a computer, in the gutter (below). */
   .av { display: none; }
   /* On a computer, after Element (Justin, 1 Dec 2026). The Mood's bar carries the emergents' settings: their
-     gist beside the name in place of the description, the whole table in what it opens. The box sits at the
+     gist on its one line, the whole table in what it opens. The box sits at the
      very bottom, a little shorter, with no field drawn round it: a magenta rule above it divides it from
      the thread. And a face beside each heading in the thread, in a gutter at its left. */
   @media (width > 720px) and (not ((pointer: coarse) and (height <= 520px))) {
     .mood-head.desk { max-width: none; padding: 3px 16px; }
     .mood-head.desk .mbar { align-items: center; }
-    .mood-head .mthread { flex: none; white-space: nowrap; }
     .mood-head .gistline { flex: 1; min-width: 0; max-width: none; margin: 0; padding: 0; flex-wrap: nowrap; gap: 4px;
                            overflow-x: auto; scrollbar-width: none; font-size: 12px; }
     .mood-head .gistline::-webkit-scrollbar { display: none; }
@@ -2090,7 +2095,7 @@
   <span class="crumb" id="crumb"></span>
   <!-- Not a <nav>: the page's nav rule is the Moods pane's (190 px wide, scrolling, a border), and took these
        too -- "status" cut off, a scrollbar (Justin, 21 Oct). -->
-  <span class="sections" role="navigation" aria-label="Sections"><a href="/tidings/" data-section="tidings" data-tour="nav-tidings">tidings<span class="badge soft" data-badge="tidings" hidden></span><span class="badge" data-badge="comments" hidden></span></a><a href="/polls/" data-section="polls" data-tour="nav-polls" title="Polls & Plebiscites: every Mood's polls">polls</a><a href="/ramp/" data-section="ramp" title="The ramp: every open candidate branch, the last few merged">ramp</a><a href="/alarms/" data-section="alarms" class="alarms-link" title="Alarms: Jenkins checks on maybelle that went red, what woke whom, and what was found" hidden>🚨 alarms<span class="badge" data-badge="alarms" hidden></span></a><span class="morewrap"><button id="sectionsMoreBtn" type="button" class="morebtn" popovertarget="sectionsMoreMenu" title="More sections" aria-label="More sections">▾<span class="badge bot" data-badge="tasks" hidden></span></button><div id="sectionsMoreMenu" class="moremenu" popover><a href="/prompts/" data-section="prompts">prompts</a><a href="/status/" data-section="status">status</a><a href="/todo/" data-section="todo">todo</a><a href="/deploys/" data-section="deploys" title="The deploy queue: one box for each server, and what has merged and waits for it">deploys</a><a href="/alarms/" data-section="alarms" title="Jenkins checks that went red, what woke whom, and what was found">alarms</a><a href="/tasks/" data-section="tasks" title="Every emergent's tasks: what each page says, when each last ran, and what each run answered">tasks<span class="badge bot" data-badge="tasks" hidden></span></a><a href="/journals/" data-section="journals" title="The emergents' journals, newest entries first">journals</a><a href="https://pickipedia.xyz/wiki/Magenta:Clips" target="_blank" rel="noopener" title="The team's clips, and when each one fits (Magenta:Clips)">clips</a><a href="/verify/" data-section="verify" title="The wiki pages the emergents are told from (the bundle's segments), and which wait for a verify">instructions bundles</a><a href="/hooks/" data-section="hooks" title="What happens here when a page changes on PickiPedia: the hooks, the push and the log">wiki hooks</a><a href="/traffic/" data-section="traffic" title="Traffic: who comes to magenta and PickiPedia, and from where (public dashboards, no addresses)">stats</a></div></span></span>
+  <span class="sections" role="navigation" aria-label="Sections"><a href="/tidings/" data-section="tidings" data-tour="nav-tidings">tidings<span class="badge soft" data-badge="tidings" hidden></span><span class="badge" data-badge="comments" hidden></span></a><a href="/polls/" data-section="polls" data-tour="nav-polls" title="Polls & Plebiscites: every Mood's polls">polls</a><a href="/ramp/" data-section="ramp" title="The ramp: every open candidate branch, the last few merged">ramp</a><a href="/alarms/" data-section="alarms" class="alarms-link" title="Alarms: Jenkins checks on maybelle that went red, what woke whom, and what was found" hidden>🚨 alarms<span class="badge" data-badge="alarms" hidden></span></a><span class="morewrap"><button id="sectionsMoreBtn" type="button" class="morebtn" popovertarget="sectionsMoreMenu" title="More sections" aria-label="More sections">▾<span class="badge bot" data-badge="tasks" hidden></span></button><div id="sectionsMoreMenu" class="moremenu" popover><a href="/prompts/" data-section="prompts">prompts</a><a href="/status/" data-section="status">status</a><a href="/todo/" data-section="todo">todo</a><a href="/deploys/" data-section="deploys" title="The deploy queue: one box for each server, and what has merged and waits for it">deploys</a><a href="/alarms/" data-section="alarms" title="Jenkins checks that went red, what woke whom, and what was found">alarms</a><a href="/tasks/" data-section="tasks" title="Every emergent's tasks: what each page says, when each last ran, and what each run answered">tasks<span class="badge bot" data-badge="tasks" hidden></span></a><a href="/journals/" data-section="journals" title="The emergents' journals, newest entries first">journals</a><a href="/dropoff/" target="_blank" rel="noopener" title="The drop-off: links to videos, on their way to delivery-kid and PickiPedia">drop-off</a><a href="https://pickipedia.xyz/wiki/Magenta:Clips" target="_blank" rel="noopener" title="The team's clips, and when each one fits (Magenta:Clips)">clips</a><a href="/verify/" data-section="verify" title="The wiki pages the emergents are told from (the bundle's segments), and which wait for a verify">instructions bundles</a><a href="/hooks/" data-section="hooks" title="What happens here when a page changes on PickiPedia: the hooks, the push and the log">wiki hooks</a><a href="/traffic/" data-section="traffic" title="Traffic: who comes to magenta and PickiPedia, and from where (public dashboards, no addresses)">stats</a></div></span></span>
   {% if preview_label %}<span class="preview" title="A branch's code, not production; see the label for which record">{{ preview_label }}</span>{% endif %}
   <span class="grow"></span>
   <!-- The block, the servers and the bloom, in one drop-down (Justin, 3 Nov): folded, a dot for how the servers are. -->
@@ -2153,7 +2158,7 @@
       <label class="readall" id="readWorkingLabel" hidden title="Off: an emergent's turn is read as its answer, once it's done. On: also the lines it writes on the way, before each tool call, in the Mood you're reading. Off at first (Justin, #ops, 20 Dec 2026: overwhelming in voice mode)."><input type="checkbox" id="readWorking"> read emergents' lines on the way too</label>
       <label class="readall" id="readAllLabel" hidden title="Each new message read aloud as it arrives, in its speaker's voice, the narrator saying who speaks, when an emergent starts thinking, and when a server redeploys. Your own messages aren't read.">read aloud as they come <select id="readAll"><option value="off">off</option><option value="here">this Mood</option><option value="everywhere">every Mood</option></select></label>
       <button type="button" id="voiceModeOpen" data-tour="voice-mode" class="readall" hidden title="Voice mode: what's read and what's next, big, and big buttons -- for driving, biking, walking">🎧 voice mode</button>
-      <label class="readall" id="readSpeedLabel" hidden title="How fast things are read to you, in words a minute: emergents (and the narrator), and people (their messages and voice memos). Each voice is brought to it, whatever its own pace. Your browser's playback speed, so it costs nothing and changes at once.">words a minute: emergents <select id="readSpeed"></select> people <select id="readSpeedPeople"></select></label>
+      <label class="readall" id="readSpeedLabel" hidden title="How fast things are read to you, in words a minute: emergents (and the narrator), and people (their messages and voice memos). Each voice is brought to it, whatever its own pace, counted by syllables. Your browser's playback speed, so it costs nothing and changes at once.">words a minute: emergents <select id="readSpeed"></select> people <select id="readSpeedPeople"></select></label>
       <a href="/settings/#voices" id="voicesLink" hidden>voices</a>
       <a href="#" id="lookLink" hidden title="Your name written your way, BBS-style, and your icon's colour">your name</a>
       <a href="#" id="devicesLink" hidden>your devices</a>
@@ -2323,13 +2328,13 @@
       <button type="button" id="expandComposer" class="expand" title="Expand the box to write at length" aria-label="Expand the message box" aria-expanded="false">▴</button>
       <button type="button" id="agentsBtn" data-tour="emergents-bar" title="Emergents here: listening, model, effort" aria-label="Emergent settings" aria-expanded="false">⚙</button>
       <div id="tray" hidden></div>
-      <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif,audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.m4a,.mp3,.wav,.ogg,.oga,.weba" multiple hidden>
+      <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif,application/pdf,.pdf,audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.m4a,.mp3,.wav,.ogg,.oga,.weba" multiple hidden>
       <!-- One field, as Signal and WhatsApp have it: ＋ and 🎙 inside it, the words between. -->
       <div class="field">
-        <button type="button" id="attach" data-tour="attach" title="Add a picture or a recording (or paste or drop one). Your pictures are shared under CC BY-SA 4.0, or CC0 if you choose; a recording can have its words written in once it's in the box." aria-label="Add a picture or a recording">＋</button>
+        <button type="button" id="attach" data-tour="attach" title="Add a picture, a recording or a PDF (or paste or drop one). Your pictures are shared under CC BY-SA 4.0, or CC0 if you choose; a recording can have its words written in once it's in the box." aria-label="Add a picture, a recording or a PDF">＋</button>
         <textarea id="say" placeholder="Say something…" rows="1" aria-label="Your message" aria-describedby="sayHelp"></textarea>
         <!-- What the box takes, out of it (Justin, 25 Oct: "the instructions in it are too verbose"): hover, or tap for it under the box. -->
-        <button type="button" id="sayHelp" title="@name addresses someone (@core, @humans, @emergents: a group); [[Page]] links PickiPedia; repo: or re/ names a mergeable (repo:branch); / starts a command (/poll, /clips); :name an emoji. Enter sends; Ctrl+Enter for a new line. Paste or drop a picture or a recording to add it." aria-label="How to write here">?</button>
+        <button type="button" id="sayHelp" title="@name addresses someone (@core, @humans, @emergents: a group); [[Page]] links PickiPedia; repo: or re/ names a mergeable (repo:branch); / starts a command (/poll, /clips); :name an emoji. Enter sends; Ctrl+Enter for a new line. Paste or drop a picture, a recording or a PDF to add it." aria-label="How to write here">?</button>
         <button type="button" id="emojiBtn" popovertarget="emojiPicker" title="Every emoji: search them by name, or type :name in the box" aria-label="Add an emoji">🙂</button>
         <!-- ✕: throw away what's under way -- a recording, unsent; the words typed (Skyler, 31 Oct: "an x in the right corner to quick delete"). -->
         <button type="button" id="discardBtn" title="Discard: stops a recording without sending it, and clears the box" aria-label="Discard what you're writing or recording" hidden>✕</button>
@@ -2536,6 +2541,14 @@
     return (thumbs || []).map(t => `<span class="thumbby${t.current ? '' : ' old'}" title="${esc(shown(t.by))} 👍 ${esc(blocksAgo(t.at, true))} blocks ago`
       + `${t.current ? '' : ', on an older commit'}">👍${esc(shown(t.by).slice(0, 2))}</span>`).join('');
   }
+  // Others waiting to be told a candidate is merged and deployed: someone is held up on it, so its pill is amber and
+  // comes first, saying who (Justin, 23 Dec 2026: "where I want to lend my attention first"). Your own is the lit 🔔.
+  const othersWaiting = w => (w.waiting || []).filter(p => p.by !== viewer);
+  function waitingHtml(w) {
+    return othersWaiting(w).map(p => `<span class="waitby" title="${esc(shown(p.by))} is waiting to be told this is merged and deployed: asked `
+      + `${esc(blocksAgo(p.at, true))} blocks ago">🔔${esc(shown(p.by).slice(0, 2))}</span>`).join('');
+  }
+  const waitedFirst = (a, b) => (othersWaiting(b).length > 0) - (othersWaiting(a).length > 0);
   function askGroups(asked, candidates) {
     const kinds = new Map(), works = new Map();
     const dots = agents => agents.map(a => `<span class="askdot" style="background: ${agentColor(a)}"></span>`).join('');
@@ -2554,9 +2567,9 @@
       if (!kinds.has(icon)) kinds.set(icon, []);
       kinds.get(icon).push(t.emergent);  // a dot an ask: two merges asked, two dots (Justin, 30 Oct)
     }
-    if (candidates) return [...works.values()].map(({ w, ref, agents }) => `<span class="askgroup askcand">`
+    if (candidates) return [...works.values()].sort((a, b) => waitedFirst(a.w, b.w)).map(({ w, ref, agents }) => `<span class="askgroup askcand${othersWaiting(w).length ? ' waited' : ''}">`
       + `<span class="candname" title="${esc(`${ref}${w.number && w.branch ? ` (${w.branch})` : ''}: merge asked by ${agents.map(shown).join(', ')}`)}">`
-      + `${esc((w.branch || '').split('/').pop() || ref)}</span>${dots(agents)}${thumbsHtml(w.thumbs)}</span>`)  // its name after the owner's: room for more
+      + `${esc((w.branch || '').split('/').pop() || ref)}</span>${dots(agents)}${waitingHtml(w)}${thumbsHtml(w.thumbs)}</span>`)  // its name after the owner's: room for more
       .map((html, i, all) => html + ((i + 1) % 3 === 0 && i + 1 < all.length ? '<span class="br"></span>' : '')).join('');
     return [...kinds].map(([icon, agents]) => `<span class="askgroup">${icon}${dots(agents)}</span>`).join('');
   }
@@ -3618,53 +3631,44 @@
 
   // The head lives in #moodbar, outside the thread's own nodes (stash keeps those per Mood); drawn by showMoodName.
   const moodbar = document.getElementById('moodbar');
-  let headOpen = !!store.get('headOpen', false);
-  // Folded away by default to a handle at its middle, as the Moods list's (Justin, 2 Nov: "completely
-  // collapsed by default, with just a handle in the center").
-  // On a computer the bar carries the emergents' settings (Justin, 1 Dec), so it's shown unless folded away.
-  let headShown = !!store.get('headShown', !matchMedia(PHONE).matches);
+  // One fold (Justin, 25 Dec: "I don't think we really need the two levels of collapse"), shut unless opened here.
+  // It was two, each kept: open now if both were.
+  let barOpen = !!store.get('barOpen', store.get('headOpen', false) && store.get('headShown', !matchMedia(PHONE).matches));
+  let barMood = null;  // the Mood it was last drawn for: null while one is on its way
   function drawMoodbar(m) {
-    if (!m) { moodbar.innerHTML = ''; return; }
+    barMood = m;
     // On a computer, the emergents' settings live in this bar (Justin, 1 Dec, after Element): their one-line
-    // gist, pies and all, beside the name, in place of the description; opened, the whole table under it.
+    // gist, pies and all; opened, the whole table under it. There from the first, before the Mood itself has
+    // come: they were drawn at the bottom until then (Justin, 25 Dec).
     const desk = !matchMedia(PHONE).matches;
-    const handle = `<button type="button" class="headhandle" aria-expanded="${headShown}" title="${headShown
-      ? 'Fold the bar away' : `#${esc(m.slug)}: its name, ${desk ? 'threads' : 'description'} and instructions`}" aria-label="${headShown ? 'Fold the Mood\'s bar away' : 'Show the Mood\'s bar'}">${headShown ? '⌃' : '⌄'}</button>`;
-    // Folded away on a computer, the settings stay at the top, where everyone looks for them (Justin, 20 Dec):
-    // the footer's own line, over the handle. On a phone they go to the footer, as before.
-    if (!headShown) { moodbar.innerHTML = `${desk ? '<div class="hush-top-slot"></div>' : ''}<div class="headfold">${handle}</div>`; placeHush(); return; }
-    const block = m.eth_blockheight ? 'opened at block ' + m.eth_blockheight.toLocaleString() : '';
-    const thread = threadLine(m);
-    const opens = desk ? "The emergents' settings here, threads and people" : "The Mood's description, threads and people";
-    moodbar.innerHTML = `<div class="mood-head${headOpen ? ' open' : ''}${desk ? ' desk' : ''}">
-      <div class="mbar" title="${headOpen ? 'Fold it away' : esc(opens)}">
-        <button type="button" class="mtoggle" aria-expanded="${headOpen}" aria-label="${esc(opens)}">${headOpen ? '▾' : '▸'}</button>
-        <h1>${esc(m.title)}</h1>
-        ${desk ? `${m.thread_of ? `<span class="mthread">${threadMark(m)} of #${esc(m.thread_of)}</span>` : ''}<span class="mgist-slot"></span>`
-          : `<span class="mdesc">${m.thread_of ? `${threadMark(m)} of #${esc(m.thread_of)}${m.description ? ' · ' : ''}` : ''}${esc(m.description || '')}</span>`}
-        <span class="macts"><a href="/moods/${encodeURIComponent(m.slug)}/instructions/" title="What magent is told here: its instructions, this Mood's settings, what each wake says">instructions</a><a href="${moodFolder(m)}" target="_blank" rel="noopener" title="The pictures, video, sound and PDFs left in this Mood's folder on hunter">folder</a>${keyHolder ? `<button type="button" class="newthread" title="Open a thread from here: a Mood of its own, its emergents forked from where they are here, or fresh">⑂ thread</button>` : ''}${m.thread_of && keyHolder ? `<button type="button" class="closethread" title="${isArchived(m.slug) ? 'Open it again' : 'Close it: archived, still readable, a mention still answered'}">${isArchived(m.slug) ? 'reopen' : 'close'}</button>` : ''}</span>
-      </div>
-      <div class="mbody"${headOpen ? '' : ' hidden'}>
+    if (!m && !desk) { moodbar.innerHTML = ''; placeHush(); return; }
+    const opens = desk ? "The emergents' settings here, threads, people and instructions" : "The Mood's description, threads, people and instructions";
+    const said = barOpen ? 'Fold it away' : opens;
+    // On a phone the settings are in the footer, and this folds to a handle at its middle, as the Moods list's
+    // (Justin, 2 Nov: "completely collapsed by default, with just a handle in the center").
+    const handle = desk ? '' : `<div class="headfold"><button type="button" class="headhandle" aria-expanded="${barOpen}" title="${esc(said)}" aria-label="${esc(said)}">${barOpen ? '⌃' : '⌄'}</button></div>`;
+    const line = desk ? `<div class="mbar" title="${esc(said)}"><button type="button" class="mtoggle" aria-expanded="${barOpen}" aria-label="${esc(said)}">${barOpen ? '▾' : '▸'}</button><span class="mgist-slot"></span></div>` : '';
+    const body = desk || barOpen ? `<div class="mbody"${barOpen ? '' : ' hidden'}>
         ${desk ? '<div class="hush-slot"></div>' : m.description ? `<p class="desc">${esc(m.description)}</p>` : ''}
-        ${thread}
+        ${m ? moodAbout(m) : ''}
+      </div>` : '';
+    moodbar.innerHTML = (line || body ? `<div class="mood-head${barOpen ? ' open' : ''}${desk ? ' desk' : ''}">${line}${body}</div>` : '') + handle;
+    placeHush();
+  }
+  // What the bar says of a Mood once opened: its thread's line, its record, its people, and last what's done from here.
+  function moodAbout(m) {
+    const block = m.eth_blockheight ? 'opened at block ' + m.eth_blockheight.toLocaleString() : '';
+    return `${threadLine(m)}
         <div class="meta">${block ? block + ' · ' : ''}${m.message_count != null ? m.message_count.toLocaleString() + ' messages in the record' : ''}</div>
         <div class="people" id="people">${(m.participants || []).map(n =>
           `<span class="who ${human[n] ? 'human' : 'agent'}" data-who="${esc(n)}"${human[n] ? '' : whoStyle(n)}>${icon(n)}${nameHtml(n)}${tokenBadges(n)}</span>`).join('')}</div>
-      </div>
-    </div><div class="headfold">${handle}</div>`;
-    placeHush();
+        <div class="macts"><a href="/moods/${encodeURIComponent(m.slug)}/instructions/" title="What magent is told here: its instructions, this Mood's settings, what each wake says">instructions</a><a href="${moodFolder(m)}" target="_blank" rel="noopener" title="The pictures, video, sound and PDFs left in this Mood's folder on hunter">folder</a>${keyHolder ? `<button type="button" class="newthread" title="Open a thread from here: a Mood of its own, its emergents forked from where they are here, or fresh">⑂ thread</button>` : ''}</div>`;
   }
   moodbar.addEventListener('click', e => {
-    if (e.target.closest('.headhandle')) {
-      headShown = !headShown;
-      store.set('headShown', headShown);
-      drawMoodbar(headMood);
-      return;
-    }
-    if (!e.target.closest('.mbar') || e.target.closest('a, button:not(.mtoggle), .who.human')) return;  // a person's name opens their card
-    headOpen = !headOpen;
-    store.set('headOpen', headOpen);
-    drawMoodbar(headMood);
+    if (!e.target.closest('.headhandle, .mbar')) return;
+    barOpen = !barOpen;
+    store.set('barOpen', barOpen);
+    drawMoodbar(barMood);
   });
   function renderHead(m) {
     return `<button id="earlier" type="button" hidden>Load earlier</button><div id="turns"></div>`;
@@ -3694,16 +3698,19 @@
     const src = audio.currentSrc || audio.src || '';
     const f = new URLSearchParams((src.split('#')[1] || ''));
     if (!f.has('words')) return null;  // a chime: it says no words (a clip fetched ahead is a blob: too, and does)
-    return { who: f.get('who') === 'agent' ? 'agent' : 'person', words: Number(f.get('words')) || 0 };
+    return { who: f.get('who') === 'agent' ? 'agent' : 'person', words: Number(f.get('words')) || 0, own: Number(f.get('own')) || 0 };
   }
   // Its own pace: a short clip -- the narrator's "Magent, with tools, says:" -- is mostly the quiet at its
   // ends, and measured it ran at 94 words a minute and was played at the cap, faster than what followed
   // (Justin, 23 Oct: "they were different speeds"). So a clip of a few words is taken at its kind's usual
   // pace; a longer one is measured with its ends' quiet left out, and believed only within a speaker's range.
+  // Its voice's own pace, when the server knows it (voice.own_pace), comes before either: one rate for the whole of
+  // a message. Measured clip by clip, one message's pieces were played at 0.81 to 1.35 times (Justin, 24 Dec).
   const SHORT_CLIP = 10, EDGE_QUIET = 0.35, PACE_RANGE = [110, 240];
   function paceOf(audio) {
     const says = clipSays(audio);
     if (!says) return null;
+    if (says.own) return says.own;
     if (says.words < SHORT_CLIP || !isFinite(audio.duration) || audio.duration < 2) return NATURAL[says.who];
     const measured = says.words / (Math.max(audio.duration - EDGE_QUIET, 1) / 60);
     return Math.min(PACE_RANGE[1], Math.max(PACE_RANGE[0], measured));
@@ -5597,6 +5604,12 @@
     }
     if (e.type === 'alarm') {  // a Jenkins check on maybelle turned red, or green again (services/alarms.py)
       el.className = 'event';
+      if (e.html) {  // said since 26 Dec 2026: only what needs someone, in the server's words
+        el.innerHTML = `<div class="body">${e.html}</div> ${esc(stamp(e.created_at))}`;
+        container.appendChild(el);
+        prev = null;
+        return;
+      }
       const what = `<b>${esc(e.job || 'a job')}</b> · ${esc(e.stage || 'a stage')}`;
       const link = e.url ? ` · <a href="${esc(e.url)}" target="_blank" rel="noopener">the build</a>` : '';
       const note = e.note ? `: ${esc(e.note)}` : '';
@@ -6821,8 +6834,9 @@
       if (it.kind !== 'quiet') closeBlock(container);  // a quiet dot closes it itself, once it has taken its steps
       if (it.kind === 'turn') {
         const waiting = sending.findIndex(el => el.dataset.pendingId === it.v.id);
-        if (waiting >= 0) sending.splice(waiting, 1);  // sent from here: the record's own now stands in its place
-        container.appendChild(turnEl(it.v, isNew));
+        const mine = waiting >= 0 ? sending.splice(waiting, 1)[0] : null;  // sent from here: the record's own now stands in its place
+        const own = container.appendChild(turnEl(it.v, isNew));
+        if (mine) carryEdit(mine, own, it.v.id);
         if (isNew && waiting < 0) announceTurn(it.v);
         container._askedAt = new Date(it.v.created_at).getTime() / 1000;
       }
@@ -7435,6 +7449,7 @@
     tasks = []; renderTasks();
     typingNow = []; renderTyping(); renderAsksOpen();
     agentsNow = {};  // nothing to compare with: a first drawing never glows
+    agentsSure = Date.now() - (agentsHeard[slug] || 0) < HEARD_MS;
     renderAgents(agentsFor[slug] || {});
     showLeaf(leafOf(slug));  // the pane's leaf here: the list, or at a glance (as last chosen here)
     loadTodo();
@@ -7823,6 +7838,7 @@
     renderActivity();
     tasks = data.tasks || [];
     renderTasks();
+    agentsSure = true;
     renderAgents(data.emergents || {});
     noteAgents(current, data.emergents);
     renderLocked(data.scram || null);
@@ -8105,21 +8121,35 @@
   }
   // Edit: the message's words in a box where they were; Save (Enter, as Enter sends in the composer; Justin, 8 Nov)
   // or Cancel (Esc). `then`: what to do once it's saved or let go (↑ from the composer goes back there).
-  function editMessage(el, id, then) {
+  // `id` may be a promise of one: a message still on its way (say()), whose change waits for the server to have it.
+  // `was`: the box as it stood when the record's own copy took that one's place (carryEdit).
+  function editMessage(el, id, then, was) {
     const body = el.querySelector('.body');
     if (!body || body.querySelector('textarea')) return;
     const before = body.innerHTML;
     body.innerHTML = '<textarea class="editbox"></textarea><div class="editbar"><button type="button" class="editsave">Save</button> <button type="button" class="editcancel">Cancel</button></div>';
     const box = body.querySelector('textarea');
-    box.value = el._text || '';
+    box.value = was ? was.value : el._text || '';
     box.focus();
-    const done = () => { if (then) then(); };
+    if (was) box.setSelectionRange(was.from, was.to);
+    el._edit = { then, box };
+    const done = () => { el._edit = null; if (then) then(); };
     const cancel = () => { body.innerHTML = before; done(); };
     body.querySelector('.editcancel').addEventListener('click', cancel);
     const save = async () => {
       if (box.value.trim() === (el._text || '').trim()) { cancel(); return; }
-      try { toldChanged(await changeMessage(id, 'edit', { text: box.value })); await poll(false); done(); }
-      catch (err) { showError('edit: ' + err.message); }
+      if (box.readOnly) return;  // saved once already
+      const text = box.value;
+      box.readOnly = true;
+      try {
+        const known = await id;
+        if (!known) return;  // it never got there: these words went back to the composer (say())
+        toldChanged(await changeMessage(known, 'edit', { text }));
+        const here = document.getElementById('m-' + known);  // the record's own, if it took this one's place meanwhile
+        for (const drawn of [el, here]) if (drawn) { drawn._text = text; drawn._edit = null; }
+        await poll(false); done();
+        if (el.isConnected && body.contains(box)) body.innerHTML = `<p>${roughly(text.replace(/^↩ #m-\S+\n/, ''))}</p>`;  // not drawn again yet
+      } catch (err) { box.readOnly = false; showError('edit: ' + err.message); }
     };
     box.addEventListener('keydown', k => {
       if (k.key === 'Escape') { k.preventDefault(); cancel(); return; }
@@ -8134,6 +8164,12 @@
       k.preventDefault(); save();
     });
     body.querySelector('.editsave').addEventListener('click', save);
+  }
+  // One being edited while it was on its way, now drawn from the record: the same words, the same place in them.
+  function carryEdit(from, to, id) {
+    const edit = from && from._edit;
+    if (!edit || !to || edit.box.readOnly) return;
+    editMessage(to, id, edit.then, { value: edit.box.value, from: edit.box.selectionStart, to: edit.box.selectionEnd });
   }
   // ↑ in an empty composer: your newest message here that you may still edit, opened for editing (Justin, 8 Nov).
   function editLastMine() {
@@ -8220,8 +8256,14 @@
   // Each Mood's agents' settings as last seen, kept in this browser: a Mood opens with its row
   // already drawn, not empty until its first poll answers (the jump at the bottom, Justin, 18 Oct).
   const agentsFor = store.get('agentsFor', {});
+  // But only who's there is said from memory: what they're set to may have changed since, and was shown as if it
+  // hadn't (Justin, 25 Dec: "set to a model that's no longer the one they're set to"). Until the server says,
+  // it's '…', unless it said within the last minute.
+  const agentsHeard = {}, HEARD_MS = 60000;  // slug -> when the server last said, on this page
+  let agentsSure = true;
   function noteAgents(slug, agents) {
     if (!agents) return;
+    agentsHeard[slug] = Date.now();
     agentsFor[slug] = agents;
     store.set('agentsFor', agentsFor);
   }
@@ -8250,7 +8292,7 @@
     if (catalogs[agent] === undefined) {
       catalogs[agent] = 'loading';
       fetch(`/api/emergents/${encodeURIComponent(agent)}/models/`).then(r => r.ok ? r.json() : null).catch(() => null)
-        .then(c => { catalogs[agent] = c; if (c) { agentsShown = ''; poll(false); } });
+        .then(c => { catalogs[agent] = c; if (c) { agentsShown = ''; renderAgents(agentsNow); } });
     }
     return catalogs[agent] === 'loading' ? null : catalogs[agent];
   }
@@ -8338,28 +8380,24 @@
   // The payload's names for an agent's settings, and the keys its menus carry (data-knob).
   const SHOWN_KNOBS = { listening: 'listening', model: 'model', effort: 'mention_effort', ultracode: 'ultracode',
                         reads: 'catch_up_tokens', discretion: 'discretion', verbosity: 'verbosity' };
-  // Where the settings are drawn: on a computer, in the Mood's bar -- the gist beside its name, the table
-  // in what it opens (Justin, 1 Dec) -- the same two nodes put back each time the bar is drawn, so an open
-  // menu or a glow survives it. On a phone, or with the bar folded away, the footer, as before.
+  // Where the settings are drawn: on a computer, in the Mood's bar -- the gist on its line, the table in what
+  // it opens (Justin, 1 Dec) -- the same two nodes put back each time the bar is drawn, so an open menu or a
+  // glow survives it. On a phone, the footer.
   const hushBox = document.getElementById('hush');
   const hushGist = Object.assign(document.createElement('span'), { id: 'hushGist', className: 'hush gistline' });
-  // In the bar's table, the gist is beside the name; folded away to the top, the box keeps its own line.
   const hushInBar = () => !!hushBox.closest('.mood-head');
   function placeHush() {
     const gistSlot = moodbar.querySelector('.mgist-slot'), tableSlot = moodbar.querySelector('.hush-slot');
-    const topSlot = moodbar.querySelector('.hush-top-slot');
     if (gistSlot && tableSlot) {
       gistSlot.replaceWith(hushGist);
       tableSlot.replaceWith(hushBox);
-    } else if (topSlot) {  // a computer, the bar folded away: still at the top (Justin, 20 Dec)
-      topSlot.replaceWith(hushBox);
-    } else if (moodbar.childElementCount) {  // a phone with the bar folded away (an empty bar: a Mood on its way)
+    } else {
       const home = document.getElementById('licenseBar');
       if (hushBox.nextElementSibling !== home) home.before(hushBox);
     }
     renderAgents(agentsNow);
   }
-  matchMedia(PHONE).addEventListener('change', () => drawMoodbar(headMood));
+  matchMedia(PHONE).addEventListener('change', () => drawMoodbar(barMood));
   function renderAgents(agents) {
     // What someone else changed since the last look (not on first drawing a Mood: nothing to compare).
     const changed = [];
@@ -8375,7 +8413,7 @@
     const box = hushBox;
     // Redraw the menus only when a setting changed: never under someone's open menu.
     const key = JSON.stringify(Object.entries(agents).map(([n, a]) => [n, a.listening, a.model, a.effort, a.ultracode, a.reads,
-                                                                       a.discretion, a.verbosity, a.pace, viewer]).concat(agentsWhole(), hushInBar()));
+                                                                       a.discretion, a.verbosity, a.pace, viewer]).concat(agentsWhole(), hushInBar(), agentsSure));
     if (box && (key !== agentsShown || !box.childElementCount)) {
       agentsShown = key;
       box.innerHTML = agentRows(agents);
@@ -8398,16 +8436,15 @@
     }
     refreshPies();
   }
-  // The agents' settings, in this browser: folded by default to one line -- each
-  // agent's model and effort in its own colour, its name on hover -- so a Mood with
-  // several agents doesn't spend a third of the screen on their menus; ▸ opens them
-  // all, an agent to a row. Open is remembered on a computer; a phone always starts on
-  // the one line, which is all the room it has above the box (and there's no ⚙ any more).
-  let agentsOpen = matchMedia(PHONE).matches ? false : store.get('agentsOpen', false);
-  const agentsWhole = () => hushInBar() || agentsOpen;  // in the bar, the gist is beside the name: below it, the table
+  // The agents' settings on a phone: one line above the box -- each agent's model and effort in its own colour,
+  // its name on hover -- which is all the room there is; ▸ opens them all, an agent to a row. On a computer
+  // they're in the Mood's bar, and open with it.
+  let agentsOpen = false;
+  const agentsWhole = () => hushInBar() || agentsOpen;  // in the bar, the gist is on its line: below it, the table
   // The model it runs here: set, or last seen running here, or last seen anywhere (never "default").
   function ctx_runs(a) { return a.model || (a.context || {}).model || a.runs || ''; }
   function agentGist(a) {
+    if (!agentsSure) return '…';
     const ctx = a.context || {};
     // The ear as the @ (Justin, 27 Oct); effort and model scrunched: lo/med/hi, and the model cut from its id.
     // OpenRouter names no model briefly, so cut one from the id, no table: drop the maker the id repeats
@@ -8426,14 +8463,13 @@
   document.addEventListener('click', e => {
     if (!e.target.closest('#hush .fold, #hush .gist')) return;
     agentsOpen = !agentsOpen;
-    if (!matchMedia(PHONE).matches) store.set('agentsOpen', agentsOpen);
     agentsShown = '';
     renderAgents(agentsNow);
   });
   // Each agent's gist, in its colour; a click opens its settings (the folded footer's, or the bar's).
   const agentGists = agents => Object.entries(agents).map(([agent, a]) =>
-    `<span class="agent gist${a.listening.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}`
-    + ` title="${esc(agent)}: ${esc(describeListening(a.listening))}; model ${esc(a.model || ctx_runs(a))}; click for its settings">${esc(agentGist(a))}</span>`).join('');
+    `<span class="agent gist${!agentsSure || a.listening.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}`
+    + ` title="${esc(agent)}: ${agentsSure ? `${esc(describeListening(a.listening))}; model ${esc(a.model || ctx_runs(a))}; click for its settings` : 'asking what it\'s set to'}">${esc(agentGist(a))}</span>`).join('');
   function agentRows(agents) {
     if (!Object.keys(agents).length) return '';
     const whole = agentsWhole();
@@ -8444,8 +8480,9 @@
       `<span class="cell"${what ? ` title="${esc(what)}"` : ''}>${esc(label)}</span>`).join('') + '</span>';
     return fold + '<div class="agentgrid">' + head + Object.entries(agents).map(([agent, a]) => {
       const l = a.listening, ctx = a.context || {};
-      const row = `<span class="agent${l.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}>`
+      const row = `<span class="agent${!agentsSure || l.mode === 'on' ? '' : ' off'}" data-who="${esc(agent)}"${whoStyle(agent)}>`
         + `<span class="cell">${icon(agent, false)}<span class="name">${esc(agent)}</span></span>`;
+      if (!agentsSure) return row + '<span class="cell">…</span>'.repeat(AGENT_HEADS.length - 1) + '</span>';
       if (!keyHolder) {
         const runs = shortModel(ctx_runs(a).split('/').pop()) || '?';
         return [describeListening(l), runs, EFFORT_SHORT[a.effort] || a.effort,
@@ -8481,7 +8518,7 @@
       // A cell each, in the grid every agent's row shares: listening, then model and effort, then the rest.
       return [listen, `<span class="cell">${model}</span>`, effort, discretion, verbosity, reads, ultra || '<span></span>']
         .reduce((out, cell) => out + cell, row) + '</span>';
-    }).join('') + '</div>' + paceLine(agents);
+    }).join('') + '</div>' + (agentsSure ? paceLine(agents) : '');
   }
   // This Mood's pace, the same for every emergent here (Justin, 29 Oct): under the open rows, for a key-holder.
   const PACE = [['consider_after', 'wait', 's', 1, 'seconds of quiet (and nobody typing) before an emergent considers new posts'],
@@ -8516,7 +8553,7 @@
     if (select.dataset.role === 'vendor' && select.value) {
       vendorPicked[select.dataset.agent] = select.value;
       agentsShown = '';
-      poll(false);
+      renderAgents(agentsNow);  // its models are in hand (catalogFor): drawn now, not when a poll gets back
       return;
     }
     if (select.dataset.role === 'vendor' || select.dataset.knob === 'model') delete vendorPicked[select.dataset.agent];
@@ -8693,14 +8730,14 @@
       const bell = viewer && w.branch ? `<button type="button" class="askwatch${mine ? ' on' : ''}" data-repo="${esc(w.repo)}" data-branch="${esc(w.branch)}"`
         + ` aria-pressed="${mine}" title="${mine ? `You'll be told when ${esc(ref)} is merged and deployed. Click to stop waiting`
           : `Tell me when ${esc(ref)} is merged and deployed`}">${mine ? '🔔' : '🔕'}</button>` : '';
-      pills.push({ at: by[by.length - 1].at, html: `<span class="askpill">${dots}${thumbsHtml(w.thumbs)}${bell}`
+      pills.push({ w, at: by[by.length - 1].at, html: `<span class="askpill${othersWaiting(w).length ? ' waited' : ''}">${dots}${waitingHtml(w)}${thumbsHtml(w.thumbs)}${bell}`
         + (CAN_MERGE && window.magentaMerge
           ? `<button type="button" class="askmerge" data-repo="${esc(w.repo)}" data-branch="${esc(w.branch || '')}"`
             + ` data-number="${esc(w.number || '')}" title="Merge ${esc(name)}…">${label}</button>`
           : `<a class="askname" href="${esc(page)}" title="${esc(name)}">${label}</a>`) + '</span>' });
     }
     lines.sort((a, b) => a.at < b.at ? -1 : 1);
-    pills.sort((a, b) => a.at < b.at ? -1 : 1);
+    pills.sort((a, b) => waitedFirst(a.w, b.w) || (a.at < b.at ? -1 : 1));
     box.innerHTML = lines.map(l => l.html).join('<br>')
       + (pills.length ? `<div class="askpills">${pills.map(p => p.html).join('')}</div>` : '');
     if (pills.length && viewer && watchingWork === null) loadWatching();
@@ -9499,15 +9536,22 @@
   let picturesThenSend = false, pictureFailed = false;
   const goingUp = () => tray.filter(a => !a.markdown);
   const urlOf = markdown => (String(markdown).match(/\]\(([^)\s]+)/) || [])[1] || '';
+  const isPdf = a => (a.file ? pdfsIn([a.file]).length > 0 : /\.pdf$/.test(a.url || ''));  // one kept with a draft has no file
   function attEl(a) {
     if (!a.el) {
       a.el = document.createElement('div');
       a.el.className = 'att';
-      const img = document.createElement('img');
-      img.alt = a.name || 'picture';
-      img.src = a.preview || a.url || '';
-      // A HEIC this browser can't show: the server's JPEG of it, once it's up.
-      img.onerror = () => { if (a.url && !img.src.endsWith(a.url)) img.src = a.url; };
+      const pdf = isPdf(a), img = document.createElement(pdf ? 'span' : 'img');
+      if (pdf) {
+        img.className = 'doc';
+        img.title = a.name || 'PDF';
+        img.append('📄', Object.assign(document.createElement('small'), { textContent: a.name || 'PDF' }));
+      } else {
+        img.alt = a.name || 'picture';
+        img.src = a.preview || a.url || '';
+        // A HEIC this browser can't show: the server's JPEG of it, once it's up.
+        img.onerror = () => { if (a.url && !img.src.endsWith(a.url)) img.src = a.url; };
+      }
       const x = document.createElement('button');
       x.type = 'button'; x.className = 'x'; x.textContent = '✕';
       x.title = 'Take it out'; x.setAttribute('aria-label', 'Take out ' + (a.name || 'the picture'));
@@ -9519,7 +9563,7 @@
     a.el.classList.toggle('up', !a.markdown);
     a.el.querySelector('.pct').textContent = a.pct >= 100 ? '…' : (a.pct || 0) + '%';
     a.el.querySelector('.bar').style.width = (a.pct || 0) + '%';
-    if (a.markdown && !a.preview && a.url && !a.el._img.src) a.el._img.src = a.url;
+    if (a.markdown && !isPdf(a) && !a.preview && a.url && !a.el._img.src) a.el._img.src = a.url;
     return a.el;
   }
   function renderTray() {
@@ -9614,7 +9658,7 @@
       if (a.dropped) return;
       tray = tray.filter(x => x !== a);
       renderTray();
-      showError('image: ' + e.message);
+      showError((isPdf(a) ? 'PDF: ' : 'image: ') + e.message);
       pictureFailed = true;
     } finally {
       flying.delete(a);
@@ -9629,7 +9673,7 @@
   }
   // Sent as the bytes go, so it can say how far it's got (fetch can't).
   function sendPicture(file, onProgress, holder, intoMood) {
-    const keep = stripBox.checked ? '' : '?keep=location';
+    const keep = pdfsIn([file]).length ? '?name=' + encodeURIComponent(file.name || '') : stripBox.checked ? '' : '?keep=location';
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       if (holder) holder.xhr = xhr;
@@ -9696,7 +9740,7 @@
   }
   // <mood-files>
   // What a drop, a paste, ＋ or a share can put in a Mood: pictures stored here, videos sent on to
-  // delivery-kid, recordings stored like a voice memo. Anything else is named back to whoever dropped
+  // delivery-kid, recordings stored like a voice memo, PDFs stored here too. Anything else is named back to whoever dropped
   // it (sortFiles().left): a silent thud is the worst answer (Justin, 28 Nov: "drag-and-dropping
   // doesn't always seem to work; sometimes it thuds with no error").
   // HEIC (an iPhone's photos) too: the server turns it into a JPEG (services/media.py). Some
@@ -9720,17 +9764,21 @@
     return [...(list || [])].filter(f => !videosIn([f]).length
                                          && (/^audio\//.test(f.type) || (!f.type && AUDIO_NAME.test(f.name || ''))));
   }
+  // PDFs: kept as they are, and linked in the message by name (services/media.store_pdf).
+  function pdfsIn(list) {
+    return [...(list || [])].filter(f => f.type === 'application/pdf' || (!f.type && /\.pdf$/i.test(f.name || '')));
+  }
   function sortFiles(list) {
     const files = [...(list || [])];
-    const pictures = imagesIn(files), videos = videosIn(files), recordings = audiosIn(files);
-    const taken = new Set([...pictures, ...videos, ...recordings]);
-    return { pictures, videos, recordings, left: files.filter(f => !taken.has(f)) };
+    const pictures = imagesIn(files), videos = videosIn(files), recordings = audiosIn(files), pdfs = pdfsIn(files);
+    const taken = new Set([...pictures, ...videos, ...recordings, ...pdfs]);
+    return { pictures, videos, recordings, pdfs, left: files.filter(f => !taken.has(f)) };
   }
   // Why those files didn't go, naming each one: a drop that does nothing teaches nothing.
   function leftOutSays(left) {
     const names = left.map(f => (f.name || 'that file') + (f.type ? ` (${f.type})` : '')).join(', ');
     return `${names} — a Mood takes pictures (PNG, JPEG, GIF, WebP, HEIC)`
-      + `${dkUpload ? ', videos (MP4, MOV, MKV and the like)' : ''} and recordings (WebM, Ogg, M4A, MP3, WAV)`;
+      + `${dkUpload ? ', videos (MP4, MOV, MKV and the like)' : ''}, recordings (WebM, Ogg, M4A, MP3, WAV) and PDFs`;
   }
   // </mood-files>
   function sizeOf(n) { return n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB'; }
@@ -10260,7 +10308,7 @@
     // video/* alone isn't enough everywhere: Sky's Mac greyed out videos in the
     // picker with it (10 Oct). Extensions are what every picker understands.
     fileInput.accept += ',video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.mts,.m2ts,.3gp';
-    document.getElementById('attach').title = 'Add a picture, a recording or a video (or paste or drop one). Videos go to '
+    document.getElementById('attach').title = 'Add a picture, a recording, a PDF or a video (or paste or drop one). Videos go to '
       + 'delivery-kid and get a ReleaseDraft page on PickiPedia; pictures and recordings stay here, under CC BY-SA 4.0 '
       + 'or CC0 if you choose.';
   }
@@ -10271,7 +10319,7 @@
   // Each file on its way, and whatever couldn't go said where it was tried. How many were taken.
   //   hear: a recording's words written in as it goes, without being asked for (a share: addRecording).
   function takeFiles(list, where, { hear = false } = {}) {
-    const { pictures, videos, recordings, left } = sortFiles(list);
+    const { pictures, videos, recordings, pdfs, left } = sortFiles(list);
     composer.querySelectorAll('.note.left-out').forEach(el => el.remove());
     if (left.length) {
       // Not showError: what else came in with it is on its way, and typing the next word mustn't
@@ -10281,10 +10329,10 @@
       note.textContent = `${where}: ${leftOutSays(left)}`;
       composer.appendChild(note);
     }
-    pictures.forEach(upload);
+    [...pictures, ...pdfs].forEach(upload);
     videos.forEach(sendVideo);
     recordings.forEach(f => addRecording(f, { hear }));
-    return pictures.length + videos.length + recordings.length;
+    return pictures.length + pdfs.length + videos.length + recordings.length;
   }
   fileInput.addEventListener('change', () => {
     takeFiles(fileInput.files, 'added');
@@ -10292,10 +10340,10 @@
   });
   sayBox.addEventListener('paste', e => {
     const files = [...(e.clipboardData?.items || [])].map(i => i.getAsFile()).filter(Boolean);
-    const { pictures, recordings } = sortFiles(files);  // pasted words stay words; a pasted file goes up
-    if (pictures.length || recordings.length) {
+    const { pictures, recordings, pdfs } = sortFiles(files);  // pasted words stay words; a pasted file goes up
+    if (pictures.length || recordings.length || pdfs.length) {
       e.preventDefault();
-      pictures.forEach(upload);
+      [...pictures, ...pdfs].forEach(upload);
       recordings.forEach(f => addRecording(f));
     }  // a pasted video is left alone: delivery-kid takes one from ＋, a drop or a share
   });
@@ -10880,7 +10928,8 @@
     const what = [sharedWords(shared) && `“${sharedWords(shared).replace(/\s+/g, ' ').slice(0, 140)}”`,
                   count(files.filter(f => /^image\//.test(f.type)).length, 'picture', 'pictures'),
                   count(files.filter(f => /^video\//.test(f.type)).length, 'video', 'videos'),
-                  count(files.filter(f => /^audio\//.test(f.type)).length, 'recording', 'recordings')].filter(Boolean);
+                  count(files.filter(f => /^audio\//.test(f.type)).length, 'recording', 'recordings'),
+                  count(pdfsIn(files).length, 'PDF', 'PDFs')].filter(Boolean);
     shareCard.querySelector('.what').textContent = 'Shared: ' + (what.join(' · ') || 'nothing')
       + (shared.lost ? ` · ${count(shared.lost, 'file', 'files')} didn't come through: share again` : '');
     // The card is up before the Moods are (offerShare, at the start): until one is open there is nowhere
@@ -12424,7 +12473,50 @@
     const mine = id && document.getElementById('m-' + id);
     if (mine) mine.after(note); else if (turns) turns.appendChild(note);
   }
-  let sending = null;  // a send on its way: {stop, sent} (↑ stops it)
+  // What's been sent from here and isn't drawn from the record yet, oldest first: {from, el, held, id, ...}.
+  // At a keyboard a message is held HOLD_MS before it leaves, so ↑ can take it back and nobody ever has it
+  // (Justin, 25 Dec 2026: "ideally, never even send the wrong one to the server at all"). The next one sent, another
+  // Mood opened, or the page hidden or left lets it go at once. By voice or on a phone, where there's no ↑, no hold.
+  const HOLD_MS = 2000;
+  let onTheWay = [];
+  const lastOnTheWay = () => onTheWay.filter(j => j.from === current && (j.held || (j.el && j.el.isConnected))).pop();
+  function holdSend(job) {
+    return new Promise(resolve => {
+      const until = Date.now() + HOLD_MS;
+      const look = setInterval(() => {
+        if (job.held && Date.now() < until && !document.hidden && job.from === current) return;
+        letGo();
+      }, 100);
+      const letGo = job.letGo = () => { clearInterval(look); job.held = false; resolve(); };
+    });
+  }
+  // A page left mid-hold sends what it was holding on its way out.
+  addEventListener('pagehide', () => {
+    for (const j of onTheWay) if (j.live && !j.request) { j.post(true); if (j.held) j.letGo(); }
+  });
+  // One that didn't go: its words, pictures and reply back in the box, before anything typed since; or in its
+  // Mood's draft, if another is open.
+  function giveBack(job, words) {
+    if (job.from !== current) {
+      const d = store.get('draft:' + job.from, null) || {};
+      store.set('draft:' + job.from, { text: [words, d.text].filter(Boolean).join('\n\n'), reply: d.reply || job.reply,
+                                       tray: [...job.tray, ...(d.tray || [])], at: Date.now() });
+      return;
+    }
+    sayBox.value = [words, sayBox.value.trim()].filter(Boolean).join('\n\n'); showDiscard();
+    tray = [...job.tray, ...tray]; renderTray();
+    if (job.reply && !replyTo) showReply(job.reply);
+    saveDraft();
+  }
+  // ↑ on the one still on its way. True if there was one.
+  function correctSending() {
+    const job = lastOnTheWay();
+    if (!job) return false;
+    if (job.held) { job.stopped = true; job.letGo(); }
+    else if (job.el.dataset.memo) showNote("Your memo's words are still being written out: ↑ once they're in.", 5000);
+    else { job.el.scrollIntoView({ block: 'nearest' }); editMessage(job.el, job.id, () => sayBox.focus()); }
+    return true;
+  }
   async function say() {
     // A memo still recording or uploading: stop it, and send once it's in the box.
     if (recorder || memoSaving) {
@@ -12464,7 +12556,6 @@
     }
     const text = [words, ...sentTray.map(a => a.markdown)].filter(Boolean).join('\n');
     if (!text || !current) return;
-    sendBtn.disabled = true;
     composer.querySelectorAll('.note.wiki-mention').forEach(el => el.remove());
     const old = composer.querySelector('.err'); if (old) old.remove();
     // Shown at once, faint, while it's on its way; the box is free for the next.
@@ -12477,38 +12568,54 @@
     if (voicePending) { voicePending.state = 'sending'; renderVoiceMode(); }
     else { voicePending = { state: 'sending', text, who: viewer, mood: current }; renderVoiceMode(); }
     let sent = false;  // the server has it: from here, nothing goes back in the box
-    // ↑ while it's on its way stops it (Justin, 8 Nov): the words go back in the box, to edit and send again.
-    const stopper = new AbortController();
-    const sentFrom = current, startedAt = Date.now();
-    sending = { stop: () => stopper.abort(), sent: () => sent };
+    let known;
+    const from = current, reply = replyTo, before = onTheWay[onTheWay.length - 1];
+    const body = reply ? `↩ #m-${reply.id}\n${text}` : text;
+    const job = { from, reply, tray: sentTray, el: pending, live: true, id: new Promise(resolve => { known = resolve; }) };
+    job.answered = new Promise(resolve => { job.over = resolve; });
+    job.post = leaving => job.request ||= fetch('/api/moods/' + encodeURIComponent(from) + '/say/', {
+      method: 'POST', keepalive: !!leaving,
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+      body: JSON.stringify({ text: body }),
+    });
+    if (pending) pending._text = body;
+    job.held = !touchScreen && !document.body.classList.contains('voice-mode') && !MEMO_AUDIO.test(text);
+    onTheWay = [...onTheWay.filter(j => j.live || (j.el && j.el.isConnected)), job];
+    if (before && before.held) before.letGo();  // the one before goes now, and first
+    typingSent = 0; sendTyping(false); cancelReply();
+    sayBox.focus();
     try {
-      const r = await fetch('/api/moods/' + encodeURIComponent(current) + '/say/', {
-        signal: stopper.signal,
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
-        body: JSON.stringify({ text: replyTo ? `↩ #m-${replyTo.id}\n${text}` : text }),
-      });
+      if (job.held) {
+        if (pending) pendingSays(pending, 'sending… ↑ to fix it');
+        await holdSend(job);
+        if (job.stopped) throw new Error('stopped');
+        if (pending) pendingSays(pending, 'sending…');
+      }
+      if (before && !job.request) await Promise.race([before.answered, new Promise(r => setTimeout(r, 5000))]);  // in the order sent
+      const r = await job.post();
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
       const done = await r.json().catch(() => ({}));
       sent = true;
-      wikiMentionNote(text, done.id);
+      known(done.id); job.over();
+      if (from === current) wikiMentionNote(text, done.id);
       if (pending && done.pending) {
         // A memo whose words aren't in yet: posted once they are (voice.post_when_heard). Its place stays, saying so.
         pending.dataset.memo = done.pending;
         pendingSays(pending, 'sent · writing out its words…');
       } else if (pending) {
-        if (!done.id || document.getElementById('m-' + done.id)) pending.remove();  // nothing posted, or drawn already
-        else pending.dataset.pendingId = done.id;
+        const drawn = done.id && document.getElementById('m-' + done.id);
+        if (!done.id || drawn) { pending.remove(); carryEdit(pending, drawn, done.id); }  // nothing posted, or drawn already
+        else { pending.dataset.pendingId = done.id; pendingSays(pending, 'sent'); }
       }
       if (done.pending) {
         if (voicePending) { voicePending.state = 'transcribing'; voicePending.sha = done.pending; renderVoiceMode(); }
       } else {
-        readLastDone = { who: viewer, mood: current, text, whenLabel: 'sent' };
+        readLastDone = { who: viewer, mood: from, text, whenLabel: 'sent' };
         voicePending = null;
         renderVoiceMode();
       }
-      typingSent = 0; sendTyping(false); cancelReply(); showLicense();
-      recordPosted(current);
+      showLicense();
+      recordPosted(from);
       composer.querySelectorAll('.note').forEach(el => el.remove());
       if (done.pending) memoOnItsWay(done.pending);
       else if (/🎙 \[voice memo/.test(text) && done.id) memoStep(3);  // its words were in already: posted with them
@@ -12530,32 +12637,18 @@
         reloadNudge.hidden = false;
         return;
       }
+      // Not sent: its words -- as corrected meanwhile, if they were -- back in the box.
+      const fixed = pending && pending._edit ? pending._edit.box.value.replace(/^↩ #m-\S+\n/, '').trim() : null;
       if (pending) pending.remove();
-      if (!sayBox.value.trim()) { sayBox.value = words; showDiscard(); }  // not sent: the words back where they were
-      if (!tray.length) { tray = sentTray; renderTray(); }                // and the pictures
-      saveDraft();
-      if (e.name === 'AbortError') {
-        // Stopped by ↑. The server may have had it all the same, in the moment before: if it's there, it's
-        // opened for editing instead, and the box let go, so it isn't sent twice.
-        await poll(false).catch(() => {});
-        const landed = sentFrom === current && [...document.querySelectorAll('#turns article.turn .morebtn[data-edit="1"]')]
-          .map(b => b.closest('article.turn')).filter(el => el && (el._text || '').trim() === text.trim()
-            && new Date(el._at || 0).getTime() >= startedAt - 5000).pop();
-        if (landed) {
-          sayBox.value = ''; showDiscard(); tray = []; renderTray(); saveDraft();
-          editMessage(landed, landed.id.replace(/^m-/, ''), () => sayBox.focus());
-        } else {
-          composer.insertAdjacentHTML('beforeend', '<span class="note">Stopped: not sent. Edit it and send again.</span>');
-          const note = composer.querySelector('.note:last-of-type');
-          setTimeout(() => note && note.remove(), 6000);
-        }
-      } else {
-        composer.insertAdjacentHTML('beforeend', `<span class="err">${esc(e.message)}</span>`);
-      }
+      if (fixed !== null) job.tray = [];  // its pictures are in those words, as it was sent
+      giveBack(job, fixed === null ? words : fixed);
+      if (job.stopped) showNote('Not sent: fix it and send again.', 5000);
+      else if (from === current) composer.insertAdjacentHTML('beforeend', `<span class="err">${esc(e.message)}</span>`);
+      else showError(`#${from}: not sent, kept there as a draft: ${e.message}`);
+      if (from === current) sayBox.focus();
     } finally {
-      sending = null;
-      sendBtn.disabled = false;
-      sayBox.focus();
+      known(null);  // if it isn't known by now, there's none
+      job.held = job.live = false; job.over();
     }
   }
   // What was sent, drawn at once as the record will draw it (mood_view.render_html), roughly:
@@ -12586,13 +12679,12 @@
     if (at && what) at.textContent = what;
   }
   composer.addEventListener('submit', e => { e.preventDefault(); say(); });
-  // ↑ in the composer (Justin, 8 Nov), when it has nothing to move through: a send on its way is stopped and its
-  // words come back here; one waiting on a picture or a memo stops waiting; otherwise, with the box empty, your
+  // ↑ in the composer (Justin, 8 Nov), when it has nothing to move through: one on its way comes back here
+  // if it hasn't left yet, and opens for editing if it has; one waiting on a picture or a memo stops waiting; otherwise, with the box empty, your
   // newest message here opens for editing. Suggestions open, ↑ is theirs (above).
   sayBox.addEventListener('keydown', e => {
     if (e.key !== 'ArrowUp' || e.defaultPrevented || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     if (suggest.classList.contains('on')) return;
-    if (sending && !sending.sent()) { e.preventDefault(); sending.stop(); return; }
     if ((picturesThenSend || memoThenSend) && sayBox.selectionStart === 0) {
       e.preventDefault();
       picturesThenSend = false; memoThenSend = false; renderSendWait();
@@ -12602,7 +12694,7 @@
       return;
     }
     if (sayBox.value.trim() || tray.length) return;  // the caret's to move, in what's typed
-    if (editLastMine()) e.preventDefault();
+    if (correctSending() || editLastMine()) e.preventDefault();
   });
   // Enter sends; Ctrl+Enter (or Shift+Enter) makes a new line (Justin, 1 Oct). On a touch
   // screen there is no Ctrl, so Enter makes the new line and Send sends. Only a touch screen with

@@ -37,6 +37,9 @@ class Scene(models.Model):
     wiki_title = models.CharField(max_length=255, blank=True,
                                   help_text="Its PickiPedia page, e.g. 'St. Pete': its region and state are read from there.")
     wanted = models.BooleanField(default=True, help_text='Do we want to play here? Public.')
+    town = models.PositiveIntegerField(null=True, blank=True,
+                                       help_text="Which town it is, by GeoNames' number, when it was named on a tour's map "
+                                                 "(whirly/atlas.py). Its PickiPedia page, once it has one, is asked first.")
     notes = models.TextField(blank=True, help_text='Private.')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -74,8 +77,9 @@ class Scene(models.Model):
 
 
 class Venue(models.Model):
-    """A room, a festival or an event. What it is (its town, its website, where it is) lives on its
-    PickiPedia page, from Template:Venue; here, only which page, which scene, and what we think of it."""
+    """A room, a festival or an event; and, since a contact is from one, a station, a podcast or a paper. What it is
+    (its town, its website, where it is) lives on its PickiPedia page; here, only which page, which scene, and what
+    we think of it."""
 
     name = models.CharField(max_length=200)
     wiki_title = models.CharField(max_length=255, blank=True,
@@ -102,7 +106,17 @@ class Venue(models.Model):
     def where(self):
         """Its town and state, from its PickiPedia page; '' without one."""
         from . import wiki
-        return wiki.where(self.wiki_title, 'venue')
+        return wiki.where(self.wiki_title, wiki.PLACES)
+
+    @property
+    def page(self):
+        """What its PickiPedia page says (whirly/wiki.py), also when the page was made after we named the place."""
+        from . import wiki
+        return wiki.page(self.wiki_title, wiki.PLACES) if self.wiki_title else wiki.find(self.name, wiki.PLACES)
+
+    @property
+    def page_url(self):
+        return self.wiki_url or wiki_url((self.page or {}).get('title'))
 
     @property
     def new_page_url(self):
@@ -112,11 +126,17 @@ class Venue(models.Model):
     @classmethod
     def named(cls, name, scene=None):
         """The venue of that name (in that scene, if one is given), made if new, and linked to its
-        PickiPedia page if one has that title. A venue known with no scene takes the scene given."""
+        PickiPedia page if one has that title. A venue known with no scene takes the scene given, or else the one its
+        page names, if that's a scene of ours."""
         from . import wiki
         name = (name or '').strip()[:200]
         if not name:
             return None, False
+        found = wiki.find(name, wiki.PLACES)
+        if found and not cls.objects.filter(name__iexact=name).exists():
+            name = found['title'][:200]                       # 'Ale and the Witch' is the page's 'The Ale and The Witch'
+        if found and not scene and found.get('scene'):
+            scene = Scene.objects.filter(models.Q(name__iexact=found['scene']) | models.Q(wiki_title__iexact=found['scene'])).first()
         same = cls.objects.filter(name__iexact=name)
         venue = (same.filter(scene=scene).first() or same.filter(scene__isnull=True).first()) if scene else same.first()
         made = venue is None
@@ -125,11 +145,9 @@ class Venue(models.Model):
         elif scene and not venue.scene:
             venue.scene = scene
             venue.save(update_fields=['scene', 'updated_at'])
-        if not venue.wiki_title:
-            found = wiki.page(name, 'venue')
-            if found:
-                venue.wiki_title = found['title']
-                venue.save(update_fields=['wiki_title', 'updated_at'])
+        if found and not venue.wiki_title:
+            venue.wiki_title = found['title']
+            venue.save(update_fields=['wiki_title', 'updated_at'])
         return venue, made
 
 
@@ -158,11 +176,11 @@ class Tag(models.Model):
 
 
 class Contact(models.Model):
-    """Someone we work with: a talent buyer, a radio DJ, a podcast host, a writer. Their tags say which. Private."""
+    """Someone we work with: a talent buyer, a radio DJ, a podcast host, a writer. Their tags say which; `venues` is
+    every place they book, play records for or write for, each a reference to its PickiPedia page where it has one
+    (Justin, 24 Dec 2026: a role field and a typed-in station or venue said the same things twice). Private."""
 
     name = models.CharField(max_length=200)
-    role = models.CharField(max_length=100, blank=True, help_text='Talent buyer, owner, promoter...')
-    organization = models.CharField(max_length=200, blank=True)
     email = models.EmailField(blank=True)
     phone = models.CharField(max_length=50, blank=True)
     venues = models.ManyToManyField(Venue, blank=True, related_name='contacts')
@@ -180,12 +198,22 @@ class Contact(models.Model):
         ordering = ['name']
 
     def __str__(self):
-        return f'{self.name}, {self.organization}' if self.organization else self.name
+        return f'{self.name}, {self.at}' if self.at else self.name
+
+    @classmethod
+    def listed(cls):
+        """Everyone by name, their places fetched with them: for a list to pick from."""
+        return cls.objects.prefetch_related('venues').order_by('name')
 
     @property
-    def venue_names(self):
-        """The venues, as the form shows them: comma-separated."""
-        return ', '.join(v.name for v in self.venues.all())
+    def places(self):
+        """The names of where they work, one for each box of the form."""
+        return [v.name for v in self.venues.all()] if self.pk else []
+
+    @property
+    def at(self):
+        """The same, in words: 'Sample Hall, WSMP'."""
+        return ', '.join(self.places)
 
     @property
     def scene_names(self):
@@ -252,6 +280,25 @@ class EPK(models.Model):
         return self.name
 
 
+class Tour(models.Model):
+    """A run of shows planned together, on a map (Justin, #interfaces.other-web, 24 Dec 2026: "make a constellation of the
+    scenes and cities that i want to plan on a tour with different dates"). Its stars are shows, most of them only
+    wanted at first: a scene, and the days it might be. So whatever is on a tour is on the calendar and the board too.
+    Private."""
+
+    name = models.CharField(max_length=200, unique=True)
+    notes = models.TextField(blank=True)
+    made_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return self.name
+
+
 class Show(models.Model):
     """A show, from the moment we want it.
 
@@ -299,6 +346,7 @@ class Show(models.Model):
 
     scene = models.ForeignKey(Scene, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
     venue = models.ForeignKey(Venue, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
+    tour = models.ForeignKey(Tour, null=True, blank=True, on_delete=models.SET_NULL, related_name='shows')
     status = models.CharField(max_length=20, choices=STATUSES, default=WANTED, db_index=True)
     show_type = models.CharField(max_length=20, choices=TYPES, blank=True, help_text='Festival, headline, opener or sit-in.')
     sound = models.CharField(max_length=10, choices=RUNS, blank=True, help_text='Who runs sound.')
@@ -350,6 +398,14 @@ class Show(models.Model):
             except (TypeError, ValueError):
                 pass
         return sorted(out)
+
+    @property
+    def is_sketch(self):
+        """Nothing but a place and maybe some days: put on a tour's map, and nobody has done anything about it yet."""
+        said = (self.venue_id, self.contact_id, self.date_note, self.deal, self.lodging, self.wiki_show_title, self.show_type,
+                self.sound, self.lights, self.doors_time, self.show_time, self.ticket_stubs, self.set_stones, self.notes)
+        return (self.status == self.WANTED and not any(said) and not self.pitches.exists() and not self.mail.exists()
+                and not self.texts.exists() and not self.whirly_notes.exclude(kind=Note.STATUS).exists())
 
     @property
     def maybe_text(self):
@@ -663,14 +719,15 @@ class MediaItem(models.Model):
     KINDS = [(RADIO, 'Radio play'), (PODCAST, 'Podcast'), (PRESS, 'Press'), (VIDEO, 'TV or video'),
              (SOCIAL, 'Social post'), (OTHER, 'Other')]
 
+    APPROACHED = 'approached'        # they came to us (auntrhonda, 23 Dec 2026)
     PITCHED = 'pitched'
     BOOKED = 'booked'
     OUT = 'out'
     DECLINED = 'declined'
     QUIET = 'quiet'
-    STATUSES = [(PITCHED, 'Pitched'), (BOOKED, 'Booked'), (OUT, 'Aired or out'), (DECLINED, 'Declined'),
-                (QUIET, 'No answer')]
-    OPEN = [PITCHED, BOOKED]
+    STATUSES = [(PITCHED, 'Pitched'), (APPROACHED, 'Approached by press'), (BOOKED, 'Booked'), (OUT, 'Aired or out'),
+                (DECLINED, 'Declined'), (QUIET, 'No answer')]
+    OPEN = [PITCHED, APPROACHED, BOOKED]
 
     kind = models.CharField(max_length=20, choices=KINDS, default=PRESS)
     status = models.CharField(max_length=20, choices=STATUSES, default=PITCHED, db_index=True)
@@ -693,7 +750,7 @@ class MediaItem(models.Model):
 
     @property
     def label(self):
-        who = self.outlet or (self.contact.organization if self.contact and self.contact.organization else '') \
+        who = self.outlet or (self.contact.at if self.contact else '') \
             or (self.contact.name if self.contact else '') or 'somewhere'
         return f'{who}: {self.title}' if self.title else who
 
@@ -708,11 +765,33 @@ class MediaItem(models.Model):
         return MediaItem.PRESS
 
 
+class MailFolder(models.Model):
+    """A folder for Whirly's mail (auntrhonda, #interfaces.other-web, 23 Dec 2026). An email is in one folder or in
+    none, which is the inbox. Folders are Whirly's own: at Fastmail the email stays where it was."""
+
+    name = models.CharField(max_length=60, unique=True)
+    created_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class MailQuerySet(models.QuerySet):
+    def here(self):
+        """What hasn't been deleted."""
+        return self.filter(trashed_at=None)
+
+
 class Mail(models.Model):
     """An email in Whirly's own Fastmail mailbox (the `whirly` user: booking@, media@, and anything@booking. or
     @media.justinholmes.com), read over JMAP as it arrives, or one Whirly sent from there (Justin,
     #interfaces.other-web, 17 Dec 2026). The mailbox keeps the email itself; this is what Whirly needs to show it,
-    answer it and file it: who, to which of our addresses, when, the words, and the attachments' names."""
+    answer it and file it: who, to which of our addresses, when, the words, and each attachment's name, type and
+    size (mail.files; before 22 Dec 2026, only its name)."""
 
     IN = 'in'
     OUT = 'out'
@@ -737,9 +816,15 @@ class Mail(models.Model):
     received_at = models.DateTimeField(null=True, blank=True, db_index=True)
     contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
     show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
+    folder = models.ForeignKey(MailFolder, null=True, blank=True, on_delete=models.SET_NULL, related_name='mail')
+    trashed_at = models.DateTimeField(null=True, blank=True, db_index=True,
+                                      help_text="When it was deleted: it's in the trash, here and at Fastmail.")
+    trashed_by = models.CharField(max_length=100, blank=True)
     seen = models.BooleanField(default=False)
     sent_by = models.CharField(max_length=100, blank=True, help_text='Who sent it from Whirly, if Whirly did.')
     created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = MailQuerySet.as_manager()
 
     class Meta:
         ordering = ['-received_at', '-id']
@@ -747,6 +832,11 @@ class Mail(models.Model):
 
     def __str__(self):
         return f'{self.sender_email or self.ours}: {self.subject or "(no subject)"}'
+
+    @property
+    def files(self):
+        """The attachments, as {name, type, size}; one kept when only names were has no type or size."""
+        return [a if isinstance(a, dict) else {'name': a, 'type': '', 'size': None} for a in self.attachments]
 
     @property
     def answer_to(self):
@@ -766,6 +856,68 @@ class MailState(models.Model):
 
     def __str__(self):
         return f'{self.name}: {self.value}'
+
+
+class Text(models.Model):
+    """A text to or from Whirly's own number, at Telnyx (Justin, #interfaces.other-web, 23 Dec 2026). A conversation
+    is every text with one number (`theirs`)."""
+
+    IN = 'in'
+    OUT = 'out'
+    DIRECTIONS = [(IN, 'Received'), (OUT, 'Sent')]
+
+    telnyx_id = models.CharField(max_length=100, unique=True)
+    direction = models.CharField(max_length=3, choices=DIRECTIONS, default=IN)
+    theirs = models.CharField(max_length=40, db_index=True, help_text='Their number, as +16155550100, or a short code.')
+    ours = models.CharField(max_length=40, blank=True)
+    others = models.JSONField(default=list, blank=True, help_text='Who else a group text went to.')
+    text = models.TextField(blank=True)
+    status = models.CharField(max_length=40, blank=True, help_text="Where one we sent got to, in Telnyx's words.")
+    error = models.CharField(max_length=500, blank=True)
+    at = models.DateTimeField(db_index=True)
+    contact = models.ForeignKey(Contact, null=True, blank=True, on_delete=models.SET_NULL, related_name='texts')
+    show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.SET_NULL, related_name='texts')
+    seen = models.BooleanField(default=False)
+    sent_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+    def __str__(self):
+        return f'{self.theirs}: {self.text[:60]}'
+
+    @property
+    def number(self):
+        from .texts import shown
+        return shown(self.theirs)
+
+    @property
+    def others_shown(self):
+        from .texts import shown
+        return ', '.join(shown(n) for n in self.others)
+
+    @property
+    def failed(self):
+        return self.status in ('delivery_failed', 'sending_failed')
+
+
+class TextFile(models.Model):
+    """A picture (or another file) that came with a text. Telnyx's address for it lasts thirty days, so it's kept here."""
+
+    text = models.ForeignKey(Text, on_delete=models.CASCADE, related_name='files')
+    n = models.PositiveIntegerField(default=0)
+    url = models.TextField(blank=True)
+    mime = models.CharField(max_length=100, blank=True)
+    data = models.BinaryField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['n']
+
+    @property
+    def is_picture(self):
+        return self.mime in ('image/jpeg', 'image/png', 'image/gif', 'image/webp')
 
 
 class Pref(models.Model):

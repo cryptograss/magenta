@@ -111,7 +111,7 @@ class SpeakAndTranscribeTest(TestCase):
         url = voice.speak(message, 'justin', http=fake)
         self.assertTrue(url.split('#')[0].endswith('.mp3'))
         # How many words it says, and whose: the page plays it at the listener's words a minute (Justin, 22 Oct).
-        self.assertEqual(url.split('#')[1], 'words=3&who=agent')
+        self.assertEqual(url.split('#')[1], 'words=3.4&who=agent')
         _, where, sent = fake.asked[-1]
         self.assertTrue(where.endswith('/text-to-speech/v-george'))  # "george" matched "George - warm storyteller"
         self.assertEqual(sent['json'], {'text': '[warmly] Hello there.', 'model_id': 'eleven_v4',

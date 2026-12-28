@@ -1,0 +1,58 @@
+{# Beside each place named on a form, what its PickiPedia page says: read from there, never kept here. Once a page, after the forms. #}
+<datalist id="places">{% for w in wiki_places %}<option value="{{ w.title }}">{% endfor %}</datalist>
+{{ wiki_places|json_script:"wiki-places" }}
+<style>
+  .places { display: grid; gap: 6px; }
+  .says { font-size: 12px; color: var(--muted); padding: 2px 2px 0; overflow-wrap: anywhere; }
+  .says:empty { display: none; }
+</style>
+<script>
+(() => {
+  const pages = JSON.parse(document.getElementById('wiki-places').textContent);
+  // As whirly/wiki.py's find() has it: the title, or the one title that differs only in a "The", an "and" or punctuation.
+  const key = s => s.replace(/_/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
+  const loose = s => key(s).normalize('NFKD').replace(/&/g, ' and ').trim().replace(/^the\s+/, '').replace(/[^a-z0-9]+/g, '');
+  const find = name => {
+    const same = pages.find(p => key(p.title) === key(name));
+    if (same || !loose(name)) return same;
+    const near = pages.filter(p => p.loose === loose(name));
+    return near.length === 1 ? near[0] : undefined;
+  };
+  const link = (words, url) => {
+    const a = document.createElement('a');
+    a.textContent = words; a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    return a;
+  };
+  function say(input, says) {
+    says.replaceChildren();
+    if (!input.value.trim() || !pages.length) return;
+    const page = find(input.value);
+    if (!page) {
+      says.append('No PickiPedia page yet.');
+      return;
+    }
+    const bits = [link(page.title + ' on PickiPedia', page.url)];
+    if (page.kind !== 'venue') bits.push(page.kind);
+    if (page.where) bits.push(page.where);
+    if (/^https?:\/\//.test(page.website)) bits.push(link(page.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''), page.website));
+    if (page.phone) bits.push(page.phone);
+    if (page.capacity) bits.push('holds ' + page.capacity);
+    bits.forEach((b, i) => says.append(...(i ? [' · ', b] : [b])));
+  }
+  const watch = input => {
+    const says = input.parentElement.querySelector('.says');
+    say(input, says);
+    input.addEventListener('input', () => say(input, says));
+  };
+  document.querySelectorAll('.place input, input[data-place]').forEach(watch);
+  // Always one empty box at the end, for another.
+  document.querySelectorAll('[data-places]').forEach(box => box.addEventListener('input', () => {
+    const last = box.lastElementChild;
+    if (!last.querySelector('input').value.trim()) return;
+    const next = last.cloneNode(true), input = next.querySelector('input');
+    input.value = ''; input.placeholder = 'another'; next.querySelector('.says').replaceChildren();
+    box.append(next);
+    watch(input);
+  }));
+})();
+</script>

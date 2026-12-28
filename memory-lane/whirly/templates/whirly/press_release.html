@@ -72,7 +72,7 @@ Notes: {{ theirs.notes }}{% endif %}</pre>
       <h2 style="margin-top:0">Send it to more</h2>
       <div class="chips"><a href="?"{% if not tag %} aria-current="page"{% endif %}>everyone</a>
         {% for t in tags %}<a href="?tag={{ t.name }}"{% if tag == t.name %} aria-current="page"{% endif %}>{{ t.name }}</a>{% endfor %}</div>
-      <div class="who">{% for p in people %}<label><input type="checkbox" name="to" value="{{ p.pk }}"> {{ p.name }}{% if p.organization %} <span class="muted">· {{ p.organization }}</span>{% endif %}
+      <div class="who">{% for p in people %}<label><input type="checkbox" name="to" value="{{ p.pk }}"> {{ p.name }}{% if p.at %} <span class="muted">· {{ p.at }}</span>{% endif %}
         {% for t in p.tags.all %}<span class="t">{{ t.name }}</span>{% endfor %}</label>
         {% empty %}<p class="muted">Nobody{% if tag %} tagged {{ tag }}{% endif %} left to send it to.</p>{% endfor %}</div>
       <label for="s-on">Sent on</label><input type="date" id="s-on" name="sent_on" value="{{ today|date:'Y-m-d' }}" style="max-width:12em">

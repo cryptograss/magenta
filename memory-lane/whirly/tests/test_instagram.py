@@ -83,7 +83,7 @@ class PastedTest(Base):
 
     def test_the_private_reader_reads_the_caption_too(self):
         patch, _ = answering({'title': CAPTION, 'author_name': 'samplefest'})
-        with mock.patch.dict('os.environ', {'WHIRLY_ANTHROPIC_KEY': 'sample-key'}), model(FOUND) as client, patch:
+        with mock.patch.dict('os.environ', {'WHIRLY_OPENROUTER_KEY': 'sample-key'}), model(FOUND) as client, patch:
             self.client.post('/whirly/', {'pasted': 'https://www.instagram.com/p/Cx1abcDE/', 'how': 'private'})
         read = client.return_value.messages.create.call_args.kwargs['messages'][0]['content']
         self.assertIn(CAPTION, read)

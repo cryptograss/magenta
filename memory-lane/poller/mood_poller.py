@@ -1562,8 +1562,11 @@ def candidate_line(c):
     where = [c.get('branch') if c.get('number') else 'no pull request', c.get('who') or '',
              ', '.join(f'#{m}' for m in c.get('moods') or [])]
     draft = ' [draft]' if c.get('state') == 'draft' else ''
+    # Its author reads this on its next wake: from 17 to 22 Dec 2026, 30 of magenta's 41 merges went in failing a test,
+    # and only the ramp's pages had said so (magent and re, #docs-tests-qa and #emergence).
+    failed = f" [its tests failed: {c['failed']}console]" if c.get('failed') else ''
     about = f" {c['about']}" if c.get('about') and c['about'] != c.get('title') else ''
-    return f"- {c.get('ref')} ({'; '.join(w for w in where if w)}){draft}: {c.get('title') or ''}{about}".rstrip(': ')
+    return f"- {c.get('ref')} ({'; '.join(w for w in where if w)}){draft}{failed}: {c.get('title') or ''}{about}".rstrip(': ')
 
 
 CANDIDATES_CHANGED = recovered('line', 'candidates-changed')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)

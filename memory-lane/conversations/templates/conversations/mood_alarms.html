@@ -41,6 +41,11 @@
   .why { color: var(--muted); font-size: 12px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--err); border-radius: 8px; padding: 10px 14px; margin: 0 0 12px; }
   .card.green { border-left-color: var(--ok); opacity: .85; }
+  .card.known { border-left-color: var(--warn); }
+  .know { margin: 8px 0 2px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+  .know input[type=text] { flex: 1 1 160px; max-width: 320px; }
+  .know input, .know button, .unknown { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 2px 7px; }
+  .know button, .unknown { cursor: pointer; }
   .card h3 { font-size: 15px; margin: 0 0 4px; }
   .card .when { color: var(--muted); font-size: 12.5px; }
   .card dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 8px 0 4px; font-size: 13px; }
@@ -86,16 +91,44 @@
 </header>
 <main>
   <h1>Alarms</h1>
-  <p class="lede">A Jenkins check on maybelle that went red. Jenkins posts a line in <a href="/moods/ops/">#ops</a> when a
-  check changes (<code>report-alarm.sh</code>); one still red after {{ board.red.0.still_red_minutes|default:8 }} minutes
-  starts a task that wakes an emergent to look. What it found is here, under its alarm, not in #ops. A check stays at the
-  top, counted in the bar's red badge, until it's green again.</p>
+  <p class="lede">A Jenkins check on maybelle that went red. One that clears within {{ board.blip_minutes }} minutes is only
+  here. One that stays red wakes an emergent to look, once, and what it found is under its alarm; red again within a day
+  of going green is the same alarm. <a href="/moods/ops/">#ops</a> hears only what needs a person, or can't wait. The bar's
+  red badge counts the ones at the top, until each is green or somebody says it's known.</p>
 
   {% for c in board.red %}{% include "conversations/_alarm_card.html" %}{% empty %}
-  <p>Nothing is red. ✓</p>{% endfor %}
+  <p>Nothing is red{% if board.known or board.settling %} that needs a look{% endif %}. ✓</p>{% endfor %}
+
+  {% if board.settling %}<h2>Red for less than {{ board.blip_minutes }} minutes</h2>
+  {% for c in board.settling %}{% include "conversations/_alarm_card.html" %}{% endfor %}{% endif %}
+
+  {% if board.known %}<h2>Known</h2>
+  {% for c in board.known %}{% include "conversations/_alarm_card.html" %}{% endfor %}{% endif %}
 
   {% if board.green %}<h2>Green again, the last {{ board.days }} days</h2>
   {% for c in board.green %}{% include "conversations/_alarm_card.html" %}{% endfor %}{% endif %}
 </main>
+<script>
+  function csrf() { const m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/); return m ? decodeURIComponent(m[1]) : ''; }
+  async function know(id, until, note, say) {
+    say('…');
+    try {
+      const r = await fetch('/api/alarms/known/', { method: 'POST', body: JSON.stringify({ id, until, note }),
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() } });
+      if (r.ok) { location.reload(); return; }
+      say((await r.json().catch(() => ({}))).error || `it didn't take (${r.status})`);
+    } catch (e) { say("couldn't reach magenta: try again"); }
+  }
+  document.addEventListener('submit', e => {
+    const f = e.target.closest('form.know');
+    if (!f) return;
+    e.preventDefault();
+    know(f.dataset.id, f.elements.until.value, f.elements.note.value, t => { f.querySelector('[role=status]').textContent = t; });
+  });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button.unknown');
+    if (b) know(b.dataset.id, '', '', t => { b.textContent = t; });
+  });
+</script>
 </body>
 </html>

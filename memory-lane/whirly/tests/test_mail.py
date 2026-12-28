@@ -3,22 +3,25 @@
 from unittest import mock
 
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 
 from conversations.models import ThinkingEntity
 from conversations.services import mood_auth
 from whirly import jmap, mail
-from whirly.models import Contact, Mail, MailState, Show, Venue
+from whirly.models import Contact, Mail, MailFolder, MailState, Show, Venue
 from whirly.tests import DATABASES
 
 SESSION = {
     'apiUrl': 'https://jmap.example/api/',
     'downloadUrl': 'https://jmap.example/download/{accountId}/{blobId}/{name}?type={type}',
+    'uploadUrl': 'https://jmap.example/upload/{accountId}/',
     'eventSourceUrl': 'https://jmap.example/event/?types={types}&closeafter={closeafter}&ping={ping}',
     'primaryAccounts': {jmap.MAIL: 'u1', jmap.SUBMISSION: 'u1'},
 }
 BOXES = [{'id': 'b-in', 'name': 'Inbox', 'role': 'inbox'}, {'id': 'b-sent', 'name': 'Sent', 'role': 'sent'},
-         {'id': 'b-drafts', 'name': 'Drafts', 'role': 'drafts'}, {'id': 'b-junk', 'name': 'Spam', 'role': 'junk'}]
+         {'id': 'b-drafts', 'name': 'Drafts', 'role': 'drafts'}, {'id': 'b-junk', 'name': 'Spam', 'role': 'junk'},
+         {'id': 'b-trash', 'name': 'Trash', 'role': 'trash'}]
 
 
 def email(id, box='b-in', sender='buyer@galax.example', to='galax@booking.justinholmes.com', subject='Avails?',
@@ -27,7 +30,7 @@ def email(id, box='b-in', sender='buyer@galax.example', to='galax@booking.justin
         'id': id, 'blobId': f'blob-{id}', 'threadId': f't-{subject}', 'mailboxIds': {box: True}, 'keywords': {},
         'receivedAt': '2026-12-17T21:40:00Z', 'messageId': [f'{id}@galax.example'], 'references': None,
         'from': [{'name': 'Sam Buyer', 'email': sender}], 'to': [{'name': None, 'email': to}], 'cc': None,
-        'replyTo': None, 'subject': subject, 'attachments': [{'name': 'rider.pdf', 'type': 'application/pdf'}],
+        'replyTo': None, 'subject': subject, 'attachments': [{'name': 'rider.pdf', 'type': 'application/pdf', 'size': 2048, 'blobId': 'blob-rider'}],
         'textBody': [{'partId': '1', 'type': 'text/html' if html else 'text/plain'}],
         'bodyValues': {'1': {'value': words}},
     }
@@ -44,12 +47,27 @@ class Fastmail:
         self.identities = [{'id': 'id-booking', 'email': 'booking@justinholmes.com', 'name': 'Booking'},
                            {'id': 'id-wild', 'email': '*@booking.justinholmes.com', 'name': 'Booking'}]
         self.refuse_changes = False
+        self.blobs = {'blob-rider': b'%PDF sample'}
+        self.uploads = []
+        self.upload_status = 201
+        self.stuck = set()                       # ids it won't move
 
     def get(self, url, headers=None, timeout=None, **kw):
         assert headers['Authorization'] == 'Bearer sample-token'
+        if '/download/' in url:
+            self.downloaded = url
+            blob = self.blobs.get(url.split('/')[5])
+            got = mock.MagicMock(status_code=200 if blob is not None else 404)
+            got.iter_content = lambda size: iter([blob])
+            return got
         return mock.Mock(status_code=200, json=lambda: SESSION)
 
-    def post(self, url, headers=None, json=None, timeout=None):
+    def post(self, url, headers=None, json=None, timeout=None, data=None):
+        if '/upload/' in url:
+            assert url == 'https://jmap.example/upload/u1/' and headers['Authorization'] == 'Bearer sample-token'
+            self.uploads.append((headers['Content-Type'], data.read()))
+            n = len(self.uploads)
+            return mock.Mock(status_code=self.upload_status, json=lambda: {'blobId': f'up-{n}'})
         assert url == SESSION['apiUrl'] and headers['Authorization'] == 'Bearer sample-token'
         out = []
         for name, args, tag in json['methodCalls']:
@@ -73,6 +91,15 @@ class Fastmail:
             elif name == 'Identity/get':
                 assert jmap.SUBMISSION in json['using']
                 out.append([name, {'list': self.identities}, tag])
+            elif name == 'Email/set' and 'update' in args:
+                done, failed = {}, {}
+                for i, patch in args['update'].items():
+                    if i in self.stuck or i not in self.emails:
+                        failed[i] = {'type': 'forbidden' if i in self.stuck else 'notFound'}
+                    else:
+                        self.emails[i].update(patch)
+                        done[i] = None
+                out.append([name, {'updated': done, 'notUpdated': failed or None}, tag])
             elif name == 'Email/set':
                 out.append([name, {'created': {'draft': {'id': 'e-sent'}}}, tag])
             elif name == 'EmailSubmission/set':
@@ -107,7 +134,7 @@ class MailTest(TestCase):
         got = Mail.objects.get(jmap_id='e1')
         self.assertEqual((got.direction, got.ours, got.sender_email, got.contact), ('in', 'galax@booking.justinholmes.com',
                                                                                     'buyer@galax.example', self.sam))
-        self.assertEqual((got.text, got.attachments, got.message_id), ('Do you have Aug 8?', ['rider.pdf'], 'e1@galax.example'))
+        self.assertEqual((got.text, got.attachments, got.message_id), ('Do you have Aug 8?', [{'name': 'rider.pdf', 'type': 'application/pdf', 'size': 2048}], 'e1@galax.example'))
         sent = Mail.objects.get(jmap_id='e3')
         self.assertEqual((sent.direction, sent.ours, sent.contact, sent.seen), ('out', 'booking@justinholmes.com', self.sam, True))
         self.assertFalse(Mail.objects.filter(jmap_id='e2').exists())            # junk stays out
@@ -221,3 +248,189 @@ class MailTest(TestCase):
         self.assertIn('<option value="galax@booking.justinholmes.com" selected>', page)
         self.assertIn('<option value="media@justinholmes.com">', page)
         self.assertNotIn('<option value="news@elsewhere.example"', page)
+
+    # --- files (22 Dec 2026) ---
+
+    def test_a_file_that_came_opens_from_the_mailbox(self):
+        fm = Fastmail([email('e1')])
+        with self.fastmail(fm):
+            mail.read()
+            got = Mail.objects.get(jmap_id='e1')
+            page = self.client.get(f'/whirly/mail/{got.pk}/').content.decode()
+            self.assertIn(f'href="/whirly/mail/{got.pk}/file/0/"', page)
+            r = self.client.get(f'/whirly/mail/{got.pk}/file/0/')
+            self.assertEqual(b''.join(r.streaming_content), b'%PDF sample')
+            self.assertEqual(self.client.get(f'/whirly/mail/{got.pk}/file/1/').status_code, 404)
+            fm.emails.clear()                                                    # deleted at Fastmail
+            self.assertEqual(self.client.get(f'/whirly/mail/{got.pk}/file/0/').status_code, 404)
+            self.assertEqual(Client().get(f'/whirly/mail/{got.pk}/file/0/').status_code, 403)
+        self.assertEqual((r['Content-Type'], r['Content-Disposition'], r['X-Content-Type-Options']),
+                         ('application/pdf', 'inline; filename="rider.pdf"', 'nosniff'))
+        self.assertEqual(fm.downloaded, 'https://jmap.example/download/u1/blob-rider/rider.pdf?type=application%2Fpdf')
+
+    def test_what_could_run_as_magenta_is_only_saved(self):
+        for kind, name in [('text/html', 'x.html'), ('image/svg+xml', 'x.svg'), ('text/html\r\nX: y', '../a\r\nb.html')]:
+            one = email('e1')
+            one['attachments'] = [{'name': name, 'type': kind, 'size': 3, 'blobId': 'blob-x'}]
+            fm = Fastmail([one])
+            fm.blobs['blob-x'] = b'<b>'
+            Mail.objects.all().delete()
+            MailState.objects.all().delete()
+            with self.fastmail(fm):
+                mail.read()
+                r = self.client.get(f'/whirly/mail/{Mail.objects.get().pk}/file/0/')
+            self.assertEqual(r.status_code, 200)
+            self.assertTrue(r['Content-Disposition'].startswith('attachment'), r['Content-Disposition'])
+            self.assertNotIn('X', r.headers)
+
+    def test_a_photo_set_among_the_words_is_a_file_too(self):
+        one = email('e1')                                                        # as an iPhone sends one
+        one['textBody'].append({'partId': '2', 'type': 'image/jpeg', 'name': 'IMG_1.jpeg', 'size': 9, 'blobId': 'blob-photo'})
+        fm = Fastmail([one])
+        fm.blobs['blob-photo'] = b'photo'
+        with self.fastmail(fm):
+            mail.read()
+            got = Mail.objects.get()
+            self.assertEqual([f['name'] for f in got.files], ['rider.pdf', 'IMG_1.jpeg'])
+            r = self.client.get(f'/whirly/mail/{got.pk}/file/1/')
+            self.assertEqual(b''.join(r.streaming_content), b'photo')
+
+    def test_mail_kept_by_name_alone_is_looked_at_again_once(self):
+        old = Mail.objects.create(jmap_id='e1', attachments=['rider.pdf'])
+        fm = Fastmail([email('e1')])
+        with self.fastmail(fm):
+            self.assertIn('rider.pdf', self.client.get(f'/whirly/mail/{old.pk}/').content.decode())
+            self.assertEqual(mail.list_files_again(), 1)
+            self.assertIsNone(mail.list_files_again())
+        old.refresh_from_db()
+        self.assertEqual(old.attachments[0]['size'], 2048)
+
+    def test_send_with_files(self):
+        fm = Fastmail([])
+        with self.fastmail(fm):
+            r = self.client.post('/whirly/mail/', {
+                'sender': 'booking@justinholmes.com', 'to': 'buyer@galax.example', 'subject': 'Rider', 'text': 'Attached.',
+                'files': [SimpleUploadedFile('stage plot.pdf', b'%PDF', 'application/pdf'),
+                          SimpleUploadedFile('band.jpg', b'jpg', 'image/jpeg')]})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(fm.uploads, [('application/pdf', b'%PDF'), ('image/jpeg', b'jpg')])
+        made = [args for name, args, _ in fm.calls if name == 'Email/set'][0]['create']['draft']
+        self.assertEqual(made['attachments'], [
+            {'blobId': 'up-1', 'name': 'stage plot.pdf', 'type': 'application/pdf', 'disposition': 'attachment'},
+            {'blobId': 'up-2', 'name': 'band.jpg', 'type': 'image/jpeg', 'disposition': 'attachment'}])
+        self.assertEqual(Mail.objects.get().attachments[0], {'name': 'stage plot.pdf', 'type': 'application/pdf', 'size': 4})
+
+    def test_nothing_is_sent_when_a_file_wont_go(self):
+        fm = Fastmail([])
+        fm.upload_status = 413
+        form = {'sender': 'booking@justinholmes.com', 'to': 'buyer@galax.example', 'text': 'Attached.'}
+        with self.fastmail(fm):
+            r = self.client.post('/whirly/mail/', {**form, 'files': SimpleUploadedFile('a.pdf', b'%PDF')})
+            self.assertContains(r, 'Pick the files again', status_code=400)
+            with mock.patch('whirly.mail.MAX_FILES_BYTES', 3):
+                r = self.client.post('/whirly/mail/', {**form, 'files': SimpleUploadedFile('a.pdf', b'%PDF')})
+            self.assertContains(r, 'together', status_code=400)
+        self.assertEqual(len(fm.uploads), 1)                                     # too big: not even given to Fastmail
+        self.assertFalse([c for c in fm.calls if c[0] == 'Email/set'])
+        self.assertFalse(Mail.objects.exists())
+
+    # --- deleting, and folders (auntrhonda, 23 Dec 2026) ---
+
+    def rows(self, query=''):
+        """The subjects listed on the mail page, in this view."""
+        return [m.subject for m in self.client.get(f'/whirly/mail/{query}').context['items']]
+
+    def two(self):
+        fm = Fastmail([email('e1', subject='One'), email('e2', subject='Two')])
+        with self.fastmail(fm):
+            mail.read()
+        return fm, Mail.objects.get(jmap_id='e1'), Mail.objects.get(jmap_id='e2')
+
+    def test_delete_one_and_put_it_back(self):
+        fm, one, _ = self.two()
+        with self.fastmail(fm):
+            r = self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'delete'})
+            self.assertRedirects(r, '/whirly/mail/')
+            self.assertEqual(fm.emails['e1']['mailboxIds'], {'b-trash': True})
+            self.assertEqual((self.rows(), self.rows('?all=1'), self.rows('?trash=1')), (['Two'], ['Two'], ['One']))
+            self.assertEqual([m.subject for m in self.client.get(f'/whirly/contacts/{self.sam.pk}/').context['mail']], ['Two'])
+            front = self.client.get('/whirly/').context
+            self.assertEqual(([m.subject for m in front['mail_in']], front['unseen']), (['Two'], 1))
+            self.assertContains(self.client.get(f'/whirly/mail/{one.pk}/'), 'justin deleted it')
+            fm.refuse_changes = True                                             # everything read again: still deleted
+            mail.read()
+            self.assertEqual(self.rows(), ['Two'])
+            self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'back'})
+        self.assertEqual(fm.emails['e1']['mailboxIds'], {'b-in': True})
+        self.assertEqual((sorted(self.rows()), self.rows('?trash=1')), (['One', 'Two'], []))
+
+    def test_delete_several(self):
+        fm, one, two = self.two()
+        fm.emails.pop('e2')                                                      # gone from Fastmail already
+        with self.fastmail(fm):
+            r = self.client.post('/whirly/mail/?all=1', {'form': 'ticked', 'do': 'delete', 'mail': [one.pk, two.pk]})
+            self.assertRedirects(r, '/whirly/mail/?all=1')
+            self.assertEqual(self.rows(), [])
+            self.client.post('/whirly/mail/?trash=1', {'form': 'ticked', 'do': 'back', 'mail': [one.pk, two.pk]})
+            self.assertEqual(len(self.rows()), 2)
+
+    def test_one_we_sent_goes_back_to_sent(self):
+        fm = Fastmail([email('e3', box='b-sent', sender='booking@justinholmes.com', to='buyer@galax.example')])
+        with self.fastmail(fm):
+            mail.read()
+            self.assertEqual((self.rows(), self.rows('?dir=out')), ([], ['Avails?']))
+            sent = Mail.objects.get()
+            self.client.post(f'/whirly/mail/{sent.pk}/', {'form': 'delete'})
+            self.assertEqual(self.rows('?dir=out'), [])
+            self.client.post(f'/whirly/mail/{sent.pk}/', {'form': 'back'})
+        self.assertEqual(fm.emails['e3']['mailboxIds'], {'b-sent': True})
+
+    def test_what_fastmail_wont_delete_stays(self):
+        fm, one, two = self.two()
+        fm.stuck = {'e1'}
+        with self.fastmail(fm):
+            r = self.client.post('/whirly/mail/', {'form': 'ticked', 'do': 'delete', 'mail': [one.pk, two.pk]})
+            self.assertContains(r, 'delete all of that: forbidden', status_code=400)
+            self.assertEqual(self.rows(), ['One'])
+        with mock.patch('whirly.jmap.requests.get', return_value=mock.Mock(status_code=401)):
+            r = self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'delete'})
+            self.assertContains(r, 'unauthorized', status_code=400)
+        one.refresh_from_db()
+        self.assertIsNone(one.trashed_at)
+
+    def test_folders(self):
+        fm, one, two = self.two()
+        with self.fastmail(fm):
+            tick = {'form': 'ticked', 'do': 'move', 'mail': [one.pk]}
+            self.assertContains(self.client.post('/whirly/mail/', tick), 'Pick a folder', status_code=400)
+            self.assertContains(self.client.post('/whirly/mail/', {**tick, 'mail': []}), 'Tick an email', status_code=400)
+            self.client.post('/whirly/mail/', {**tick, 'new_folder': ' Festivals '})
+            folder = MailFolder.objects.get()
+            self.assertEqual((folder.name, folder.created_by), ('Festivals', 'justin'))
+            self.assertEqual((self.rows(), self.rows(f'?folder={folder.pk}'), len(self.rows('?all=1'))), (['Two'], ['One'], 2))
+            self.assertContains(self.client.get('/whirly/mail/'), 'Festivals <span class="muted">1, 1 new</span>')
+            self.client.post(f'/whirly/mail/{two.pk}/', {'form': 'file', 'folder': '', 'new_folder': 'festivals'})
+            self.assertEqual((MailFolder.objects.count(), self.rows()), (1, []))   # the same folder, whatever the capitals
+            self.client.post(f'/whirly/mail/{two.pk}/', {'form': 'file', 'folder': 'inbox'})
+            self.assertEqual(self.rows(), ['Two'])
+            r = self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'delete'})
+            self.assertRedirects(r, f'/whirly/mail/?folder={folder.pk}')
+            self.client.post(f'/whirly/mail/{one.pk}/', {'form': 'back'})
+            self.assertEqual(self.rows(f'?folder={folder.pk}'), ['One'])          # back in the folder it was in
+        self.assertFalse([c for c in fm.calls if c[0] == 'Email/set' and folder.name in str(c)])
+
+    def test_add_rename_and_remove_a_folder(self):
+        fm, one, _ = self.two()
+        with self.fastmail(fm):
+            self.client.post('/whirly/mail/', {'form': 'folder_add', 'new_folder': 'Venues'})
+            self.client.post('/whirly/mail/', {'form': 'folder_add', 'new_folder': 'Press'})
+            venues = MailFolder.objects.get(name='Venues')
+            at, edit = f'/whirly/mail/?folder={venues.pk}', {'form': 'folder_edit', 'pk': venues.pk}
+            r = self.client.post(at, {**edit, 'do': 'rename', 'name': 'press'})
+            self.assertContains(r, 'already a folder', status_code=400)
+            self.assertRedirects(self.client.post(at, {**edit, 'do': 'rename', 'name': 'Rooms'}), at)
+            Mail.objects.filter(pk=one.pk).update(folder=venues)
+            self.assertRedirects(self.client.post(at, {**edit, 'do': 'remove'}), '/whirly/mail/')
+            self.assertEqual(sorted(self.rows()), ['One', 'Two'])
+            self.assertEqual(self.client.get(at).status_code, 404)
+        self.assertEqual(list(MailFolder.objects.values_list('name', flat=True)), ['Press'])

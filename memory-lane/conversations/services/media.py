@@ -23,7 +23,7 @@ unless its sharer unticks "remove location" as they attach it (strip=False;
 Justin and Sky, 15 Oct: tour photos want it gone, the odd one may not).
 Unticked, a HEIC photo's EXIF and XMP are carried into its JPEG. Audio -- voice memos, messages read aloud --
 only where it's asked for (store(..., audio=True)), never lifted from a
-transcript.
+transcript. A PDF likewise, by store_pdf: kept exactly as it was sent.
 """
 
 import base64
@@ -62,6 +62,7 @@ SHOWN_FLOOR = 240          # px: a variant is made as small as its budget takes,
 # the picture to PickiPedia (services/wiki_upload.py).
 LICENSES = {'cc-by-sa-4.0': 'CC BY-SA 4.0', 'cc0': 'CC0'}
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
+MAX_PDF_BYTES = 25 * 1024 * 1024  # it can't be shrunk as a picture can: past this it's refused
 # The ftyp brands of HEIC/HEIF stills (ISO/IEC 23008-12): heic is what an
 # iPhone writes; mif1/msf1 are the general HEIF image brands.
 HEIF_BRANDS = {b'heic', b'heix', b'heim', b'heis', b'hevc', b'hevx', b'mif1', b'msf1'}
@@ -78,6 +79,8 @@ _SIGNATURES = (
 # /motions/media/ in what was stored before Moods were Moods (October 2026): still found, still served.
 MEDIA_PATH = re.compile(r'/(?:moods|motions)/media/([0-9a-f]{64})\.(png|jpg|gif|webp)')
 AUDIO_PATH = re.compile(r'/(?:moods|motions)/media/([0-9a-f]{64})\.(webm|ogg|m4a|mp3|wav)')
+PDF_PATH = re.compile(r'/(?:moods|motions)/media/([0-9a-f]{64})\.(pdf)')
+STORED_PATHS = (MEDIA_PATH, AUDIO_PATH, PDF_PATH)  # everything a message can hold: what goes when it's taken back
 
 
 def sniff_audio(data):
@@ -467,6 +470,30 @@ def store(data, added_by=None, audio=False, strip=True):
         media.original = original
         media.save(update_fields=['original'])
     return media
+
+
+def is_pdf(data):
+    return data.startswith(b'%PDF-')
+
+
+def store_pdf(data, added_by=None):
+    """The Media for a PDF, stored if new, byte for byte as sent; None if it isn't one, or is past MAX_PDF_BYTES."""
+    from conversations.models import Media
+
+    if not is_pdf(data) or len(data) > MAX_PDF_BYTES:
+        return None
+    media, _ = Media.objects.get_or_create(
+        sha256=hashlib.sha256(data).hexdigest(),
+        defaults={'mime': 'application/pdf', 'data': data, 'size': len(data), 'added_by': added_by})
+    return media
+
+
+def pdf_markdown(media, name=''):
+    """The PDF as a link by its file's name: the name is only in the message, since the file is kept by its hash.
+    What would end the link early, or start something else, is taken out of it."""
+    name = re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f\[\]()<>`|]', ' ', name or '')).strip()
+    name = re.sub(r'\.pdf$', '', name, flags=re.I).strip()[:120] or 'document'
+    return f'📄 [{name}.pdf]({media.url})'
 
 
 def _keep_original(data, added_by):

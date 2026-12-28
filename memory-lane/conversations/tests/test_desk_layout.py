@@ -100,20 +100,47 @@ class DeskLayoutTest(SimpleTestCase):
 
     def test_the_settings_are_drawn_in_the_bar_on_a_computer(self):
         html = PAGE.read_text()
-        # The gist beside the name, in place of the description; the table in what the bar opens.
+        # The gist on the bar's one line; the table in what it opens.
         self.assertIn('<span class="mgist-slot"></span>', html)
         self.assertIn("${desk ? '<div class=\"hush-slot\"></div>'", html)
         self.assertIn('gistSlot.replaceWith(hushGist);', html)
         self.assertIn('tableSlot.replaceWith(hushBox);', html)
-        # Folded away on a computer, still at the top, with the footer's own line (Justin, 20 Dec).
-        self.assertIn("${desk ? '<div class=\"hush-top-slot\"></div>' : ''}<div class=\"headfold\">", html)
-        self.assertIn('topSlot.replaceWith(hushBox);', html)
         self.assertIn("const hushInBar = () => !!hushBox.closest('.mood-head');", html)
-        # A phone with the bar folded away: the footer, as before.
+        # A phone: the footer, as before.
         self.assertIn("if (hushBox.nextElementSibling !== home) home.before(hushBox);", html)
-        self.assertIn("let headShown = !!store.get('headShown', !matchMedia(PHONE).matches);", html)
         # Pies wherever the gist is.
         self.assertIn("#hushGist .agent", html)
+
+    def test_the_bar_has_one_fold(self):
+        """Justin, 25 Dec: "I don't think we really need the two levels of collapse"."""
+        html = PAGE.read_text()
+        self.assertNotIn('headShown =', html)
+        self.assertNotIn('headOpen =', html)
+        # Open where both of the old two were.
+        self.assertIn("store.get('barOpen', store.get('headOpen', false) && store.get('headShown', !matchMedia(PHONE).matches))", html)
+        # Instructions, folder and a new thread last, under the people.
+        about = html[html.index('function moodAbout(m) {'):]
+        about = about[:about.index('moodbar.addEventListener')]
+        self.assertLess(about.index('id="people"'), about.index('class="macts"'))
+        for each in ('/instructions/', 'moodFolder(m)', 'class="newthread"'):
+            self.assertGreater(about.index(each), about.index('class="macts"'))
+
+    def test_a_phones_handle_is_clear_of_the_header(self):
+        html = PAGE.read_text()
+        self.assertIn('main { padding-top: 12px; }\n    #topbar { top: -12px; margin-top: -12px; }', html)
+
+    def test_the_settings_are_at_the_top_before_the_mood_has_come(self):
+        """Justin, 25 Dec: "when a page is loading, I see the emergent settings at the bottom the mood still"."""
+        html = PAGE.read_text()
+        self.assertIn("if (!m && !desk) { moodbar.innerHTML = ''; placeHush(); return; }", html)
+
+    def test_remembered_settings_are_not_said_as_current(self):
+        """Justin, 25 Dec: "it shows them set to a model that's no longer the one they're set to"."""
+        html = PAGE.read_text()
+        self.assertIn('agentsSure = Date.now() - (agentsHeard[slug] || 0) < HEARD_MS;\n    renderAgents(agentsFor[slug] || {});', html)
+        self.assertIn('agentsSure = true;\n    renderAgents(data.emergents || {});', html)
+        self.assertIn("if (!agentsSure) return '…';", html)
+        self.assertIn('hushInBar(), agentsSure));', html)  # drawn again when they're known, changed or not
 
     def test_the_box_at_the_bottom_under_a_magenta_rule(self):
         html = PAGE.read_text()

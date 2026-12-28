@@ -1,0 +1,5 @@
+{# The calendar's two ways of looking: a row a day, or a map. `view` is the one this is. #}
+<span class="views" style="display:inline-flex; gap:4px; margin-left:8px; vertical-align:middle; font-size:13px; font-weight:500">
+  <a class="pill" href="{% url 'whirly:calendar' %}"{% if view == 'days' %} aria-current="page" style="border-color:var(--accent); background:var(--accent-soft)"{% endif %}>Days</a>
+  <a class="pill" href="{% url 'whirly:calendar_map' %}"{% if view == 'map' %} aria-current="page" style="border-color:var(--accent); background:var(--accent-soft)"{% endif %}>Map</a>
+</span>
