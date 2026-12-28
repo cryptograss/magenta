@@ -1,6 +1,7 @@
 {% extends "whirly/_base.html" %}
 {% block title %}Whirly{% endblock %}
 {% block style %}
+  main { max-width: 1500px; }
   .magic textarea { min-height: 7.5em; font-size: 14px; }
   .magic .foot { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 8px; }
   .magic .says { font-size: 12.5px; color: var(--muted); flex: 1; min-width: 16em; }
@@ -21,25 +22,7 @@
   .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 6px 20px; margin-top: 6px; }
   @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
   h2 a.more { font-weight: 400; font-size: 12.5px; margin-left: 6px; }
-  table.days { border-collapse: collapse; width: 100%; font-size: 13px; }
-  .days td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  .days tr:last-child td { border-bottom: 0; }
-  .days td.n, .days td.dow, .days td.date, .days td.moon { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .days td.n { text-align: right; color: var(--muted); }
-  .days tr.weekend td.dow, .days tr.weekend td.date { color: var(--accent); }
-  .days tr.today td { background: var(--accent-soft); }
-  .days tbody tr { cursor: pointer; }
-  .days tbody tr:hover td { background: var(--accent-soft); }
-  .show { display: inline-block; margin: 1px 4px 1px 0; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line);
-          font-size: 12.5px; color: var(--ink); white-space: nowrap; }
-  .show.maybe { border-style: dashed; }
-  .show.wanted { color: var(--muted); }
-  .show.pitched { color: #3b7dd8; border-color: #3b7dd8; }
-  .show.held { color: var(--warn); border-color: var(--warn); }
-  .show.confirmed { color: #fff; background: var(--ok); border-color: var(--ok); font-weight: 600; }
-  .show.played { color: var(--ok); border-color: var(--ok); }
-  .appt { display: inline-block; margin: 1px 4px 1px 0; font-size: 12.5px; color: var(--ink); }
-  .appt .k { font-size: 11px; color: var(--muted); }
+  {% include "whirly/_calendar_style.css" %}
   .item { border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
   .item:last-child { border-bottom: 0; }
   .item.new a { font-weight: 700; }
@@ -92,21 +75,10 @@
 </div>
 {% endif %}
 
+{% include "whirly/_calendar.html" %}
+
 <div class="grid">
   <section>
-    <h2>The next five days <a class="more" href="{% url 'whirly:calendar' %}">the whole calendar →</a></h2>
-    <div class="box" style="padding:0; overflow-x:auto"><table class="days"><tbody>
-      {% for r in rows %}
-      <tr class="{% if r.today %}today{% endif %}{% if r.weekend %} weekend{% endif %}" data-href="{% url 'whirly:calendar' %}">
-        <td class="n">{% if r.offset > 0 %}+{{ r.offset }}{% else %}today{% endif %}</td>
-        <td class="dow">{{ r.day|date:"D" }}</td>
-        <td class="date">{{ r.day|date:"j M" }}</td>
-        <td>{% for s in r.shows %}<a class="show {{ s.status }}{% if not s.settled %} maybe{% endif %}" href="{% url 'whirly:show' s.pk %}" title="{{ s.get_status_display }}">{{ s.place }}{% if not s.settled %}?{% endif %}</a>{% endfor %}{% for m in r.media %}<a class="appt" href="{% url 'whirly:media_item' m.pk %}">{{ m.label }} <span class="k">{{ m.get_kind_display|lower }}</span></a>{% endfor %}{% for a in r.appointments %}<a class="appt" href="{% url 'whirly:appointment' a.pk %}">{{ a.title }} <span class="k">{{ a.get_kind_display|lower }}</span></a>{% endfor %}</td>
-        <td class="moon" title="{{ r.moon.percent }}% lit">{{ r.moon.emoji }}{% if r.moon.event %} <span class="muted">{{ r.moon.event }}</span>{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody></table></div>
-
     <h2>Our next shows <a class="more" href="{% url 'whirly:board' %}">all of them →</a></h2>
     <div class="box next">
       {% for s in coming %}<div class="item"><a class="place" href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a>
@@ -144,9 +116,4 @@
     </div>
   </section>
 </div>
-<script>
-document.querySelectorAll('table.days tr[data-href]').forEach(tr => tr.addEventListener('click', e => {
-  if (!e.target.closest('a')) location.href = tr.dataset.href;
-}));
-</script>
 {% endblock %}

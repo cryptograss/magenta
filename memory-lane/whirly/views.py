@@ -106,7 +106,16 @@ def _venue(name, scene):
 @require_GET
 @private
 def board(request):
-    shows = Show.objects.select_related('venue', 'scene', 'contact').order_by('date', 'created_at')
+    return _board_page(request)
+
+
+def _board_page(request, tour_error='', typed=None):
+    """The shows by where they stand, and the tours they're on (Justin, 28 Dec 2026: one page, not two)."""
+    listed = []
+    for t in Tour.objects.prefetch_related('shows__venue', 'shows__scene'):
+        days = [d for s in t.shows.all() if s.status not in tours.FELL_THROUGH for d in s.days()]
+        listed.append((t, len(t.shows.all()), tours.say(min(days), max(days)) if days else ''))
+    shows = Show.objects.select_related('venue', 'scene', 'contact', 'tour').order_by('date', 'created_at')
     columns = [(status, label, [s for s in shows if s.status == status])
                for status, label in Show.STATUSES if status in OPEN]
     closed = [s for s in shows if s.status in CLOSED]
@@ -121,7 +130,8 @@ def board(request):
         'types': Show.TYPES, 'runs': Show.RUNS,
         'reader': request.whirly_reader,
         'counts': {'contacts': Contact.objects.count(), 'venues': Venue.objects.count()},
-    })
+        'tours': listed, 'tour_error': tour_error, 'typed': typed or {},
+    }, status=400 if tour_error else 200)
 
 
 @require_POST
@@ -455,7 +465,7 @@ def people(request):
         else:
             Access.objects.create(name=name, allowed=allowed, by=request.whirly_reader, note=note)
             if name == request.whirly_reader and not allowed:
-                return redirect('whirly:calendar')
+                return redirect('whirly:front')
             return redirect('whirly:people')
     return render(request, 'whirly/people.html', {
         'here': 'people',
@@ -562,8 +572,7 @@ def _int(value, default, lo, hi):
 
 
 def _day_rows(first, last, today):
-    """(a row for each day from first to last, the open shows with no day at all, the band's columns): what the
-    calendar shows of a day, and the front page of the next few."""
+    """(a row for each day from first to last, the open shows with no day at all, the band's columns)."""
     days = [first + timedelta(n) for n in range((last - first).days + 1)]
 
     by_day = {d: [] for d in days}
@@ -603,9 +612,18 @@ def _day_rows(first, last, today):
     return rows, undated, columns
 
 
+def _to_calendar(query=''):
+    return redirect(reverse('whirly:front') + (f'?{query}' if query else '') + '#calendar')
+
+
 @require_GET
 @private
 def calendar(request):
+    """Where the calendar was, for old links: it's on the front page (Justin, 28 Dec 2026)."""
+    return _to_calendar(request.GET.urlencode())
+
+
+def _calendar(request):
     """A row a day: days from now, weekday, date, shows by status, appointments, the moon, the block
     at noon, then the band's own columns. Shows not yet settled appear on every day they might be.
     The future is on top (Justin, 16 Dec 2026): the newest day first. The calendar's box opens with
@@ -616,11 +634,8 @@ def calendar(request):
     after = _int(request.GET.get('after'), DEFAULT_AFTER, 0, MOST_DAYS)
     rows, undated, columns = _day_rows(today - timedelta(before), today + timedelta(after), today)
     rows.reverse()
-    return render(request, 'whirly/calendar.html', {
-        'here': 'calendar',
-        'rows': rows,
-        'columns': columns,
-        'undated': undated,
+    return {
+        'rows': rows, 'columns': columns, 'undated': undated,
         'before': before, 'after': after,
         'earlier': before + 30, 'later': after + 90,
         'statuses': [st for st in Show.STATUSES if st[0] in OPEN],
@@ -630,8 +645,7 @@ def calendar(request):
         'scenes': Scene.objects.order_by('name'),
         'wiki_venues': wiki.titles(('venue', 'festival')),
         'zone': cal.zone().key,
-        'reader': request.whirly_reader,
-    })
+    }
 
 
 @require_POST
@@ -649,7 +663,7 @@ def appointment_add(request):
     Appointment.objects.create(title=title, kind=kind, start=start, end=end if end != start else None,
                                url=url[:200] if url.startswith(('https://', 'http://')) else '',
                                notes=(request.POST.get('notes') or '').strip(), added_by=request.whirly_reader)
-    return redirect('whirly:calendar')
+    return _to_calendar()
 
 
 @private
@@ -658,7 +672,7 @@ def appointment(request, pk):
     if request.method == 'POST':
         if request.POST.get('form') == 'delete':
             item.delete()
-            return redirect('whirly:calendar')
+            return _to_calendar()
         title = (request.POST.get('title') or '').strip()[:200]
         start = _date(request.POST.get('start'))
         if title and start:
@@ -673,7 +687,7 @@ def appointment(request, pk):
             item.save()
         return redirect('whirly:appointment', pk=item.pk)
     return render(request, 'whirly/appointment.html', {
-        'here': 'calendar', 'item': item, 'kinds': Appointment.KINDS, 'reader': request.whirly_reader})
+        'here': 'front', 'item': item, 'kinds': Appointment.KINDS, 'reader': request.whirly_reader})
 
 
 @private
@@ -711,7 +725,7 @@ def columns(request):
         if not error:
             return redirect('whirly:columns')
     return render(request, 'whirly/columns.html', {
-        'here': 'calendar', 'columns': Column.objects.annotate(n=Count('cells')), 'error': error,
+        'here': 'front', 'columns': Column.objects.annotate(n=Count('cells')), 'error': error,
         'reader': request.whirly_reader})
 
 
@@ -731,7 +745,7 @@ def cell(request):
         Cell.objects.filter(column=column, day=day).delete()
     if request.headers.get('Accept', '').startswith('application/json'):
         return JsonResponse({'text': text})
-    return redirect('whirly:calendar')
+    return _to_calendar()
 
 
 # --- media: radio play, podcasts, press, and press releases (Justin, 17 Dec 2026) ---
@@ -1307,7 +1321,6 @@ def texting(request, which='terms'):
 
 # --- the front page: paste anything, and what's coming (Justin, 19 Dec 2026) ---
 
-FRONT_DAYS = 5
 MAX_PASTE = 20_000
 
 
@@ -1318,7 +1331,7 @@ def _shown(text):
 @private
 def front(request):
     """The landing page: a box to paste anything into, read in private (a small model, from Whirly's own server)
-    or in public (an emergent, in a Mood, on the record); the next five days; what's come in and gone out by
+    or in public (an emergent, in a Mood, on the record); the calendar; what's come in and gone out by
     mail; our next shows; and what waits for someone."""
     error, pasted, public = '', '', False
     if request.method == 'POST' and (item := app.seen(request)):
@@ -1364,8 +1377,6 @@ def front(request):
                 item.save()
             return redirect('whirly:intake', pk=item.pk)
     today = cal.today()
-    rows, _, _ = _day_rows(today, today + timedelta(FRONT_DAYS - 1), today)
-    rows.reverse()                                   # the future on top, as the calendar has it
     shows = Show.objects.select_related('venue', 'scene')
     coming = [s for s in shows.filter(status__in=[Show.CONFIRMED, Show.HELD], date__gte=today).order_by('date')[:3]]
     counts = {status: 0 for status in OPEN}
@@ -1377,7 +1388,7 @@ def front(request):
         'here': 'front', 'error': error, 'pasted': pasted, 'public': public,
         'can_read': bool(reading.key()),
         'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),
-        'rows': rows, 'coming': coming,
+        **_calendar(request), 'coming': coming,
         'counts': [(label, counts[status]) for status, label in Show.STATUSES if status in OPEN],
         'texts_on': texts.on(), 'text_talks': texts.conversations(5),
         'unseen_texts': Text.objects.filter(direction=Text.IN, seen=False).count(),
@@ -1670,8 +1681,7 @@ def _sentence(error):
 
 @private
 def tours_page(request):
-    """The tours, and a new one: a name, and as many stars as you know already."""
-    error, typed = '', {}
+    """A new tour: a name, and as many shows as you know already. The tours are listed with the shows (board)."""
     if request.method == 'POST':
         typed = {'name': (request.POST.get('name') or '').strip()[:200], 'lines': request.POST.get('lines') or ''}
         if not typed['name']:
@@ -1687,13 +1697,8 @@ def tours_page(request):
                 return redirect('whirly:tour', pk=made.pk)
             except tours.TourError as e:
                 error = _sentence(e)
-    listed = []
-    for t in Tour.objects.prefetch_related('shows__venue', 'shows__scene'):
-        days = [d for s in t.shows.all() if s.status not in tours.FELL_THROUGH for d in s.days()]
-        listed.append((t, len(t.shows.all()), tours.say(min(days), max(days)) if days else ''))
-    return render(request, 'whirly/tours.html', {
-        'here': 'tours', 'tours': listed, 'error': error, 'typed': typed, 'reader': request.whirly_reader,
-    }, status=400 if error else 200)
+        return _board_page(request, tour_error=error, typed=typed)
+    return redirect(reverse('whirly:board') + '#tours')
 
 
 @private
@@ -1705,7 +1710,7 @@ def tour(request, pk):
         try:
             with transaction.atomic(using=router.db_for_write(Tour)):
                 gone = _change_tour(one, request.POST, request.whirly_reader)
-            return redirect('whirly:tours') if gone else redirect('whirly:tour', pk=one.pk)
+            return redirect(reverse('whirly:board') + '#tours') if gone else redirect('whirly:tour', pk=one.pk)
         except (tours.TourError, ValueError) as e:
             error = _sentence(e)
             typed = request.POST.get('lines') or ''
@@ -1713,7 +1718,7 @@ def tour(request, pk):
     shows = list(one.shows.select_related('venue__scene', 'scene'))
     others = [s for s in Show.objects.select_related('venue', 'scene').filter(tour=None, status__in=OPEN) if s.place != 'somewhere']
     return render(request, 'whirly/tour.html', {
-        'here': 'tours', 'tour': one, 'others': others,
+        'here': 'board', 'tour': one, 'others': others,
         'n_shows': len(shows), 'n_real': sum(1 for s in shows if not s.is_sketch),
         **_on_the_map(one, shows), 'error': error, 'typed': typed, 'reader': request.whirly_reader,
     }, status=400 if error else 200)
@@ -1732,7 +1737,7 @@ def calendar_map(request):
             error = _sentence(e)
             typed = request.POST.get('lines') or ''
     return render(request, 'whirly/calendar_map.html', {
-        'here': 'calendar', **_on_the_map(None, tours.coming()), 'error': error, 'typed': typed,
+        'here': 'front', **_on_the_map(None, tours.coming()), 'error': error, 'typed': typed,
         'reader': request.whirly_reader,
     }, status=400 if error else 200)
 

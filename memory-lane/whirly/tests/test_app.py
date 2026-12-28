@@ -118,13 +118,13 @@ class OwnHostTest(AppBase):
         self.assertIn('rel="manifest"', page)
         self.assertNotIn('Whirly is an app too', page)
         self.assertNotIn('class="getapp"', page)
-        for path in ('/whirly/calendar/', '/whirly/contacts/'):      # installable from any of its pages
+        for path in ('/whirly/board/', '/whirly/contacts/'):      # installable from any of its pages
             self.assertEqual(self.phone.get(path).content.decode().count('rel="manifest"'), 1)
 
     def test_magenta_points_to_it_and_has_none_of_it(self):
         page = self.magenta.get('/whirly/').content.decode()
         self.assertIn(f'<p class="getapp"><a href="https://{HOST}/whirly/">', page)
-        self.assertNotIn('rel="manifest"', self.magenta.get('/whirly/calendar/').content.decode())
+        self.assertNotIn('rel="manifest"', self.magenta.get('/whirly/board/').content.decode())
         self.assertNotIn('rel="manifest"', page)
         self.assertEqual(self.magenta.get('/whirly/manifest.webmanifest').status_code, 404)
 

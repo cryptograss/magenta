@@ -115,7 +115,21 @@ class ToursTest(MapTest):
     def test_private(self):
         for url in ('/whirly/tours/', self.url, '/whirly/tours/land.json', '/whirly/tours/towns/?q=ash'):
             self.assertEqual(Client().get(url).status_code, 403, url)
-            self.assertEqual(self.client.get(url).status_code, 200, url)
+            self.assertEqual(self.client.get(url, follow=True).status_code, 200, url)
+
+    def test_the_tours_are_on_the_shows_page(self):
+        self.star('Asheville', 5)
+        self.star('New York', *range(15, 28))
+        self.assertRedirects(self.client.get('/whirly/tours/'), '/whirly/board/#tours')
+        page = self.client.get('/whirly/board/')
+        self.assertContains(page, f'<a class="tour" href="{self.url}">')
+        self.assertContains(page, '2 shows ·')
+        self.assertContains(page, f'<br>🗺️ {self.tour.name}', count=2)                  # and each show says its tour
+        self.assertNotContains(page, '<details open>')
+        response = self.client.post('/whirly/tours/', {'name': self.tour.name, 'lines': 'Boston, July 5'})
+        self.assertContains(response, 'called Up the coast already', status_code=400)
+        self.assertContains(response, '<details open>', status_code=400)
+        self.assertContains(response, 'Boston, July 5</textarea>', status_code=400)       # what was typed is kept
 
     def test_a_tour_from_its_lines(self):
         response = self.client.post('/whirly/tours/', {'name': 'Summer', 'lines': 'Asheville, 7/5/2027\nNew York, July 15 to 27\n\nBoston'})
@@ -123,7 +137,7 @@ class ToursTest(MapTest):
         self.assertRedirects(response, f'/whirly/tours/{tour.pk}/')
         self.assertEqual([(s.scene.name, len(s.days()), s.status) for s in tour.shows.order_by('pk')],
                          [('Asheville', 1, 'wanted'), ('New York', 13, 'wanted'), ('Boston', 0, 'wanted')])
-        self.assertContains(self.client.get('/whirly/calendar/?after=400'), 'New York?')     # and on the calendar
+        self.assertContains(self.client.get('/whirly/?after=400'), 'New York?')     # and on the calendar
 
     def test_one_bad_line_puts_nothing_on(self):
         response = self.client.post('/whirly/tours/', {'name': 'Summer', 'lines': 'Boston, July 5\nNowhere Atall, July 6'})
@@ -243,7 +257,7 @@ class ToursTest(MapTest):
         self.assertEqual([(s.place, s.tour) for s in Show.objects.all()], [('Boston', None)])
         self.post('include', show=real.pk)
         self.star('Chicago', 20)
-        self.assertRedirects(self.post('delete'), '/whirly/tours/')
+        self.assertRedirects(self.post('delete'), '/whirly/board/#tours')
         self.assertEqual([(s.place, s.tour) for s in Show.objects.all()], [('Boston', None)])
         self.assertFalse(Tour.objects.exists())
 
@@ -297,7 +311,7 @@ class CalendarMapTest(MapTest):
     def test_private(self):
         self.assertEqual(Client().get(self.url).status_code, 403)
         self.assertContains(self.client.get(self.url), 'Click a place on the map')       # nothing on it yet
-        self.assertContains(self.client.get('/whirly/calendar/'), self.url)
+        self.assertContains(self.client.get('/whirly/'), self.url)
 
     def test_every_show_to_come(self):
         self.on('Asheville', 10, tour=self.tour)
