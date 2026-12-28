@@ -145,6 +145,16 @@
 {{Sent to agents|dial=line|value=announced|text=Announced to every Mood since you were last woken here (with /announce, in another Mood: not said here, but meant for you here too):
 }}
 
+'''todo-brief-missing''': the Mood's to-do list has five or more items waiting on people and no summary (Justin, #docs-tests-qa, 28 Dec 2026). {slug} is the Mood, {count} how many wait on people.
+
+{{Sent to agents|dial=line|value=todo-brief-missing|text=The to-do list here (VersionControl:Todo/{slug}) has {count} items waiting on people and no summary. If this turn has your full tools and you know the work, put one first in the list: "- brief: |", then what needs whom, most urgent first, and what can wait, in 80 plain words or fewer, for someone who has read nothing here; then "by:" your name and "at:" the block.
+}}
+
+'''todo-brief-behind''': the list has moved on from its summary. {slug} is the Mood, {said} what changed ("2 new, 1 done").
+
+{{Sent to agents|dial=line|value=todo-brief-behind|text=The to-do list here (VersionControl:Todo/{slug}) has moved on from its summary: {said} since it was written. If this turn has your full tools, rewrite its "brief" (and "by" and "at") to say what needs people now, most urgent first, and what can wait, in 80 plain words or fewer, for someone who has read nothing here.
+}}
+
 '''candidates''': above the open candidate branches, one a line, on every wake (Justin, 9 Nov, #ramp). {count} is how many are open.
 
 {{Sent to agents|dial=line|value=candidates|text=Candidate branches open now across our repositories ({count}), most active first: each one's name, its branch, who works on it and in which Mood, its title and what it's for. Before you start work, check it isn't one of these already: if it is, build on that branch or talk with whoever has it; don't start a second. If what you're doing may conflict with one (the same files, the same feature), raise it in #ramp: there, say so; anywhere else, mention magent to carry it there. "Pull request" means GitHub's page for a candidate branch, nothing more.

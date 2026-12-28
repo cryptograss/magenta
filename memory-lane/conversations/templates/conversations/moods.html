@@ -1855,6 +1855,13 @@
   #todoBody li.row.open .hl { white-space: normal; font-weight: 600; }
   #todoBody li.row .more > div { flex: 1; min-width: 0; }
   #todoBody li.row.open a.todolink { opacity: .8; }
+  /* In short (Justin, 28 Dec 2026): what needs people here, in a few lines, and whether the list has moved on since. */
+  #todoBrief { flex: none; margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); overflow-wrap: anywhere; }
+  #todoBrief a { color: var(--accent); }
+  #todoBrief p { margin: 0 0 6px; }
+  #todoBrief ul { list-style: disc; padding-left: 18px; margin: 0 0 6px; }
+  #todoBrief ul li { display: list-item; border: 0; padding: 1px 0; }
+  #todoBrief .by { color: var(--muted); font-size: 12px; margin: 0; }
   #todoFilter { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; flex: none; }
   #todoFilter:empty { display: none; }
   #todoFilter button { font: inherit; font-size: 12px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); cursor: pointer; }
@@ -1868,12 +1875,12 @@
   @media (hover: none) { #todoBody li a.todolink { opacity: .45; } }
   #todoBody li a.todolink[data-copied]::after { content: ' copied'; color: var(--accent); }
   #todoBody li.flash { animation: flash 2.5s ease-out; }
-  #todoDone { margin-top: 8px; color: var(--muted); }
-  #todoDone summary { cursor: pointer; font-size: 12.5px; }
+  #todoDone, #todoOwn { margin-top: 8px; color: var(--muted); }
+  #todoDone summary, #todoOwn summary { cursor: pointer; font-size: 12.5px; }
   #todoDone li .task, #todoDone li.row .hl { text-decoration: line-through; }
   /* People under the list: pinned to the column's foot, its height dragged from its top edge. */
   #todo.open #todoBody { display: flex; flex-direction: column; }
-  #todoBody > #todoList, #todoBody > #todoDone, #todoBody > .note { flex: none; }
+  #todoBody > #todoList, #todoBody > #todoOwn, #todoBody > #todoDone, #todoBody > .note { flex: none; }
   #humans { margin-top: auto; flex: none; height: var(--humans-h, 260px); min-height: 80px; display: flex; flex-direction: column;
             border-top: 1px solid var(--line); position: sticky; bottom: -12px; background: var(--panel); padding-bottom: 6px; }
   #humansGrip { height: 7px; margin: -4px -14px 0; cursor: row-resize; flex: none; }
@@ -1889,7 +1896,7 @@
   #humans li .where a { color: inherit; }
   #humans li time { color: var(--muted); font-size: 11.5px; margin-left: 6px; }
   #humans hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; width: 100%; }
-  #todoDone:not([data-n]) { display: none; }
+  #todoDone:not([data-n]), #todoOwn:not([data-n]) { display: none; }
   /* At a glance (services/glance.py; R.J., 13 Nov): the pane's other leaf. Who's on what, what needs people. */
   #paneTabs { display: flex; flex-direction: column; }
   #todo.open #paneTabs { display: none; }
@@ -2353,8 +2360,10 @@
     <div id="todoBody">
       <div class="head"><b><a id="todoPage" target="_blank" rel="noopener" title="The list's page on PickiPedia">To do</a></b><a id="toGlance" role="button" tabindex="0" title="Who's on what across every Mood, and what needs people">at a glance</a><a id="todoEdit" target="_blank" rel="noopener" title="The list is YAML on PickiPedia: anyone can edit it">edit</a><button type="button" id="todoClose" aria-label="Close the to-do list">✕</button></div>
       <p class="note" id="todoNote"></p>
+      <div id="todoBrief" hidden></div>
       <div id="todoFilter" role="group" aria-label="Show only"></div>
       <ul id="todoList"></ul>
+      <details id="todoOwn"><summary></summary><ul></ul></details>
       <details id="todoDone"><summary></summary><ul></ul></details>
       <!-- People, under the list (Justin, 3 Nov): who spoke here lately, then everyone else; its top edge drags. -->
       <div id="humans">
@@ -3145,6 +3154,23 @@
       + (meta ? `<div class="meta">${meta}</div>` : '') + (it.note ? `<div class="why">${todoText(it.note)}</div>` : '') + '</div>'
       + `<a class="todolink" href="#${esc(id)}" title="This item's link: click to copy">#</a></div></li>`;
   }
+  // The list's summary (services/todo.py, brief): a paragraph a line, "- " a bullet, **bold**, `code` and [[pages]];
+  // then who wrote it, and what's new or done since.
+  function todoBrief(b) {
+    const words = s => todoText(s).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+    let html = '', bullets = [];
+    const flush = () => { if (bullets.length) html += '<ul>' + bullets.map(x => `<li>${words(x)}</li>`).join('') + '</ul>'; bullets = []; };
+    for (const line of b.text.split('\n').map(s => s.trim())) {
+      if (line.startsWith('- ')) { bullets.push(line.slice(2)); continue; }
+      flush();
+      if (line) html += `<p>${words(line)}</p>`;
+    }
+    flush();
+    const since = [b.new.length ? `${b.new.length} new` : '', b.done ? `${b.done} done` : ''].filter(Boolean).join(', ');
+    const at = /^\d+$/.test(b.at) ? `block ${Number(b.at).toLocaleString('en-US')}` : b.at;
+    const by = ['In short', b.by ? `by ${shown(b.by.toLowerCase())}` : '', at].filter(Boolean).join(' · ');
+    return html + `<p class="by"${b.new.length ? ` title="New: ${esc(b.new.join('; '))}"` : ''}>${esc(by)}${since ? ` · since then: ${since}` : ''}</p>`;
+  }
   // Show only: yours, or one type (a button for each that's open here, with how many). Pressed again, all of them.
   let todoOnly = { type: '', mine: false };
   const todoMine = it => it.who.some(n => n.toLowerCase() === viewer);
@@ -3152,7 +3178,7 @@
     const t = todoShown;
     if (!t) return;
     // Most needed first: a priority, then what holds someone else up (todo_types.rank); as the page has them, within that.
-    const open = t.items.filter(i => !i.done).map((it, n) => [it, n])
+    const open = t.items.filter(i => !i.done && !i.own).map((it, n) => [it, n])
       .sort(([a, i], [b, j]) => ((a.rank || [9, 9])[0] - (b.rank || [9, 9])[0]) || ((a.rank || [9, 9])[1] - (b.rank || [9, 9])[1]) || (i - j)).map(([it]) => it);
     const counts = {};
     for (const it of open) counts[it.type] = (counts[it.type] || 0) + 1;
@@ -3167,6 +3193,12 @@
     const shownOpen = open.filter(it => (!todoOnly.type || it.type === todoOnly.type) && (!todoOnly.mine || todoMine(it)));
     document.getElementById('todoList').innerHTML = shownOpen.map(todoItem).join('');
     reopenTodoLines(document.getElementById('todoList'));
+    // The emergents' own jobs, folded away: they wait on nobody here.
+    const own = t.items.filter(i => !i.done && i.own), fold = document.getElementById('todoOwn');
+    if (own.length) fold.dataset.n = own.length; else delete fold.dataset.n;
+    fold.querySelector('summary').textContent = `Emergents' own (${own.length})`;
+    fold.querySelector('ul').innerHTML = own.map(todoItem).join('');
+    reopenTodoLines(fold);
   }
   // While a Mood's list is on its way: not the last Mood's list, and not "no list here" --
   // either reads as this Mood's, and the second as if there were nothing to do.
@@ -3177,6 +3209,8 @@
     document.getElementById('todoNote').textContent = note;
     document.getElementById('todoList').innerHTML = '';
     document.getElementById('todoFilter').innerHTML = '';
+    document.getElementById('todoBrief').hidden = true;
+    delete document.getElementById('todoOwn').dataset.n;
     const fold = document.getElementById('todoDone');
     delete fold.dataset.n;
     fold.querySelector('summary').textContent = 'Done';
@@ -3185,19 +3219,23 @@
   function renderTodo(t) {
     todoShown = t;
     if (t.types) todoTypes = t.types;
-    const open = t.items.filter(i => !i.done), done = t.items.filter(i => i.done);
+    // What waits on people: the tab's number (the emergents' own jobs aren't in it).
+    const open = t.items.filter(i => !i.done && !i.own), done = t.items.filter(i => i.done);
     // No list yet: its tab is there to start one, for whoever can write here. The pane stays for its other leaf.
     const noList = !t.exists && !viewer, was = todoEl.classList.contains('nolist');
     todoEl.hidden = false;
     todoEl.classList.toggle('nolist', noList);
     if (noList || was) showLeaf(leafOf(current));  // with no list, at a glance; with one again, this Mood's leaf
     todoEl.querySelector('#todoTab .n').textContent = open.length || '';
-    todoEl.querySelector('#todoTab').setAttribute('aria-label', `To do: ${open.length} open`);
+    todoEl.querySelector('#todoTab').setAttribute('aria-label', `To do: ${open.length} for people`);
     document.getElementById('todoEdit').href = t.edit;
     document.getElementById('todoPage').href = t.exists ? t.page : t.edit;  // its page, in one click (Justin, 29 Oct)
     document.getElementById('todoNote').textContent = t.error ? `The list couldn't be read: ${t.error}.`
       : !t.exists ? 'No list here yet: "edit" starts one on PickiPedia, as YAML between <todo> tags ("- task: ...").'
-      : !t.items.length ? 'Nothing to do.' : '';
+      : !t.items.length ? 'Nothing to do.' : !open.length ? 'Nothing here waits on a person.' : '';
+    const brief = document.getElementById('todoBrief');
+    brief.hidden = !t.brief;
+    brief.innerHTML = t.brief ? todoBrief(t.brief) : '';
     drawTodoList();
     const fold = document.getElementById('todoDone');
     if (done.length) fold.dataset.n = done.length; else delete fold.dataset.n;

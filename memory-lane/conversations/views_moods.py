@@ -485,6 +485,8 @@ def api_mood_turns(request, slug):
         'now': timezone.now().isoformat(),
         # Changes when a to-do list may have (a merge GitHub told of, a wiki edit): ask for it again.
         'todo_stamp': clock('todo', todo_stamp),
+        # Whether its to-do list has moved on from its summary: the runner says so in a wake (services/todo.py).
+        'todo_brief': clock('todo brief', todo_brief, mood.slug),
         # Prose only: the poller reads an agent turn here as an answer, so a
         # tool call must never appear in this list.
         'turns': turns_out,
@@ -523,6 +525,11 @@ def api_mood_turns(request, slug):
 
 
 PAGE = 400
+
+
+def todo_brief(slug):
+    from .services import todo
+    return todo.brief_behind(slug)
 
 
 def todo_stamp():
