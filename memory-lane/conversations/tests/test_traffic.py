@@ -152,6 +152,57 @@ class TrafficServiceTest(TestCase):
                 self.assertEqual(people(), 55)       # older than that: never shown
 
 
+SCENES = {'query': {'results': {
+    'St. Pete': {'printouts': {'Has latitude': [27.76], 'Has longitude': [-82.64]}},
+    'Nashville': {'printouts': {'Has latitude': [36.17], 'Has longitude': [-86.79]}}}}}
+
+
+def towns():
+    """A rollup from a box that counts visits by town."""
+    body = rollup()
+    rows = [{'what': 'Raleigh, North Carolina', 'n': 40, 'lat': 35.8, 'lon': -78.6},
+            {'what': 'Tampa, Florida', 'n': 90, 'lat': 27.9, 'lon': -82.5},
+            {'what': 'a data centre or a VPN', 'n': 300}]
+    for w in body['windows'].values():
+        w['places'] = rows
+    return dict(body, where={'since': '2026-12-20', 'days': 9, 'places': rows})
+
+
+class WhereTest(TestCase):
+    """Justin, #interfaces, 29 Dec 2026: "can we keep stats somewhere about where people are and thus figure out
+    what scenes are most needed?"""
+
+    def setUp(self):
+        cache.delete(traffic.KEY)
+
+    def site(self, scenes):
+        # The scenes' answer is by its path: both it and the wiki's rollup are on pickipedia.xyz.
+        http = FakeHttp({'magenta.pickipedia.xyz': FakeAnswer(rollup('magenta'))})
+        answers = {'https://pickipedia.xyz/stats/traffic.json': FakeAnswer(towns()), traffic.SCENES: scenes}
+        plain = http.get
+        http.get = lambda url, **kw: answers[url] if url in answers else plain(url, **kw)
+        return traffic.state(http=http)['sites']
+
+    def test_a_town_far_from_every_scene_wants_one_and_a_town_near_one_does_not(self):
+        magenta, wiki = self.site(FakeAnswer(SCENES))
+        self.assertEqual(wiki['where']['wanted'],
+                         [{'what': 'Raleigh, North Carolina', 'n': 40, 'scene': 'Nashville', 'miles': 458}])
+        self.assertIsNone(magenta['where'])      # a box that counts no towns says nothing of where
+
+    def test_no_scenes_read_is_not_every_town_wanting_one(self):
+        for answer in (FakeAnswer({}, 500), FakeAnswer({'query': {'results': []}})):
+            cache.delete(traffic.KEY)
+            with self.assertLogs('conversations.services.traffic', level='WARNING'):
+                wiki = self.site(answer)[1]
+            self.assertIsNone(wiki['where']['wanted'])
+            self.assertEqual(wiki['where']['days'], 9)
+
+    def test_the_page_credits_db_ip(self):
+        """Their license asks for the link on a page that shows what they say."""
+        with mock.patch.object(traffic, 'state', lambda: {'sites': [], 'windows': []}):
+            self.assertContains(self.client.get('/traffic/', {'embed': '1'}), 'href="https://db-ip.com"')
+
+
 class TrafficSectionTest(TestCase):
 
     def setUp(self):

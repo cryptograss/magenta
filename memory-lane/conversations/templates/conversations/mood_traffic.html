@@ -59,6 +59,7 @@
   .list li { display: flex; gap: 8px; justify-content: space-between; padding: 1px 0; }
   .list li a, .list li span.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .list li b { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
+  .list small { color: var(--muted); font-size: 12px; margin-left: 4px; }
   .list .none { color: var(--muted); font-size: 12.5px; }
   .site .when { color: var(--muted); font-size: 12px; margin-top: 10px; }
   .site .since { color: var(--warn); font-size: 12.5px; margin: -2px 0 10px; }
@@ -202,6 +203,12 @@
            + 'is who is making the box work. A browser is never named one at a time — its user agent beside '
            + 'what it asked for is most of a fingerprint — so it is “a person’s browser” once it has drawn a '
            + 'page, and “calls itself a browser” if it never does.',
+    where: 'Visits by people in this window, by the town their connection comes out in: looked up on the box itself '
+         + 'from a file, so no address goes anywhere, and only the town is counted. Towns within 40 miles of a bigger '
+         + 'one are counted with it, and a town with fewer than three visits is only “elsewhere in” its state or '
+         + 'country. A phone can come out a city or two away, and some robots pass for people.',
+    wanted: 'Towns more than 75 miles from every scene PickiPedia has a page for, by visits over the last 90 days, '
+          + 'with the scene nearest each now.',
   };
   const tip = (label, key) =>
     `<span class="tip word" tabindex="0" data-tip="${esc(TIPS[key])}">${esc(label)}`
@@ -218,6 +225,24 @@
         : `<span class="name" title="${esc(r.what)}">${esc(r.what)}</span>`;
       return `<li>${name}<b>${fmt(r.n)}${unit ? ' ' + unit : ''}</b></li>`;
     }).join('') + '</ol></div>';
+  }
+
+  // Where the visits come from in this window, and, over ninety days, the towns that have no scene near them.
+  function places(site, w) {
+    if (!w.places || !site.where) return '';
+    const row = (name, n, note) => `<li><span class="name" title="${esc(name)}">${esc(name)}`
+      + (note ? ` <small>${esc(note)}</small>` : '') + `</span><b>${fmt(n)}</b></li>`;
+    const wanted = site.where.wanted;
+    const days = site.where.days === 1 ? 'one day' : `${fmt(site.where.days)} days`;
+    return `<div class="list"><h3>${tip('Where they are', 'where')}</h3>`
+      + (w.places.length ? '<ol>' + w.places.slice(0, 15).map(r => row(r.what, r.n)).join('') + '</ol>'
+                         : '<p class="none">no towns counted yet</p>')
+      + `</div><div class="list"><h3>${tip('Scenes wanted', 'wanted')}</h3>`
+      + (!wanted ? '<p class="none">couldn’t read the scenes from PickiPedia</p>'
+         : wanted.length ? '<ol>' + wanted.map(r => row(r.what, r.n, `${fmt(r.miles)} mi from ${r.scene}`)).join('') + '</ol>'
+                           + `<p class="none">visits over ${days}</p>`
+                         : '<p class="none">nowhere yet</p>')
+      + '<p class="none"><a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></p></div>';
   }
 
   // How far back this box's own count reaches. Until it reaches past the window, a longer window holds the
@@ -263,6 +288,7 @@
         + since(site, w)
         + list(site.host, 'Most read', 'pages', 'page', w.pages, w.views == null ? 'asks' : 'reads', 'nothing read yet')
         + list(site.host, 'They came from', 'from', 'from', w.from, 'visits', 'nobody arrived from another site')
+        + places(site, w)
         + list(site.host, 'Links they followed here', 'followed', 'followed', w.followed, 'times', 'no links followed yet')
         + list(site.host, 'Asked for, not there', 'missing', 'page', w.missing, 'asks', 'nothing missing')
         + list(site.host, 'Who asked', 'clients', null, w.clients, 'asks', 'nobody yet');
