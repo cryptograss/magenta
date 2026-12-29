@@ -754,6 +754,10 @@
      fold (Justin, 25 Dec): on a computer, the emergents' settings on a line, or that and all the rest; on a phone,
      a handle, or all of it. */
   .mood-head { max-width: 760px; margin: 0 auto; padding: 3px 12px; box-sizing: border-box; border-bottom: 1px solid var(--line); }
+  /* Open, it's a drawer over the talk, not more of the page: its own ground, an edge and a shadow under it
+     (Justin, #interfaces, 29 Dec 2026: "hard to visually grok when expanded"). */
+  .mood-head.open { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); border-bottom: 2px solid var(--accent);
+                    box-shadow: 0 5px 12px -4px rgba(0,0,0,.28); }
   .mood-head .mbar { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--muted); cursor: pointer; }
   .mood-head .mtoggle { font: inherit; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; width: 1em; flex: none; }
   .mood-head .macts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; font-size: 12.5px; }
