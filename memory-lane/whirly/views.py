@@ -116,6 +116,7 @@ def _board_page(request, tour_error='', typed=None):
         days = [d for s in t.shows.all() if s.status not in tours.FELL_THROUGH for d in s.days()]
         listed.append((t, len(t.shows.all()), tours.say(min(days), max(days)) if days else ''))
     shows = Show.objects.select_related('venue', 'scene', 'contact', 'tour').order_by('date', 'created_at')
+    shows = mail.mark_new(shows)
     columns = [(status, label, [s for s in shows if s.status == status])
                for status, label in Show.STATUSES if status in OPEN]
     closed = [s for s in shows if s.status in CLOSED]
@@ -251,6 +252,8 @@ def _show_page(request, show, error=''):
         'notes': show.whirly_notes.order_by(Coalesce('happened_at', 'created_at').desc(), '-id'),
         'pitches': show.pitches.select_related('contact', 'epk'),
         'texts': show.texts.select_related('contact')[:30],
+        'mail': Mail.objects.about(show).select_related('contact')[:40],
+        'write_to': Contact.objects.filter(pk__in=show.people_ids()).exclude(email=''),
         'contacts': Contact.listed(),
         'epks': EPK.objects.all(),
         'kinds': [k for k in Note.KINDS if k[0] != Note.STATUS],
@@ -259,6 +262,21 @@ def _show_page(request, show, error=''):
         'can_write_page': showpage.enabled(),
         'reader': request.whirly_reader,
     }, status=400 if error else 200)
+
+
+@require_GET
+@private
+def venue(request, pk):
+    """A venue as Whirly knows it: its people, its shows, and what's been said with them. What it is, its page says."""
+    place = get_object_or_404(Venue.objects.select_related('scene'), pk=pk)
+    people = place.contacts.prefetch_related('tags')
+    return render(request, 'whirly/venue.html', {
+        'here': 'board', 'venue': place, 'people': people,
+        'shows': mail.mark_new(place.shows.select_related('scene', 'contact').order_by('-date', '-created_at')),
+        'mail': Mail.objects.with_venue(place).select_related('contact')[:60],
+        'texts': Text.objects.filter(Q(show__venue=place) | Q(show=None, contact__in=people)).select_related('contact')[:20],
+        'reader': request.whirly_reader,
+    })
 
 
 CONTACT_FIELDS = {'name': 200, 'email': 254, 'phone': 50, 'website': 200}
@@ -577,7 +595,7 @@ def _day_rows(first, last, today):
 
     by_day = {d: [] for d in days}
     undated = []
-    for show in Show.objects.select_related('venue', 'scene').exclude(status__in=[Show.DECLINED, Show.CANCELLED]):
+    for show in mail.mark_new(Show.objects.select_related('venue', 'scene').exclude(status__in=[Show.DECLINED, Show.CANCELLED])):
         on = show.days()
         if not on:
             if show.status in OPEN:
@@ -994,9 +1012,23 @@ def _send_from(request, answering=None):
         return None, (f'Those files are over {mail.MAX_FILES_BYTES // 2**20} MB together, more than many mailboxes take. '
                       f'Send a link to the big ones instead.{again}')
     try:
-        return mail.send(sender, to, subject, text, request.whirly_reader, answering=answering, attached=attached), ''
+        return mail.send(sender, to, subject, text, request.whirly_reader, answering=answering, attached=attached,
+                         show=_picked(Show, request.POST.get('show'))), ''
     except jmap.JMAPError as e:
         return None, f"Fastmail didn't send it: {e}.{again}"
+
+
+def _picked(model, pk):
+    return model.objects.filter(pk=pk).first() if (pk or '').isdecimal() else None
+
+
+def _junk_or_not(items, is_junk, by):
+    """Call emails junk, or not; returns what went wrong, in words."""
+    try:
+        error = mail.junk(items, by) if is_junk else mail.not_junk(items)
+    except jmap.JMAPError as e:
+        error = str(e)
+    return f"Fastmail wouldn't move all of that: {error}. Try again." if error else ''
 
 
 def _folder_from(request):
@@ -1031,6 +1063,11 @@ def _sort_mail(request):
             return None, 'Tick an email first.'
         if do in ('delete', 'back'):
             return request.get_full_path(), _trash_or_back(items, do == 'back', request.whirly_reader)
+        if do in ('junk', 'not-junk'):
+            return request.get_full_path(), _junk_or_not(items, do == 'junk', request.whirly_reader)
+        if do in ('star', 'unstar'):
+            items.update(priority=do == 'star')
+            return request.get_full_path(), ''
         folder, error = _folder_from(request)
         if not error:
             items.update(folder=folder)
@@ -1057,8 +1094,9 @@ def _sort_mail(request):
 
 @private
 def mailbox(request):
-    """Whirly's mail, newest first: the inbox (what's come in and isn't in a folder), a folder, what we sent, one
-    address of ours, everything, or the trash; and a new email."""
+    """Whirly's mail, newest first: the inbox (what's come in and isn't in a folder, a newsletter or junk; what comes
+    first on top until it's read), a folder, what we sent, one address of ours, everything, newsletters, junk, or the
+    trash; and a new email."""
     error, wrong, sent = '', '', None
     if request.method == 'POST' and request.POST.get('form') in ('ticked', 'folder_add', 'folder_edit'):
         onward, wrong = _sort_mail(request)
@@ -1075,6 +1113,13 @@ def mailbox(request):
     if request.GET.get('trash'):
         view = 'trash'
         items = Mail.objects.exclude(trashed_at=None).select_related('contact', 'show', 'folder').order_by('-trashed_at')
+    elif request.GET.get('junk'):
+        view = 'junk'
+        items = Mail.objects.filter(trashed_at=None).exclude(junked_at=None).select_related('contact', 'show', 'folder')
+    elif request.GET.get('news'):
+        view, items = 'news', Mail.objects.newsletters().filter(folder=None).select_related('contact', 'show', 'folder')
+    elif request.GET.get('first'):
+        view, items = 'first', Mail.objects.first_class().select_related('contact', 'show', 'folder')
     elif folder:
         view, items = 'folder', items.filter(folder=folder)
     elif which:
@@ -1084,16 +1129,26 @@ def mailbox(request):
     elif request.GET.get('all'):
         view = 'all'
     else:
-        view, items = 'inbox', items.filter(direction=Mail.IN, folder=None)
+        view, items = 'inbox', Mail.objects.came().filter(folder=None).select_related('contact', 'show', 'folder')
+    groups = [('', items[:300])]
+    if view == 'inbox':
+        # On top until it's read, or for as long as it's starred by hand; then it takes its place by date.
+        on_top = items.first_class().filter(Q(seen=False) | Q(priority=True))[:100]
+        if on_top:
+            groups = [('⭐ Priority', on_top), ('The rest', items.exclude(pk__in=[m.pk for m in on_top])[:300])]
+    junk = Mail.objects.filter(trashed_at=None).exclude(junked_at=None)
     state = MailState.objects.filter(name='email').first()
     return render(request, 'whirly/mail.html', {
-        'here': 'mail', 'items': items[:300], 'which': which, 'view': view, 'folder': folder,
-        'folders': MailFolder.objects.annotate(n=Count('mail', filter=Q(mail__trashed_at=None)),
-                                               fresh=Count('mail', filter=Q(mail__trashed_at=None, mail__seen=False))),
-        'inbox': here.filter(direction=Mail.IN, folder=None).count(),
+        'here': 'mail', 'groups': groups, 'items': [m for _, g in groups for m in g], 'which': which, 'view': view, 'folder': folder,
+        'folders': MailFolder.objects.annotate(n=Count('mail', filter=Q(mail__trashed_at=None, mail__junked_at=None)),
+                                               fresh=Count('mail', filter=Q(mail__trashed_at=None, mail__junked_at=None, mail__seen=False))),
+        'inbox': Mail.objects.came().filter(folder=None).count(),
+        'news': Mail.objects.newsletters().filter(folder=None).count(),
+        'junked': junk.count(), 'junk_known': junk.filter(junked_by='', seen=False).exclude(contact=None).count(),
+        'for_show': _picked(Show, request.POST.get('show') or request.GET.get('show')),
         'trashed': Mail.objects.exclude(trashed_at=None).count(),
         'addresses': here.exclude(ours='').values('ours').annotate(n=Count('id')).order_by('ours'),
-        'on': mail.on(), 'state': state, 'senders': mail.senders(), 'error': error, 'wrong': wrong,
+        'on': mail.on(), 'junk_days': mail.JUNK_DAYS, 'state': state, 'senders': mail.senders(), 'error': error, 'wrong': wrong,
         'form': request.POST if error else {'sender': 'booking@justinholmes.com', 'to': request.GET.get('write', '')},
         'contacts': Contact.listed().exclude(email=''),
     }, status=400 if error or wrong else 200)
@@ -1111,7 +1166,9 @@ def mail_item(request, pk):
                 return redirect('whirly:mail_item', pk=sent.pk)
         elif form == 'file':
             item.contact = Contact.objects.filter(pk=request.POST.get('contact') or None).first()
-            item.show = Show.objects.filter(pk=request.POST.get('show') or None).first()
+            was, item.show = item.show, Show.objects.filter(pk=request.POST.get('show') or None).first()
+            if item.thread_id and was != item.show:            # the whole thread goes with it, and what comes in it later
+                Mail.objects.filter(thread_id=item.thread_id, show=was).update(show=item.show)
             fields = ['contact', 'show']
             if request.POST.get('folder') or request.POST.get('new_folder'):
                 folder, error = _folder_from(request)
@@ -1127,6 +1184,14 @@ def mail_item(request, pk):
                 return redirect('whirly:mail_item', pk=item.pk)
             if not error:                                       # on to the list it was in
                 return redirect(reverse('whirly:mail') + (f'?folder={item.folder_id}' if item.folder_id else ''))
+        elif form in ('junk', 'not-junk'):
+            error = _junk_or_not([item], form == 'junk', request.whirly_reader)
+            if not error:
+                return redirect('whirly:mail') if form == 'junk' else redirect('whirly:mail_item', pk=item.pk)
+        elif form in ('star', 'unstar'):
+            item.priority = form == 'star'
+            item.save(update_fields=['priority'])
+            return redirect('whirly:mail_item', pk=item.pk)
         elif form == 'unseen':
             item.seen = False
             item.save(update_fields=['seen'])
@@ -1380,6 +1445,7 @@ def front(request):
     counts = {status: 0 for status in OPEN}
     for status in shows.filter(status__in=OPEN).values_list('status', flat=True):
         counts[status] += 1
+    mail.mark_new(coming)
     letters = Mail.objects.here().select_related('contact')
     waiting = [i for i in Intake.objects.all()[:40] if i.state == Intake.ASKED or i.open_proposals][:8]
     return render(request, 'whirly/front.html', {
@@ -1391,8 +1457,8 @@ def front(request):
         'texts_on': texts.on(), 'text_talks': texts.conversations(5),
         'unseen_texts': Text.objects.filter(direction=Text.IN, seen=False).count(),
         'mail_on': mail.on(),
-        'mail_in': letters.filter(direction=Mail.IN)[:6], 'mail_out': letters.filter(direction=Mail.OUT)[:4],
-        'unseen': Mail.objects.here().filter(direction=Mail.IN, seen=False).count(),
+        'mail_in': Mail.objects.came().select_related('contact')[:6], 'mail_out': letters.filter(direction=Mail.OUT)[:4],
+        'unseen': Mail.objects.came().filter(seen=False).count(),
         'waiting': waiting,
         'pitched_media': MediaItem.objects.filter(status=MediaItem.PITCHED).count(),
         'reader': request.whirly_reader, 'in_app': app.here(request), 'app_url': app.address(),

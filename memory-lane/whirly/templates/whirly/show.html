@@ -8,6 +8,7 @@
   .note .meta { font-size: 12px; color: var(--muted); }
   .note .body { white-space: pre-wrap; }
   .note.status .body { color: var(--muted); font-style: italic; }
+  .note.new .meta a { font-weight: 700; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 {% endblock %}
 {% block main %}
@@ -18,6 +19,7 @@
   {% if show.scene %}{{ show.scene.name }}{% if show.scene.wiki_title %} (<a href="https://pickipedia.xyz/wiki/{{ show.scene.wiki_title|urlencode }}">PickiPedia</a>){% endif %}{% endif %}
   {% if show.venue.where %} · {{ show.venue.where }}{% endif %}
   {% if show.venue.wiki_title %} · <a href="{{ show.venue.wiki_url }}">the venue on PickiPedia</a>{% elif show.venue %} · no PickiPedia page for the venue yet: <a href="{{ show.venue.new_page_url }}">make one</a>{% endif %}
+  {% if show.venue %} · <a href="{% url 'whirly:venue' show.venue_id %}">its people, shows and mail</a>{% endif %}
   · {% if show.date %}{{ show.date|date:"l j F Y" }}{% elif show.maybe_text %}maybe {{ show.maybe_text }}{% elif show.date_note %}{{ show.date_note }}{% else %}no date yet{% endif %}
   {% if show.tour %} · on the tour <a href="{% url 'whirly:tour' show.tour_id %}">{{ show.tour.name }}</a>{% endif %}
   {% if show.wiki_show_title %} · <a href="https://pickipedia.xyz/wiki/{{ show.wiki_show_title|urlencode }}">its Show page</a>{% endif %}
@@ -46,6 +48,10 @@
 
 <div class="grid" style="margin-top:16px">
   <section>
+    {% if mail or write_to %}<h2 id="mail" style="margin-top:0">Mail</h2>
+    <p class="muted" style="font-size:12px; margin:0 0 4px">With its contact, whoever it was pitched to, and the venue's people. File an email under one show, and it leaves the others.</p>
+    {% include "whirly/_mail_list.html" %}
+    {% if write_to %}<p class="muted" style="font-size:13px">Write to {% for c in write_to %}{% if not forloop.first %}, {% endif %}<a href="{% url 'whirly:mail' %}?write={{ c.email|urlencode }}&show={{ show.pk }}">{{ c.name }}</a>{% endfor %}</p>{% endif %}{% endif %}
     <h2>What was said</h2>
     <form class="box" method="post">
       {% csrf_token %}<input type="hidden" name="form" value="note">

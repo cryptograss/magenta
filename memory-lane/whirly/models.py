@@ -14,7 +14,7 @@ The design is on PickiPedia, at Cryptograss/Whirly (contemplation). In short:
 """
 
 import re
-from datetime import date
+from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import quote
 
 from django.conf import settings
@@ -323,6 +323,7 @@ class Show(models.Model):
         (DECLINED, 'Declined'),
         (CANCELLED, 'Cancelled'),
     ]
+    LIVE = [WANTED, PITCHED, HELD, CONFIRMED]         # still ahead of us
     # Where a show goes next, in the usual run of things. Any status can still be set by hand.
     ONWARD = {
         WANTED: [PITCHED, CANCELLED],
@@ -398,6 +399,23 @@ class Show(models.Model):
             except (TypeError, ValueError):
                 pass
         return sorted(out)
+
+    def people_ids(self):
+        """Whose mail is about this show: who we're booking it with, whom it was pitched to, and the venue's people."""
+        ids = set(self.pitches.exclude(contact=None).values_list('contact', flat=True))
+        if self.contact_id:
+            ids.add(self.contact_id)
+        if self.venue_id:
+            ids.update(self.venue.contacts.values_list('pk', flat=True))
+        return ids
+
+    def over_since(self):
+        """When it was played, declined or cancelled, as near as we know."""
+        last = self.whirly_notes.filter(kind=Note.STATUS).order_by('-created_at').values_list('created_at', flat=True).first()
+        ends = [last or self.updated_at]
+        if self.date:
+            ends.append(datetime.combine(self.date, time(12), tzinfo=timezone.utc))
+        return max(ends)
 
     @property
     def is_sketch(self):
@@ -811,9 +829,38 @@ class MailFolder(models.Model):
 
 
 class MailQuerySet(models.QuerySet):
+    # What comes first (Justin, #interfaces.whirly, 29 Dec 2026: "some kind of spam protection / priority mail marking"):
+    # what someone starred; and, unless someone took the star off, mail from a contact (their newsletters aside), an
+    # answer to something we sent, and whatever is filed under a show. Mail.why says which, by the same rule.
+    FIRST = models.Q(priority=True) | models.Q(priority=None) & (
+        models.Q(contact__isnull=False, bulk=False) | models.Q(answers=True) | models.Q(show__isnull=False))
+
     def here(self):
-        """What hasn't been deleted."""
-        return self.filter(trashed_at=None)
+        """What hasn't been deleted, and isn't junk."""
+        return self.filter(trashed_at=None, junked_at=None)
+
+    def came(self):
+        """What came in, newsletters and the like left out."""
+        return self.here().filter(direction=Mail.IN).filter(self.FIRST | models.Q(bulk=False))
+
+    def first_class(self):
+        return self.here().filter(self.FIRST, direction=Mail.IN)
+
+    def newsletters(self):
+        return self.here().filter(direction=Mail.IN, bulk=True).exclude(pk__in=self.model.objects.first_class().values('pk'))
+
+    def about(self, show):
+        """The mail that belongs on a show's page: what's filed under it, and what its people wrote, or we wrote them,
+        that isn't filed under another. A show that's over takes no more of theirs after a month."""
+        theirs = models.Q(show=None, contact__in=show.people_ids())
+        if show.status not in Show.LIVE:
+            theirs &= models.Q(received_at__lte=show.over_since() + timedelta(30))
+        return self.here().filter(models.Q(show=show) | theirs)
+
+    def with_venue(self, venue):
+        """The same for a venue: its shows' mail, and its people's that isn't filed under a show somewhere else."""
+        return self.here().filter(models.Q(show__venue=venue)
+                                  | models.Q(show=None, contact__in=venue.contacts.values('pk')))
 
 
 class Mail(models.Model):
@@ -850,6 +897,13 @@ class Mail(models.Model):
     trashed_at = models.DateTimeField(null=True, blank=True, db_index=True,
                                       help_text="When it was deleted: it's in the trash, here and at Fastmail.")
     trashed_by = models.CharField(max_length=100, blank=True)
+    junked_at = models.DateTimeField(null=True, blank=True, db_index=True, help_text="When it was put in junk, here and at Fastmail.")
+    junked_by = models.CharField(max_length=100, blank=True,
+                                 help_text="Who called it junk; blank: Fastmail's own filter. A person's word holds for whatever "
+                                           "else comes from that address.")
+    bulk = models.BooleanField(default=False, help_text='Sent to a list: a newsletter, an announcement (mail.is_bulk).')
+    answers = models.BooleanField(default=False, help_text='In a thread we had written in when it came.')
+    priority = models.BooleanField(null=True, blank=True, help_text="Starred by hand, or the star taken off; blank: by the rule.")
     seen = models.BooleanField(default=False)
     sent_by = models.CharField(max_length=100, blank=True, help_text='Who sent it from Whirly, if Whirly did.')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -867,6 +921,19 @@ class Mail(models.Model):
     def files(self):
         """The attachments, as {name, type, size}; one kept when only names were has no type or size."""
         return [a if isinstance(a, dict) else {'name': a, 'type': '', 'size': None} for a in self.attachments]
+
+    @property
+    def why(self):
+        """Why it comes first, in a few words; '' if it doesn't. The same rule as MailQuerySet.FIRST."""
+        if self.direction != self.IN or self.priority is False:
+            return ''
+        if self.priority:
+            return 'starred by one of us'
+        if self.show_id:
+            return 'filed under a show'
+        if self.answers:
+            return 'an answer to us'
+        return 'from a contact' if self.contact_id and not self.bulk else ''
 
     @property
     def answer_to(self):

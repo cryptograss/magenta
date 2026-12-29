@@ -24,6 +24,7 @@ urlpatterns = [
     path('cell/', views.cell, name='cell'),
     path('shows/new/', views.show_add, name='show_add'),
     path('shows/<int:pk>/', views.show, name='show'),
+    path('venues/<int:pk>/', views.venue, name='venue'),
     path('contacts/', views.contacts, name='contacts'),
     path('contacts/<int:pk>/', views.contact, name='contact'),
     path('media/', views.media, name='media'),

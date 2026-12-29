@@ -80,7 +80,9 @@ class Fastmail:
             elif name == 'Email/get':
                 out.append([name, {'list': [self.emails[i] for i in args['ids'] if i in self.emails]}, tag])
             elif name == 'Email/query':
-                out.append([name, {'ids': list(self.emails)[::-1][:args['limit']], 'queryState': 'q'}, tag])
+                box = args.get('filter', {}).get('inMailbox')
+                ids = [i for i, e in self.emails.items() if not box or box in e['mailboxIds']]
+                out.append([name, {'ids': ids[::-1][:args['limit']], 'queryState': 'q'}, tag])
             elif name == 'Email/changes':
                 if self.refuse_changes:
                     out.append(['error', {'type': 'cannotCalculateChanges'}, tag])
@@ -108,7 +110,7 @@ class Fastmail:
         return mock.Mock(status_code=200, json=lambda: {'methodResponses': out})
 
 
-class MailTest(TestCase):
+class MailCase(TestCase):
     databases = DATABASES
 
     def setUp(self):
@@ -125,19 +127,21 @@ class MailTest(TestCase):
     def fastmail(self, fm):
         return mock.patch.multiple('whirly.jmap.requests', get=fm.get, post=fm.post)
 
+
+class MailTest(MailCase):
     def test_first_read_keeps_the_newest_and_files_by_sender(self):
         fm = Fastmail([email('e1'), email('e2', box='b-junk', subject='Win a prize'),
                        email('e3', box='b-sent', sender='booking@justinholmes.com', to='buyer@galax.example',
                              subject='Re: Avails?')])
         with self.fastmail(fm):
-            self.assertEqual(mail.read(), 2)
+            self.assertEqual(mail.read(), 3)
         got = Mail.objects.get(jmap_id='e1')
         self.assertEqual((got.direction, got.ours, got.sender_email, got.contact), ('in', 'galax@booking.justinholmes.com',
                                                                                     'buyer@galax.example', self.sam))
         self.assertEqual((got.text, got.attachments, got.message_id), ('Do you have Aug 8?', [{'name': 'rider.pdf', 'type': 'application/pdf', 'size': 2048}], 'e1@galax.example'))
         sent = Mail.objects.get(jmap_id='e3')
         self.assertEqual((sent.direction, sent.ours, sent.contact, sent.seen), ('out', 'booking@justinholmes.com', self.sam, True))
-        self.assertFalse(Mail.objects.filter(jmap_id='e2').exists())            # junk stays out
+        self.assertEqual({m.jmap_id for m in Mail.objects.here()}, {'e1', 'e3'})        # junk is kept apart
         self.assertEqual(MailState.objects.get(name='email').value, 's1')
 
     def test_then_only_what_changed(self):

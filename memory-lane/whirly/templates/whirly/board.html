@@ -52,7 +52,7 @@
     <h2><span class="pill {{ status }}">{{ label }}</span><span class="n">{{ shows|length }}</span></h2>
     {% for s in shows %}
     <a class="card" href="{% url 'whirly:show' s.pk %}">
-      <div class="where">{% if s.venue %}{{ s.venue.name }}{% else %}{{ s.scene.name }}{% endif %}{% if s.show_type %} <span class="muted">· {{ s.get_show_type_display|lower }}</span>{% endif %}</div>
+      <div class="where">{% if s.venue %}{{ s.venue.name }}{% else %}{{ s.scene.name }}{% endif %}{% if s.show_type %} <span class="muted">· {{ s.get_show_type_display|lower }}</span>{% endif %}{% if s.new_mail %}<span class="new-mail" title="{{ s.new_mail }} new email{{ s.new_mail|pluralize }} from its people">✉ {{ s.new_mail }}</span>{% endif %}</div>
       <div class="meta">
         {% if s.venue and s.scene %}{{ s.scene.name }} · {% elif s.venue.where %}{{ s.venue.where }} · {% endif %}
         {% if s.date %}{{ s.date|date:"D j M Y" }}{% elif s.maybe_dates %}maybe {{ s.maybe_text }}{% elif s.date_note %}{{ s.date_note }}{% else %}no date yet{% endif %}

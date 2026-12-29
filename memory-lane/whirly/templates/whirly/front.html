@@ -82,7 +82,7 @@
     <h2>Our next shows <a class="more" href="{% url 'whirly:board' %}">all of them →</a></h2>
     <div class="box next">
       {% for s in coming %}<div class="item"><a class="place" href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a>
-        <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span>{% if s.show_type %} <span class="pill">{{ s.get_show_type_display|lower }}</span>{% endif %}
+        <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span>{% if s.show_type %} <span class="pill">{{ s.get_show_type_display|lower }}</span>{% endif %}{% if s.new_mail %}<a class="new-mail" href="{% url 'whirly:show' s.pk %}#mail" title="{{ s.new_mail }} new email{{ s.new_mail|pluralize }} from its people">✉ {{ s.new_mail }}</a>{% endif %}
         <br><span class="gist">{{ s.date|date:"l j F Y" }}{% if s.show_time %}, {{ s.show_time|time:"g:i A" }}{% endif %}{% if s.venue.where %} · {{ s.venue.where }}{% endif %}{% if s.merch %} · {{ s.merch|join:", " }}{% endif %}</span></div>
       {% empty %}<p class="muted" style="margin:4px 0">Nothing confirmed or held with a date yet.</p>{% endfor %}
     </div>
@@ -95,7 +95,7 @@
   <section>
     <h2>Mail in{% if unseen %} <span class="pill confirmed">{{ unseen }} new</span>{% endif %} <a class="more" href="{% url 'whirly:mail' %}">all mail →</a></h2>
     <div class="box">
-      {% for m in mail_in %}<div class="item{% if not m.seen %} new{% endif %}"><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)"|truncatechars:60 }}</a>
+      {% for m in mail_in %}<div class="item{% if not m.seen %} new{% endif %}">{% if m.why %}<span title="Priority: {{ m.why }}">⭐</span> {% endif %}<a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)"|truncatechars:60 }}</a>
         <span class="when">· {{ m.received_at|date:"j M, H:i" }}</span><br>
         <span class="gist">{% if m.contact %}{{ m.contact.name }}{% else %}{{ m.sender|truncatechars:44 }}{% endif %} → {{ m.ours }}</span></div>
       {% empty %}<p class="muted" style="margin:4px 0">{% if mail_on %}Nothing has come in yet.{% else %}Mail is off here: no Fastmail token.{% endif %}</p>{% endfor %}

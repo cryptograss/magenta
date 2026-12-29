@@ -7,6 +7,8 @@ from django.dispatch import receiver
 
 from conversations.models import Message
 
+from .models import Contact
+
 logger = logging.getLogger(__name__)
 
 
@@ -20,3 +22,11 @@ def intake_answered(sender, instance, created, **kwargs):
         intake.from_message(instance)
     except Exception:  # noqa: BLE001
         logger.exception('a whirly answer in %s could not be read', instance.id)
+
+
+@receiver(post_save, sender=Contact)
+def contact_saved(sender, instance, raw=False, **kwargs):
+    """Mail already here from someone who is now a contact is theirs, and so on their shows' pages (mail.claim)."""
+    if not raw:
+        from . import mail
+        mail.claim(instance)

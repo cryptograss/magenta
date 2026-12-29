@@ -100,10 +100,10 @@ class Client:
         (got,) = self.call(('Email/get', {'ids': [], 'properties': ['id']}))
         return got['state']
 
-    def latest(self, limit):
-        """The ids of the newest `limit` emails, newest first."""
-        (got,) = self.call(('Email/query', {'sort': [{'property': 'receivedAt', 'isAscending': False}],
-                                            'limit': limit}))
+    def latest(self, limit, box=None):
+        """The ids of the newest `limit` emails (in the mailbox of that id, if one is given), newest first."""
+        (got,) = self.call(('Email/query', {**({'filter': {'inMailbox': box}} if box else {}),
+                                            'sort': [{'property': 'receivedAt', 'isAscending': False}], 'limit': limit}))
         return got.get('ids', [])
 
     def changes(self, since):
@@ -117,9 +117,11 @@ class Client:
                 break
         return created, state
 
+    # What a mailing list says of itself (RFC 2369, RFC 2919), in the forms RFC 8621 4.1.2 allows each.
+    BULK_HEADERS = ['header:List-Unsubscribe:asURLs', 'header:List-Id:asText', 'header:Precedence:asText']
     PROPERTIES = ['id', 'blobId', 'threadId', 'mailboxIds', 'keywords', 'receivedAt', 'sentAt', 'messageId',
                   'inReplyTo', 'references', 'from', 'to', 'cc', 'replyTo', 'subject', 'textBody', 'bodyValues',
-                  'attachments']
+                  'attachments', *BULK_HEADERS]
 
     def emails(self, ids):
         """The emails, as JMAP gives them, with their text parts' words in bodyValues."""
@@ -132,15 +134,16 @@ class Client:
 
     # --- moving ---
 
-    def move(self, ids, role):
-        """Put emails in the mailbox with this role, and in no other. Returns {id: error type} for those it couldn't
+    def move(self, ids, role, keywords=None):
+        """Put emails in the mailbox with this role, and in no other; and set or clear `keywords` ({'$junk': True}). Returns {id: error type} for those it couldn't
         move; 'notFound' is one the mailbox hasn't got any more."""
         box = self.mailboxes().get(role)
         if not box:
             raise JMAPError('mailboxes', f'no {role} mailbox')
         failed = {}
+        patch = {'mailboxIds': {box: True}, **{f'keywords/{k}': True if on else None for k, on in (keywords or {}).items()}}
         for start in range(0, len(ids), 200):
-            (got,) = self.call(('Email/set', {'update': {i: {'mailboxIds': {box: True}} for i in ids[start:start + 200]}}))
+            (got,) = self.call(('Email/set', {'update': {i: patch for i in ids[start:start + 200]}}))
             failed.update({i: why.get('type', 'error') for i, why in (got.get('notUpdated') or {}).items()})
         return failed
 
