@@ -6,19 +6,22 @@ For the people this magenta knows: someone on its names list, or signed in with 
 
 import json
 import re
+import time
 from functools import wraps
-from pathlib import Path
 
 from django.core import signing
-from django.http import Http404, HttpResponse, JsonResponse
+from django.core.cache import cache
+from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from conversations.services import delivery_kid, mood_auth, page_words, wiki_auth
+from conversations.models import ThinkingEntity
+from conversations.services import delivery_kid, mood_auth, page_words, settings as knobs, wiki_auth
 from conversations.services.mood_view import pickipedia_url
 from conversations.services.wiki_upload import UploadError
+from conversations.views_admin import locked_response
 
 from . import along, links, reading, shows
 from .models import Drop
@@ -99,13 +102,8 @@ def front(request):
         'failed': [d for d in drops if d.state == Drop.FAILED],
         'done': [d for d in drops if d.state in (Drop.FILED, Drop.OUT)],
         'nights': [(s['id'], shows.said(s), ', '.join(s['people']), s['venue'], s['day']) for s in shows.shows()],
-        'command': _command(request) if laptop else '', 'states': [_look(d) for d in drops],
+        'states': [_look(d) for d in drops],
         'words_page': reading.PAGE, 'words_url': page_words.page_url(reading.PAGE)}, status=400 if error else 200)
-
-
-def _command(request):
-    key = signing.dumps({'by': request.dropper, 'wiki': request.wiki_name}, salt=KEY_SALT)
-    return f"curl -fsS {mood_auth.origin_of(request)}{reverse('dropoff:laptop')} | python3 - {key} firefox"
 
 
 @require_POST
@@ -163,13 +161,36 @@ def again(request, pk):
     return redirect('dropoff:front')
 
 
-# --- the person's own computer (laptop.py) ---
+# --- the person's own computer: `magenta.sh drop-off` (tools/mood_dropoff.py; Justin, 29 Dec 2026, on the command that
+# was here before, a script piped from curl: "I don't like that. Instead, let's build it into magenta.sh") ---
 
-@require_GET
-def laptop(request):
-    """The script itself: nothing in it is anybody's, so anyone may read it before running it."""
-    text = (Path(__file__).parent / 'laptop.py').read_text().replace('@@MAGENTA@@', mood_auth.origin_of(request))
-    return HttpResponse(text, content_type='text/x-python; charset=utf-8')
+KEYS_PER_MINUTE = 20
+
+
+@csrf_exempt  # authenticated by the SSH signature
+@require_POST
+def laptop_key(request):
+    """{"challenge", "signature"} -> {"key"}: a day's key to the signer's own drop-offs, for the calls below."""
+    minute = f'limit:dropoff-key:{int(time.time() // 60)}'
+    cache.add(minute, 0, 120)
+    if cache.incr(minute) > KEYS_PER_MINUTE:
+        return JsonResponse({'error': 'too many attempts; wait a minute'}, status=429)
+    try:
+        body = json.loads(request.body)
+        challenge, signature = str(body['challenge']), str(body['signature'])
+    except (ValueError, KeyError, TypeError):
+        return JsonResponse({'error': 'expected challenge and signature'}, status=400)
+    if not mood_auth.challenge_is_fresh(challenge):
+        return JsonResponse({'error': 'challenge expired; run it again'}, status=400)
+    message = mood_auth.signed_message(challenge, mood_auth.origin_of(request), purpose='drop-off')
+    signer = mood_auth.signer_of(message, signature)
+    if not signer or not ThinkingEntity.objects.filter(name=signer, is_biological_human=True).exists():
+        return JsonResponse({'error': 'signature not accepted'}, status=403)
+    if locked_response():
+        return locked_response()
+    if knobs.banned(signer):
+        return JsonResponse({'error': 'barred for this name; ask an admin'}, status=403)
+    return JsonResponse({'key': signing.dumps({'by': signer}, salt=KEY_SALT)})
 
 
 def by_key(view):
@@ -179,7 +200,7 @@ def by_key(view):
         try:
             who = signing.loads(request.headers.get('X-Dropoff-Key', ''), salt=KEY_SALT, max_age=KEY_LIFE)
         except signing.BadSignature:
-            return JsonResponse({'error': 'That key is no good, or a day old: copy the command from the drop-off again.'},
+            return JsonResponse({'error': 'That key is no good, or a day old: run magenta.sh drop-off again.'},
                                 status=401)
         request.dropper = who['by']
         try:

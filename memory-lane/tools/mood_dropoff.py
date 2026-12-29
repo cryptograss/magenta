@@ -4,13 +4,15 @@
 YouTube (and some others) refuse a server and answer a person's own computer, signed in as they are. So this asks
 magenta which of your links wait for that, has yt-dlp fetch each here with your browser's own sign-in, and sends the
 file to delivery-kid in pieces, picking up where it stopped. Your cookies are read by yt-dlp on this computer and go
-to the video's own site and nowhere else. The key it's given is good for a day, and only for your own drop-offs.
+to the video's own site and nowhere else.
 
-    curl -fsS MAGENTA/dropoff/laptop.py | python3 - KEY [browser]
+    magenta.sh drop-off firefox    # or chrome, safari, brave, edge, chromium, opera, vivaldi
+    magenta.sh drop-off            # signed out: no cookies read
 
-browser: firefox, chrome, safari, brave, edge, chromium, opera or vivaldi. Without one it tries signed out.
-It needs yt-dlp (or uv, which fetches it) and ffmpeg. Nothing else: only Python's own library is used here.
+Your SSH key says who you are, as in `magenta.sh login`. What magenta gives back is good for a day, and only for your
+own drop-offs. It needs yt-dlp (or uv, which fetches it), ffmpeg and OpenSSH; otherwise only Python's standard library.
 """
+import argparse
 import json
 import os
 import shutil
@@ -22,7 +24,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-MAGENTA = '@@MAGENTA@@'
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mood_login  # noqa: E402
+
+MAGENTA = mood_login.DEFAULT_BASE       # main() sets it, from --base
 PIECE = 8 * 1024 * 1024
 BROWSERS = ('firefox', 'chrome', 'safari', 'brave', 'edge', 'chromium', 'opera', 'vivaldi')
 FILMS = ('.mp4', '.webm', '.mov', '.mkv', '.avi', '.ts', '.m4v')
@@ -176,12 +181,32 @@ def one(tool, cookies, drop, key):
         return False
 
 
-def main(args):
-    if not args or args[0] in ('-h', '--help') or (len(args) > 1 and args[1].lower() not in BROWSERS):
-        print(__doc__)
-        return 2
-    key, cookies = args[0], ['--cookies-from-browser', args[1].lower()] if len(args) > 1 else []
-    tool = yt_dlp()
+def let_in(ssh_key):
+    """The day's key to this person's own drop-offs, for their SSH signature."""
+    challenge = mood_login.call(MAGENTA + '/api/auth/challenge/')['challenge']
+    try:
+        signature = mood_login.sign(mood_login.signed_message(challenge, MAGENTA, purpose='drop-off'), ssh_key)
+    except subprocess.CalledProcessError:
+        raise No('ssh-keygen could not sign with that key.')
+    return mood_login.call(MAGENTA + '/dropoff/laptop/key/', {'challenge': challenge, 'signature': signature})['key']
+
+
+def main(argv=None):
+    global MAGENTA
+    parser = argparse.ArgumentParser(prog='magenta.sh drop-off', description=__doc__.split('\n\n')[0])
+    parser.add_argument('browser', nargs='?', type=str.lower, choices=BROWSERS,
+                        help='whose sign-in yt-dlp uses (default: none, signed out)')
+    parser.add_argument('--key', default=mood_login.default_key(), help='SSH private key (default: ~/.ssh/id_ed25519, …)')
+    parser.add_argument('--base', default=os.environ.get('MEMORY_LANE_URL', mood_login.DEFAULT_BASE))
+    args = parser.parse_args(argv)
+    MAGENTA = args.base.rstrip('/')
+    if not args.key:
+        raise No('No SSH key found; pass --key.')
+    if not shutil.which('ssh-keygen'):
+        raise No('ssh-keygen not found; install OpenSSH.')
+    cookies = ['--cookies-from-browser', args.browser] if args.browser else []
+    tool = yt_dlp()                                                # before asking for a passphrase
+    key = let_in(args.key)
     if not shutil.which('ffmpeg'):
         print("No ffmpeg here, so YouTube's best picture can't be had. On a Mac: brew install ffmpeg")
     seen, came = set(), 0
@@ -198,7 +223,7 @@ def main(args):
 
 if __name__ == '__main__':
     try:
-        sys.exit(main(sys.argv[1:]))
+        sys.exit(main())
     except No as e:
         sys.exit('✗ %s' % e)
     except KeyboardInterrupt:

@@ -12,9 +12,9 @@
 
 {% if laptop %}<h2>{{ laptop|length }} need{{ laptop|length|pluralize:"s," }} your computer</h2>
 <div class="box">
-  <p style="margin-top:0">YouTube and a few others turn servers away. Run this in a terminal and your computer fetches them, signed in as you in your browser, and sends them on. Your cookies stay with you.</p>
-  <div class="cmd"><code id="command">{{ command }}</code><button type="button" class="quiet" id="copy">Copy</button></div>
-  <p class="muted small">Change <code>firefox</code> to chrome, safari or brave if that's yours. It needs yt-dlp and ffmpeg (on a Mac: <code>brew install yt-dlp ffmpeg</code>). The key in it is yours, and lasts a day. <a href="{% url 'dropoff:laptop' %}" target="_blank" rel="noopener">Read the script ↗</a></p>
+  <p style="margin-top:0">YouTube and a few others turn servers away. Run this in a terminal, in your magenta folder, and your computer fetches them, signed in as you in your browser, and sends them on. Your cookies stay with you.</p>
+  <div class="cmd"><code id="command">./magenta.sh drop-off firefox</code><button type="button" class="quiet" id="copy">Copy</button></div>
+  <p class="muted small">Change <code>firefox</code> to chrome, safari or brave if that's yours. It needs yt-dlp and ffmpeg (on a Mac: <code>brew install yt-dlp ffmpeg</code>). Your SSH key says who you are, as for <code>magenta.sh login</code>.</p>
   <form method="post" action="{% url 'dropoff:leave-ticked' %}" id="waiting">{% csrf_token %}
   <ul class="plain">{% for d in laptop %}<li><label class="tick"><input type="checkbox" name="id" value="{{ d.pk }}"></label> <a href="{{ d.url }}" target="_blank" rel="noopener">{{ d.title }}</a>{% if d.several %} <span class="muted small">a list</span>{% endif %}
     {% if "said:" in d.note %}<div class="err small">{{ d.note }}</div>{% endif %}</li>{% endfor %}</ul>

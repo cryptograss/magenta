@@ -3,7 +3,7 @@
     asked     waiting its turn: delivery-kid is given AT_ONCE links at a time
     fetching  delivery-kid is pulling it with yt-dlp (its POST /draft-content/from-url)
     laptop    the site won't hand it to a server (YouTube, mostly: "Sign in to confirm you're not a bot"): its person's
-              own computer fetches it and sends it to delivery-kid (laptop.py, the script they run)
+              own computer fetches it and sends it to delivery-kid (`magenta.sh drop-off`, tools/mood_dropoff.py)
     here      its bytes are on delivery-kid; what it is has yet to be read
     read      its card waits for its person
     filed     they've said what it is: its ReleaseDraft page is on PickiPedia. Finalizing is done there, by whoever

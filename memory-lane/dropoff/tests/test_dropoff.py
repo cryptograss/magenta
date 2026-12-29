@@ -280,8 +280,13 @@ class Laptop(Base):
         super().setUp()
         along.drop_off('https://youtu.be/jNQXAC9IVRw\nhttps://www.youtube.com/playlist?list=PLabc', 'dropper', 'Dropper')
         self.one, self.many = Drop.objects.get(several=False), Drop.objects.get(several=True)
-        command = self.client.get('/dropoff/').context['command']
-        self.key = command.split(' - ')[1].split()[0]
+        self.key = self.let_in('dropper').json()['key']
+
+    def let_in(self, signer):
+        challenge = Client().get('/api/auth/challenge/').json()['challenge']
+        with mock.patch.object(mood_auth, 'signer_of', return_value=signer) as self.signed:
+            return Client(enforce_csrf_checks=True).post('/dropoff/laptop/key/', json.dumps({'challenge': challenge, 'signature': 'sig'}),
+                                                         content_type='application/json')
 
     def ask(self, path, body=None, key=None):
         kw = {'HTTP_X_DROPOFF_KEY': key or self.key}
@@ -289,10 +294,23 @@ class Laptop(Base):
             return Client().get(f'/dropoff/laptop/{path}', **kw)
         return Client(enforce_csrf_checks=True).post(f'/dropoff/laptop/{path}', json.dumps(body), content_type='application/json', **kw)
 
-    def test_the_script_says_where_it_calls(self):
-        text = Client().get('/dropoff/laptop.py').content.decode()
-        self.assertIn("MAGENTA = 'http://testserver'", text)
-        compile(text, 'laptop.py', 'exec')
+    def test_the_page_says_the_command(self):
+        page = self.client.get('/dropoff/').content.decode()
+        self.assertIn('./magenta.sh drop-off firefox', page)
+        self.assertNotIn('curl', page)
+        self.assertEqual(Client().get('/dropoff/laptop.py').status_code, 404)
+
+    def test_who_is_let_in(self):
+        self.assertTrue(self.signed.call_args[0][0].startswith('magenta-moods drop-off\nhttp://testserver\n'))
+        ThinkingEntity.objects.create(name='robot', is_biological_human=False)
+        for signer in (None, 'robot', 'nobody'):
+            self.assertEqual(self.let_in(signer).status_code, 403)
+        with mock.patch('conversations.services.settings.banned', return_value=True):
+            self.assertEqual(self.let_in('dropper').status_code, 403)
+        stale = Client().post('/dropoff/laptop/key/', '{"challenge": "old", "signature": "sig"}', content_type='application/json')
+        self.assertEqual(stale.status_code, 400)
+        ThinkingEntity.objects.create(name='other', is_biological_human=True)
+        self.assertEqual(self.ask('waiting/', key=self.let_in('other').json()['key']).json(), {'waiting': []})   # only their own
 
     def test_a_bad_key(self):
         self.assertEqual(self.ask('waiting/', key='nope').status_code, 401)

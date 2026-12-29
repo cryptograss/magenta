@@ -80,6 +80,12 @@ SUBCOMMANDS:
   clips list            Every clip: its name, what it's for and its link,
                         from the Magenta:Clips page on PickiPedia, which is
                         the list itself.
+  drop-off [browser]    Fetch the drop-off's links that a server isn't given
+                        (YouTube, mostly): yt-dlp gets each one here, signed in
+                        as you are in that browser (firefox, chrome, safari,
+                        brave...; none: signed out), and it's sent on to
+                        delivery-kid. Then look them over at /dropoff/. Signed
+                        with your SSH key. Runs mood_dropoff.py.
   merge <repo>:<branch> [--into B] [--yes]
                         Merge a branch without a pull request. Fetches it and
                         its target from githouse itself, shows you git log and
@@ -221,6 +227,10 @@ case "${1:-}" in
     clips)
         shift
         exec python3 "$MOOD_TOOLS/mood_clip.py" "$@"
+        ;;
+    drop-off|dropoff)
+        shift
+        exec python3 "$MOOD_TOOLS/mood_dropoff.py" "$@"
         ;;
     merge)
         shift
