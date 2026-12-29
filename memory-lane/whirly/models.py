@@ -423,7 +423,7 @@ class Show(models.Model):
         said = (self.venue_id, self.contact_id, self.date_note, self.deal, self.lodging, self.wiki_show_title, self.show_type,
                 self.sound, self.lights, self.doors_time, self.show_time, self.ticket_stubs, self.set_stones, self.notes)
         return (self.status == self.WANTED and not any(said) and not self.pitches.exists() and not self.mail.exists()
-                and not self.texts.exists() and not self.whirly_notes.exclude(kind=Note.STATUS).exists())
+                and not self.texts.exists() and not self.money.exists() and not self.whirly_notes.exclude(kind=Note.STATUS).exists())
 
     @property
     def maybe_text(self):
@@ -507,6 +507,56 @@ class Show(models.Model):
             show=self, kind=Note.STATUS, written_by=said_by,
             body=f'{before} → {status}' + (f': {note}' if note else ''),
         )
+
+
+class Money(models.Model):
+    """One thing a show or a tour brings in or costs (whirly/money.py). A range until it's known; `came_to` once it is.
+    Private, as the deal is."""
+
+    INS = [('guarantee', 'Guarantee'), ('door', 'Door or tickets'), ('merch', 'Merch'), ('tips', 'Tips'), ('in', 'Other money in')]
+    OUTS = [('travel', 'Getting there'), ('lodging', 'Lodging'), ('food', 'Food'), ('players', 'Players'),
+            ('production', 'Sound and lights'), ('commission', 'Commission'), ('out', 'Other cost')]
+    KINDS = INS + OUTS
+
+    show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.CASCADE, related_name='money')
+    tour = models.ForeignKey(Tour, null=True, blank=True, on_delete=models.CASCADE, related_name='money')
+    kind = models.CharField(max_length=20, choices=KINDS)
+    what = models.CharField(max_length=200, blank=True)
+    low = models.DecimalField(max_digits=10, decimal_places=2)
+    high = models.DecimalField(max_digits=10, decimal_places=2)
+    times = models.PositiveIntegerField(default=1, help_text='How many of it: nights, players, tanks.')
+    came_to = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text='What it really was, in all.')
+    added_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+        verbose_name_plural = 'money'
+        constraints = [models.CheckConstraint(
+            condition=models.Q(show=None, tour__isnull=False) | models.Q(show__isnull=False, tour=None),
+            name='whirly_money_show_or_tour')]
+
+    def __str__(self):
+        return f'{self.get_kind_display()}: {self.amount}'
+
+    @property
+    def comes_in(self):
+        return self.kind in dict(self.INS)
+
+    @property
+    def counted(self):
+        """(least, most) of it, in all."""
+        return (self.came_to,) * 2 if self.came_to is not None else (self.low * self.times, self.high * self.times)
+
+    @property
+    def amount(self):
+        from .money import span
+        return span(self.low, self.high) + (f' × {self.times}' if self.times > 1 else '')
+
+    @property
+    def came_to_shown(self):
+        from .money import shown
+        return shown(self.came_to) if self.came_to is not None else ''
 
 
 class Pitch(models.Model):

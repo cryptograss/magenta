@@ -33,11 +33,11 @@ from . import app
 from . import calendar as cal
 from . import eml
 from . import intake as intakes
-from . import atlas, instagram, jmap, lookup, mail, marks, pictures, prefs, showpage, telnyx, texts, tours
+from . import atlas, instagram, jmap, lookup, mail, marks, money, pictures, prefs, showpage, telnyx, texts, tours
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailFolder, MailState, MediaItem,
-                     Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Tour, Venue, instagram_handle, wiki_url)
+                     Money, Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Tour, Venue, instagram_handle, wiki_url)
 from . import reading
 from .routers import has_own
 
@@ -236,7 +236,12 @@ def show(request, pk):
                 show.venue.wiki_title = (request.POST.get('venue_wiki_title') or '').strip()[:255]
                 show.venue.save(update_fields=['wiki_title', 'updated_at'])
         else:
-            return HttpResponseBadRequest('Which form?')
+            try:
+                if not money.change(request.POST, who, show=show):
+                    return HttpResponseBadRequest('Which form?')
+            except ValueError as e:
+                return _show_page(request, show, error=_sentence(e))
+            return redirect(reverse('whirly:show', args=[show.pk]) + '#money')
         return redirect('whirly:show', pk=show.pk)
     return _show_page(request, show)
 
@@ -253,6 +258,7 @@ def _show_page(request, show, error=''):
         'pitches': show.pitches.select_related('contact', 'epk'),
         'texts': show.texts.select_related('contact')[:30],
         'mail': Mail.objects.about(show).select_related('contact')[:40],
+        'money': show.money.all(), 'sum': money.Sum(show.money.all()), 'money_ins': Money.INS, 'money_outs': Money.OUTS,
         'write_to': Contact.objects.filter(pk__in=show.people_ids()).exclude(email=''),
         'contacts': Contact.listed(),
         'epks': EPK.objects.all(),
@@ -1792,7 +1798,8 @@ def tour(request, pk):
     return render(request, 'whirly/tour.html', {
         'here': 'board', 'tour': one, 'others': others,
         'n_shows': len(shows), 'n_real': sum(1 for s in shows if not s.is_sketch),
-        **_on_the_map(one, shows), 'error': error, 'typed': typed, 'reader': request.whirly_reader,
+        **_on_the_map(one, shows), 'purse': money.of_tour(one, shows), 'money': one.money.all(),
+        'money_ins': Money.INS, 'money_outs': Money.OUTS, 'error': error, 'typed': typed, 'reader': request.whirly_reader,
     }, status=400 if error else 200)
 
 
@@ -1855,6 +1862,8 @@ def _change_shows(one, post, who):
 
 def _change_tour(one, post, who):
     """What a form on a tour's page asks for. True if the tour is gone after it."""
+    if money.change(post, who, tour=one):
+        return False
     if _change_shows(one, post, who):
         return False
     form = post.get('form')

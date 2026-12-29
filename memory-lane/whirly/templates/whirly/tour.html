@@ -56,6 +56,13 @@
   .between.apart { padding-left: 12px; text-align: center; background: var(--bg); }
   .stop .on { font-weight: 400; font-size: 12.5px; color: var(--muted); margin-left: 4px; }
   .far { color: var(--err); }
+  {% include "whirly/_money_style.css" %}
+  .purse { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .purse th { text-align: right; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px 6px; }
+  .purse th:first-child { text-align: left; }
+  .purse td { padding: 5px 6px; border-top: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+  .purse td:first-child { text-align: left; }
+  .purse tr.sum td { font-weight: 700; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
   @media (max-width: 700px) { .two { grid-template-columns: 1fr; } .between { padding-left: 12px; } .map { height: 52vh; }
     .stop form.days { flex: 1 1 100%; } }
@@ -138,6 +145,21 @@
 </div>
 {% endif %}
 
+{% if tour %}
+<h2 id="money">Money</h2>
+{% if purse.any %}<p style="margin:0 0 8px">If every show lands: <span class="left{% if purse.all.low < 0 %} short{% endif %}">{{ purse.all.left_shown }}</span> left over.
+  On what's confirmed ({{ purse.confirmed }} show{{ purse.confirmed|pluralize }}): <span class="left{% if purse.sure.low < 0 %} short{% endif %}">{{ purse.sure.left_shown }}</span>.
+  {% if purse.unpaid %}{{ purse.unpaid }} show{{ purse.unpaid|pluralize:" has,s have" }} no pay on {{ purse.unpaid|pluralize:"it,them" }} yet{% if purse.need %}: {{ purse.need }}{% if purse.unpaid > 1 %} each{% endif %} covers the worst case{% endif %}.{% endif %}</p>{% endif %}
+<div class="box" style="overflow-x:auto"><table class="purse">
+  <thead><tr><th>Show</th><th>In</th><th>Out</th><th>Left</th></tr></thead>
+  <tbody>{% for s, t, has in purse.rows %}<tr><td><a href="{% url 'whirly:show' s.pk %}#money">{{ s.place }}</a> <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span></td>
+    {% if has %}<td>{{ t.in_shown }}</td><td>{{ t.out_shown }}</td><td>{{ t.left_shown }}</td>{% else %}<td colspan="3" class="muted">nothing yet</td>{% endif %}</tr>{% endfor %}
+  <tr><td>The tour itself</td><td>{{ purse.own.in_shown }}</td><td>{{ purse.own.out_shown }}</td><td>{{ purse.own.left_shown }}</td></tr>
+  <tr class="sum"><td>All of it</td><td>{{ purse.all.in_shown }}</td><td>{{ purse.all.out_shown }}</td><td>{{ purse.all.left_shown }}</td></tr></tbody></table></div>
+<div class="box" style="margin-top:8px"><label style="margin-top:0">What belongs to the whole tour, not to one show: the van, gas, the players</label>
+  {% include "whirly/_money.html" %}</div>
+{% endif %}
+
 {% block foot %}<div class="two">
   <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="include">
     <label for="inc" style="margin-top:0">Put a show we already have on this tour</label>
@@ -150,7 +172,7 @@
       <label for="t-notes">Notes</label><textarea id="t-notes" name="notes">{{ tour.notes }}</textarea>
       <p><button type="submit" class="quiet">Save</button></p>
     </form>
-    <form method="post" onsubmit="return confirm(this.dataset.ask)" data-ask="Drop this tour? {{ n_real }} of its {{ n_shows }} shows stay on the board; the rest are only sketches, and go with it.">{% csrf_token %}<input type="hidden" name="form" value="delete">
+    <form method="post" onsubmit="return confirm(this.dataset.ask)" data-ask="Drop this tour? {{ n_real }} of its {{ n_shows }} shows stay on the board; the rest are only sketches, and go with it. The tour's own money goes too.">{% csrf_token %}<input type="hidden" name="form" value="delete">
       <button type="submit" class="quiet">Drop the tour</button></form>
   </details>
 </div>{% endblock %}

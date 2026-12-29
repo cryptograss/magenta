@@ -9,6 +9,7 @@
   .note .body { white-space: pre-wrap; }
   .note.status .body { color: var(--muted); font-style: italic; }
   .note.new .meta a { font-weight: 700; }
+  {% include "whirly/_money_style.css" %}
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 {% endblock %}
 {% block main %}
@@ -112,6 +113,9 @@
       <label for="d-notes">Notes</label><textarea id="d-notes" name="notes">{{ show.notes }}</textarea>
       <p><button type="submit">Save</button></p>
     </form>
+
+    <h2 id="money">Money{% if money %} <span class="left{% if sum.low < 0 %} short{% endif %}" style="font-size:13px">{{ sum.left_shown }} left over</span>{% endif %}</h2>
+    <div class="box">{% include "whirly/_money.html" %}</div>
 
     <h2>Pitches</h2>
     {% for p in pitches %}<div class="note"><div class="meta">{{ p.sent_on|date:"j M Y" }}</div><div>{{ p }}{% if p.notes %}: {{ p.notes }}{% endif %}</div></div>
