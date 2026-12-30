@@ -9,6 +9,7 @@ doesn't answer, when Whirly shows no towns). A contact's places are these too: a
 import logging
 import re
 import unicodedata
+from collections import Counter
 
 from django.core.cache import cache
 
@@ -105,6 +106,29 @@ def find(name, kind=None):
         return found
     near = [f for f in places().values() if _of(f, kind) and _loose(f['title']) == loose]
     return near[0] if len(near) == 1 else None
+
+
+def scene_for(city, state=''):
+    """What PickiPedia calls the scene a town is in: the scene of that name, or the one most rooms there say they are in
+    ('Tampa Bay' for St. Petersburg); else the town itself. '' for no town."""
+    city, state = ' '.join((city or '').split()), ' '.join((state or '').split())
+    if not city:
+        return ''
+
+    def same_state(facts):
+        return not state or not facts.get('state') or _key(facts['state']) == _key(state)
+    own = page(city, 'scene')
+    if own and same_state(own):
+        return own['title']
+    said = Counter(f['scene'] for f in places().values()
+                   if f.get('scene') and _key(f.get('city')) == _key(city) and same_state(f))
+    return said.most_common(1)[0][0] if said else f'{city}, {state}' if own else city
+
+
+def scene_of(name):
+    """The scene a place is in, as its page says or its page's town does; '' for one without a page."""
+    facts = find(name, PLACES)
+    return (facts.get('scene') or scene_for(facts.get('city'), facts.get('state'))) if facts else ''
 
 
 def for_forms():

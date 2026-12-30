@@ -51,7 +51,7 @@
 {% if open %}<form method="post" id="cards">{% csrf_token %}
 {# Enter in a box presses a form's first button: that's Save, as before, and not one that turns a card. #}
 <button type="submit" name="form" value="save" tabindex="-1" aria-hidden="true" style="position:absolute; left:-9999px">Save</button>
-{% if looking %}<p class="looking" id="looking"><span id="looking-says">Looking up {{ looking|join:", " }} on the web: its days, where it is, how to play it. About ten seconds.</span>
+{% if looking %}<p class="looking" id="looking"><span id="looking-says">Looking up {{ looking|join:", " }} on the web. About ten seconds.</span>
   <button type="submit" name="form" value="keep" formnovalidate class="quiet" id="keep" hidden>Fill it in</button></p>{% endif %}
 {% if errors %}<p class="err">Nothing is saved yet: see below.</p>{% endif %}
 {% for n, p, error in cards %}{% if not p.saved and not p.dropped %}{% with pre=n|stringformat:"s" %}{% with f="p"|add:pre|add:"-" %}
@@ -61,9 +61,9 @@
     {% if p.kind == 'show' or p.kind == 'event' %}<p class="small" style="margin-top:0"><button type="submit" name="form" value="turn-{{ n }}" formnovalidate class="quiet">{% if p.kind == 'event' %}🎪 It is a show of ours{% else %}📅 Not ours: just for the calendar{% endif %}</button></p>{% endif %}
     {% if error %}<p class="err">{{ error }}</p>{% endif %}
     {% if p.filled %}<input type="hidden" name="{{ f }}filled" value="yes">{% endif %}
-    {% if p.found.why %}<p class="muted small">{{ p.venue }} wasn't looked up: {{ p.found.why }}.</p>
-    {% elif p.looked %}<div class="found small"><strong>{{ p.found.name|default:p.venue }}</strong>{% if p.found.year %} {{ p.found.year }}{% endif %}, looked up on the web.
-      {% if p.found.announced %}{{ p.looked.days }} (<a href="{{ p.found.source }}" target="_blank" rel="noopener noreferrer">its page</a> says “{{ p.found.dates_seen }}”).
+    {% if p.found.why %}<p class="muted small">{{ p.at }} wasn't {% if p.found.sort == 'venue' %}filled in{% else %}looked up{% endif %}: {{ p.found.why }}.</p>
+    {% elif p.looked %}<div class="found small"><strong>{{ p.found.name|default:p.at }}</strong>{% if p.found.year %} {{ p.found.year }}{% endif %}, looked up on the web.
+      {% if p.found.sort == 'venue' %}{% elif p.found.announced %}{{ p.looked.days }} (<a href="{{ p.found.source }}" target="_blank" rel="noopener noreferrer">its page</a> says “{{ p.found.dates_seen }}”).
       {% elif p.looked.days %}<span class="err">It gave {{ p.looked.days }}, but that couldn't be matched to the page it's from, so it isn't filled in{% if p.found.source %}: <a href="{{ p.found.source }}" target="_blank" rel="noopener noreferrer">check here</a>{% endif %}.</span>
       {% else %}Its days aren't announced, as far as it could find.{% endif %}
       {% if p.looked.last %}Last time: {{ p.looked.last }}.{% endif %}
@@ -96,6 +96,8 @@
   {% elif p.kind == 'event' %}
     <label for="{{ f }}title">What</label><input type="text" id="{{ f }}title" name="{{ f }}title" value="{{ p.title }}">
     <div class="row">
+      <div class="place"><label for="{{ f }}place">Where</label><input type="text" id="{{ f }}place" name="{{ f }}place" value="{{ p.place }}" list="places" autocomplete="off"><div class="says"></div></div>
+      <div><label for="{{ f }}scene">Scene</label><input type="text" id="{{ f }}scene" name="{{ f }}scene" value="{{ p.scene }}" placeholder="Nashville, Tampa Bay…"></div>
       <div><label for="{{ f }}start">First day{% if p.day %}: {{ p.day|date:"l j F Y" }}{% endif %}</label><input type="date" id="{{ f }}start" name="{{ f }}start" value="{{ p.start }}"></div>
       <div><label for="{{ f }}end">Last day (if more)</label><input type="date" id="{{ f }}end" name="{{ f }}end" value="{{ p.end }}"></div>
       <div><label for="{{ f }}what">Kind</label><select id="{{ f }}what" name="{{ f }}what">{% for value, label in kinds %}<option value="{{ value }}"{% if p.what == value %} selected{% endif %}>{{ label }}{% if value == 'birthday' %}, every year{% endif %}</option>{% endfor %}</select></div>

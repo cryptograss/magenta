@@ -687,6 +687,9 @@ def _appointment_from(post, item, kind='kind'):
     if post.get(kind) in dict(Appointment.KINDS):
         item.kind = post.get(kind)
     item.url = url[:200] if url.startswith(('https://', 'http://')) else ''
+    for field in ('place', 'scene'):
+        if field in post:
+            setattr(item, field, ' '.join(post.get(field).split())[:200])
     item.hush = post.get('hush') == 'yes'
     item.notes = (post.get('notes') or '').strip()
     item.save()
@@ -718,10 +721,13 @@ def appointment(request, pk):
     else:
         error = ''
     ours = request.POST if error else {
-        'venue': turning.place_in(item.title, item.kind), 'date': item.start.isoformat(), 'status': Show.HELD,
+        'venue': item.place or turning.place_in(item.title, item.kind), 'date': item.start.isoformat(), 'status': Show.HELD,
         'show_type': Show.FESTIVAL if item.kind == Appointment.FESTIVAL else ''}
+    if not error:
+        ours['scene'] = item.scene or reading.scene_of(ours['venue'])
     return render(request, 'whirly/appointment.html', {
         'here': 'front', 'item': item, 'kinds': Appointment.KINDS, 'reader': request.whirly_reader,
+        'place': wiki.find(item.place, wiki.PLACES), 'place_url': wiki_url((wiki.find(item.place, wiki.PLACES) or {}).get('title')),
         'ours': ours, 'error': error, 'statuses': [s for s in Show.STATUSES if s[0] in OPEN], 'types': Show.TYPES,
         'scenes': Scene.objects.order_by('name'), 'wiki_places': wiki.for_forms(),
     }, status=400 if error else 200)
@@ -1539,7 +1545,7 @@ def _typed(proposal, part):
     if 'filled' in kept:                                 # drawn with what was looked up in it, and its box for the wiki
         kept.update(filled=True, wiki_off='wiki' not in part)
     if proposal['kind'] == 'event':
-        kept['hush'] = 'hush' in part
+        kept.update(hush='hush' in part, place=part.get('place', proposal.get('place', '')))
     return {**proposal, **kept, 'left_out': 'take' not in part}
 
 
@@ -1676,10 +1682,15 @@ def _put_up(pk, who):
     for n, p in enumerate(item.proposals or []):
         if not p.get('to_wiki') or (p.get('wiki') and not p['wiki'].get('why')):
             continue
-        show = Show.objects.select_related('venue', 'scene').filter(pk=(p.get('saved') or {}).get('pk')).first()
+        saved, found = p.get('saved') or {}, dict(p.get('found') or {})
+        if saved.get('kind') == 'event':
+            entry = Appointment.objects.filter(pk=saved.get('pk')).first()
+            if entry and entry.place:
+                item.proposals[n]['wiki'] = lookup.put_up(entry.place, found, entry.scene, who)
+            continue
+        show = Show.objects.select_related('venue', 'scene').filter(pk=saved.get('pk')).first()
         if show is None or show.venue is None:
             continue
-        found = dict(p.get('found') or {})
         moved = bool(lookup.days(found)) and show.days() != lookup.days(found)
         if moved:                                        # the days were put right by hand: the page isn't to say the others
             found['announced'] = False
@@ -1706,16 +1717,16 @@ def _card(n, proposal, people):
         p['have'] = _already(p)
     elif p['kind'] == 'place':
         p['infobox'] = reading.infobox(p)
-    elif p['kind'] == 'event':
-        p['day'] = _date(p.get('start'))
-    elif p['kind'] == 'show':
+    elif p['kind'] in ('show', 'event'):
         p = lookup.fill(p)
         found = p.get('found') or {}
+        p['at'] = lookup.place_of(p)
         if found and not found.get('why'):
-            p['looked'] = {'days': lookup.in_words(found['start'], found['end']), 'where': lookup.where(found),
-                           'last': lookup.in_words(found['last_start'], found['last_end']),
-                           'pages': [title for title, _ in lookup.pages(p.get('venue') or '', found)]}
-        p['day'] = _date(p.get('date'))
+            p['looked'] = {'days': lookup.in_words(found.get('start'), found.get('end')), 'where': lookup.where(found),
+                           'last': lookup.in_words(found.get('last_start'), found.get('last_end')),
+                           'pages': [title for title, _ in lookup.pages(p['at'], found)]}
+        p['day'] = _date(p.get('date' if p['kind'] == 'show' else 'start'))
+    if p['kind'] == 'show':
         # Who it's with: what was picked, else the card of that name, else the contact of that name we have.
         name, ref = (p.get('contact') or '').strip().casefold(), p.get('contact') or ''
         if not re.fullmatch(r'n?\d+', ref):
@@ -1769,7 +1780,7 @@ def intake(request, pk):
         'statuses': [s for s in Show.STATUSES if s[0] in OPEN],
         'waiting': item.state == Intake.ASKED,
         # The festivals among them still to be looked up: the page asks for it, so the cards needn't wait.
-        'looking': [item.proposals[n]['venue'] for n in lookup.wanted(item.proposals)] if item.state == Intake.READ and reading.key() else [],
+        'looking': [lookup.place_of(item.proposals[n]) for n in lookup.wanted(item.proposals)] if item.state == Intake.READ and reading.key() else [],
         # A link read in private wasn't opened: one press has the emergent open it, in public.
         'openable': not item.public and bool(LINK.search(item.text)) and len(item.text) <= intakes.MAX_PUBLIC,
         'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),

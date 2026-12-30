@@ -22,7 +22,7 @@ import requests
 from conversations.services import page_words
 
 from . import calendar, prefs, wiki
-from .models import Appointment, instagram_handle
+from .models import Appointment, Venue, instagram_handle
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +34,10 @@ URL = 'https://openrouter.ai/api'
 MAX_CHARS = 20_000
 FIELDS = ['name', 'places', 'email', 'phone', 'website', 'instagram', 'socials', 'tags', 'how_we_know_them', 'notes']
 LISTS = ('places', 'tags')
-SHOW_FIELDS = ['venue', 'year', 'scene', 'show_type', 'date', 'date_note', 'contact', 'notes']
+SHOW_FIELDS = ['venue', 'year', 'scene', 'show_type', 'date', 'date_note', 'contact', 'notes', 'look_up']
 SHOW_TYPES = ('festival', 'headline', 'opener', 'sit-in')
 PLACE_FIELDS = ['name', 'kind', 'city', 'state', 'scene', 'address', 'website', 'phone', 'capacity', 'notes']
-EVENT_FIELDS = ['title', 'kind', 'start', 'end', 'url', 'unannounced', 'notes']
+EVENT_FIELDS = ['title', 'kind', 'start', 'end', 'place', 'scene', 'url', 'unannounced', 'notes', 'look_up']
 PLACE_KINDS = ('venue', 'festival', 'podcast', 'station', 'publication')
 MOST_PAGES = 1000        # titles the model is given to match a place's name to
 MOST = 30                # proposals of each kind from one reading
@@ -73,8 +73,9 @@ EVENT_WORDS = (
     "title (short, as it would sit on a calendar: \"Pat's birthday\", 'Sample Band at Sample Hall'), kind (birthday, "
     "appointment, show, festival, family, travel or other; 'show' is someone else's), start and end (YYYY-MM-DD; worked "
     "out as a show's date is, a birthday's being the next one; end only if it runs past one day; '' where the text "
-    "doesn't settle the day), url (a link it gives), unannounced ('yes' if the text says it's a secret, private or "
-    "not announced yet, else ''), notes (what else it says, short: the time, the place, who told us, and its words for "
+    "doesn't settle the day), place (where it is, by name: a room, a school, a church, a park; '' if not said), scene (the "
+    "town or region, as a show's is; '' if not said), url (a link it gives), unannounced ('yes' if the text says it's a secret, private or "
+    "not announced yet, else ''), notes (what else it says, short: the time, who told us, and its words for "
     "the day where they don't settle one)."
 )
 TODAY = "Today is {today}."
@@ -108,6 +109,9 @@ UNDER = (
     "play: a birthday, an appointment, a trip, a day someone is away, or another act's show they only want to know "
     "about, with: " + EVENT_WORDS + " A thing is in shows or in events, never both. A show at a named place goes in "
     "shows, as said above, unless the text says another act is playing it and doesn't say the musician is, or wants to. "
+    "So does a day or a time at a place where music is played, or could be, with nobody and nothing named that it's for. "
+    "A show's look_up, and an event's, is 'yes' if its venue or place is named and is somewhere public that a search of the "
+    "web could find: a room, a school, a church, a park. It is '' for someone's home, a private party, or nowhere named.\n\n"
     "Make no contact for somebody only named in an event, with no way to reach them.\n\nThe tags: {tags}\n\n"
     "These places have a page on the musician's wiki. Where the text surely means one of them, write its name as it is "
     "here, and make no card for it in places; where it may be another place, keep the text's name. {pages}"
@@ -280,6 +284,16 @@ def without_year(name):
     return (rest, found.group(0)) if found and rest else (name, '')
 
 
+def scene_of(place):
+    """The scene a place is in, if Whirly has it down or its PickiPedia page says; else ''."""
+    ours = Venue.objects.filter(name__iexact=place).exclude(scene=None).select_related('scene').first() if place else None
+    return ours.scene.name if ours else wiki.scene_of(place)
+
+
+def _look_up(said):
+    return 'yes' if said.lower() == 'yes' else ''
+
+
 def _clean_show(found):
     """A wanted show's fields, each as the form takes it; None if it names neither a venue nor a scene."""
     out = {f: (found.get(f).strip() if isinstance(found.get(f), str) else '') for f in SHOW_FIELDS}
@@ -297,6 +311,8 @@ def _clean_show(found):
         except ValueError:
             out['date_note'] = out['date_note'] or out['date']
             out['date'] = ''
+    out['scene'] = out['scene'] or scene_of(out['venue'])
+    out['look_up'] = _look_up(out['look_up'])
     limits = {'venue': 200, 'scene': 200, 'date_note': 200, 'contact': 200, 'notes': 4000}
     for field, n in limits.items():
         out[field] = out[field][:n]
@@ -330,7 +346,8 @@ def _clean_event(found):
     if out['end'] and out['end'] <= out['start']:
         out['end'] = ''
     what, hush = out.pop('kind'), out.pop('unannounced')
-    return {**out, 'title': out['title'][:200], 'notes': out['notes'][:4000],
+    return {**out, 'title': out['title'][:200], 'notes': out['notes'][:4000], 'place': out['place'][:200],
+            'scene': (out['scene'] or scene_of(out['place']))[:200], 'look_up': _look_up(out['look_up']),
             'url': out['url'] if re.fullmatch(r'https?://\S{1,190}', out['url']) else '',
             'what': what if what in dict(Appointment.KINDS) else Appointment.OTHER, 'hush': hush.lower() == 'yes'}
 

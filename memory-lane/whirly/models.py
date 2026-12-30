@@ -700,6 +700,8 @@ class Appointment(models.Model):
     kind = models.CharField(max_length=20, choices=KINDS, default=OTHER)
     start = models.DateField()
     end = models.DateField(null=True, blank=True, help_text='The last day, if more than one.')
+    place = models.CharField(max_length=200, blank=True, help_text='Where: a room, a school, a park.')
+    scene = models.CharField(max_length=200, blank=True, help_text='The town or region it is in.')
     url = models.URLField(blank=True)
     hush = models.BooleanField(default=False, help_text="Not announced yet: not to be passed on.")
     notes = models.TextField(blank=True)

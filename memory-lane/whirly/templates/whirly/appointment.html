@@ -5,10 +5,12 @@
 <p class="muted"><a href="{% url 'whirly:front' %}#calendar">← Calendar</a></p>
 <h1>{% if item.hush %}🤫 {% endif %}{{ item.title }}</h1>
 {% if item.hush %}<p class="private">Not announced yet: keep it to ourselves.</p>{% endif %}
-<p class="lede">{{ item.get_kind_display }}{% if item.yearly %}, every year from{% else %} ·{% endif %} {{ item.start|date:"D j M Y" }}{% if item.end %} to {{ item.end|date:"D j M Y" }}{% endif %}{% if item.added_by %} · added by {{ item.added_by }}{% endif %}{% if item.url %} · <a href="{{ item.url }}" rel="noopener">link ↗</a>{% endif %}</p>
+<p class="lede">{{ item.get_kind_display }}{% if item.yearly %}, every year from{% else %} ·{% endif %} {{ item.start|date:"D j M Y" }}{% if item.end %} to {{ item.end|date:"D j M Y" }}{% endif %}{% if item.place %} · {% if place_url %}<a href="{{ place_url }}">{{ item.place }}</a>{% else %}{{ item.place }}{% endif %}{% endif %}{% if item.scene %} · {{ item.scene }}{% endif %}{% if item.added_by %} · added by {{ item.added_by }}{% endif %}{% if item.url %} · <a href="{{ item.url }}" rel="noopener">link ↗</a>{% endif %}</p>
 <form class="box" method="post">{% csrf_token %}
   <label for="t">What</label><input type="text" id="t" name="title" value="{{ item.title }}" required>
   <div class="row">
+    <div class="place"><label for="p">Where</label><input type="text" id="p" name="place" value="{{ item.place }}" list="places" autocomplete="off"><div class="says"></div></div>
+    <div><label for="c">Scene</label><input type="text" id="c" name="scene" value="{{ item.scene }}" list="scenes"></div>
     <div><label for="s">First day</label><input type="date" id="s" name="start" value="{{ item.start|date:'Y-m-d' }}" required></div>
     <div><label for="e">Last day</label><input type="date" id="e" name="end" value="{{ item.end|date:'Y-m-d' }}"></div>
     <div><label for="k">Kind</label><select id="k" name="kind">{% for value, label in kinds %}<option value="{{ value }}"{% if value == item.kind %} selected{% endif %}>{{ label }}{% if value == 'birthday' %}, every year{% endif %}</option>{% endfor %}</select></div>
@@ -25,7 +27,7 @@
   <form method="post" action="#ours">{% csrf_token %}<input type="hidden" name="form" value="ours">
     <div class="row">
       <div class="place"><label for="o-venue">Venue, festival or event</label><input type="text" id="o-venue" name="venue" value="{{ ours.venue }}" list="places" autocomplete="off"><div class="says"></div></div>
-      <div><label for="o-scene">Scene</label><input type="text" id="o-scene" name="scene" value="{{ ours.scene }}" list="scenes" placeholder="Nashville, Tampa Bay…"><datalist id="scenes">{% for s in scenes %}<option value="{{ s.name }}">{% endfor %}</datalist></div>
+      <div><label for="o-scene">Scene</label><input type="text" id="o-scene" name="scene" value="{{ ours.scene }}" list="scenes" placeholder="Nashville, Tampa Bay…"></div>
       <div><label for="o-date">{% if item.end %}Which day{% else %}Day{% endif %}</label><input type="date" id="o-date" name="date" value="{{ ours.date }}" required></div>
       <div><label for="o-type">Type</label><select id="o-type" name="show_type"><option value="">not said</option>
         {% for value, label in types %}<option value="{{ value }}"{% if ours.show_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
@@ -36,5 +38,7 @@
     <p style="margin-bottom:0"><button type="submit">Make it a show of ours</button></p>
   </form>
 </details>
-{% include "whirly/_places.html" %}{% endif %}
+{% endif %}
+<datalist id="scenes">{% for s in scenes %}<option value="{{ s.name }}">{% endfor %}</datalist>
+{% include "whirly/_places.html" %}
 {% endblock %}
