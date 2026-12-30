@@ -1,6 +1,6 @@
 {% extends "whirly/_base.html" %}
 {% block title %}{{ item.title }}{% endblock %}
-{% block style %}.row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } form.box { max-width: 560px; }{% endblock %}
+{% block style %}.row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } form.box, .ours { max-width: 560px; } .ours { margin-top: 14px; } .ours summary { cursor: pointer; font-weight: 600; } .err { color: var(--err); font-weight: 600; }{% endblock %}
 {% block main %}
 <p class="muted"><a href="{% url 'whirly:front' %}#calendar">← Calendar</a></p>
 <h1>{% if item.hush %}🤫 {% endif %}{{ item.title }}</h1>
@@ -19,4 +19,22 @@
   <p style="display:flex;justify-content:space-between;margin-bottom:0"><button type="submit">Save</button>
     <button type="submit" class="quiet" name="form" value="delete" onclick="return confirm('Take it off the calendar?')">Delete</button></p>
 </form>
+{% if not item.yearly %}<details class="box ours" id="ours"{% if error or item.kind == 'show' or item.kind == 'festival' %} open{% endif %}>
+  <summary>🎪 Are we playing it?</summary>
+  {% if error %}<p class="err">{{ error }}</p>{% endif %}
+  <form method="post" action="#ours">{% csrf_token %}<input type="hidden" name="form" value="ours">
+    <div class="row">
+      <div class="place"><label for="o-venue">Venue, festival or event</label><input type="text" id="o-venue" name="venue" value="{{ ours.venue }}" list="places" autocomplete="off"><div class="says"></div></div>
+      <div><label for="o-scene">Scene</label><input type="text" id="o-scene" name="scene" value="{{ ours.scene }}" list="scenes" placeholder="Nashville, Tampa Bay…"><datalist id="scenes">{% for s in scenes %}<option value="{{ s.name }}">{% endfor %}</datalist></div>
+      <div><label for="o-date">{% if item.end %}Which day{% else %}Day{% endif %}</label><input type="date" id="o-date" name="date" value="{{ ours.date }}" required></div>
+      <div><label for="o-type">Type</label><select id="o-type" name="show_type"><option value="">not said</option>
+        {% for value, label in types %}<option value="{{ value }}"{% if ours.show_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div><label for="o-status">Status</label><select id="o-status" name="status">
+        {% for value, label in statuses %}<option value="{{ value }}"{% if ours.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    </div>
+    <p class="muted" style="font-size:12.5px">It becomes a show, and leaves the calendar as this. What it says here goes in the show's notes. Confirmed puts its date on our public page{% if item.hush %}, <b>and this one isn't announced yet</b>{% endif %}.</p>
+    <p style="margin-bottom:0"><button type="submit">Make it a show of ours</button></p>
+  </form>
+</details>
+{% include "whirly/_places.html" %}{% endif %}
 {% endblock %}
