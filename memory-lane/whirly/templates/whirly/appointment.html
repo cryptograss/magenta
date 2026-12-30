@@ -6,6 +6,7 @@
 <h1>{% if item.hush %}🤫 {% endif %}{{ item.title }}</h1>
 {% if item.hush %}<p class="private">Not announced yet: keep it to ourselves.</p>{% endif %}
 <p class="lede">{{ item.get_kind_display }}{% if item.yearly %}, every year from{% else %} ·{% endif %} {{ item.start|date:"D j M Y" }}{% if item.end %} to {{ item.end|date:"D j M Y" }}{% endif %}{% if item.place %} · {% if place_url %}<a href="{{ place_url }}">{{ item.place }}</a>{% else %}{{ item.place }}{% endif %}{% endif %}{% if item.scene %} · {{ item.scene }}{% endif %}{% if item.added_by %} · added by {{ item.added_by }}{% endif %}{% if item.url %} · <a href="{{ item.url }}" rel="noopener">link ↗</a>{% endif %}</p>
+{% include "whirly/_magic.html" with of="event" pk=item.pk about="this" eg="It's a week later now, at Sample Hall" %}
 <form class="box" method="post">{% csrf_token %}
   <label for="t">What</label><input type="text" id="t" name="title" value="{{ item.title }}" required>
   <div class="row">

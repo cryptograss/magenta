@@ -1,0 +1,7 @@
+{% comment %}The magic box, on the page of something we have: what's pasted is read for what it changes (updating.py). `of`, `pk`.{% endcomment %}
+{% if can_read %}<form class="box magic" method="post" action="{% url 'whirly:update' of pk %}" style="margin:0 0 14px">{% csrf_token %}
+  <label for="magic" style="margin-top:0">🪄 Paste or say anything new about {{ about }}</label>
+  <textarea id="magic" name="pasted" required style="min-height:3.6em" placeholder="{{ eg }}"></textarea>
+  <p style="display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; margin:6px 0 0"><button type="submit">Read it</button>
+    <span class="muted" style="font-size:12.5px">In private. You look over each change before it's saved.</span></p>
+</form>{% endif %}

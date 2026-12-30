@@ -440,6 +440,37 @@ def _plain_proposals(text, sure=False):
     return out + ([{'kind': 'show', **show}] if show else [])
 
 
+def ask(told, content, schema):
+    """(the small model's answer, an object of that shape, ''), or (None, why there's none, in a few words)."""
+    if not key():
+        return None, 'Whirly has no model key'
+    model = prefs.get('small_model')
+    try:
+        response = _client().messages.create(
+            model=model,
+            max_tokens=8000,
+            system=told,
+            messages=[{'role': 'user', 'content': content}],
+            output_config={'effort': 'low', 'format': {'type': 'json_schema', 'schema': schema}},
+            extra_body={'provider': provider(model)},
+        )
+        if response.stop_reason != 'end_turn':
+            raise ValueError(f'stopped: {response.stop_reason}')
+        found = json.loads(next(b.text for b in response.content if b.type == 'text'))
+        if not isinstance(found, dict):
+            raise ValueError('not an object')
+    except anthropic.APIStatusError as e:
+        logger.warning('whirly: reading with the model failed: HTTP %s', e.status_code)
+        return None, f'OpenRouter answered with an error, HTTP {e.status_code}'
+    except anthropic.APIConnectionError as e:
+        logger.warning('whirly: reading with the model failed: %s', e.__class__.__name__)
+        return None, "OpenRouter couldn't be reached"
+    except (StopIteration, ValueError) as e:
+        logger.warning("whirly: the model's answer was no use: %s", e)
+        return None, "the model's answer couldn't be used"
+    return found, ''
+
+
 def read(text, tags, photo=None):
     """(proposals, how), as read_why gives them."""
     return read_why(text, tags, photo)[:2]
@@ -458,28 +489,7 @@ def read_why(text, tags, photo=None):
         content = [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg',
                                                 'data': base64.b64encode(photo).decode()}},
                    {'type': 'text', 'text': CARD_WORDS + (('\n\nWhat the musician typed with it:\n' + text) if text.strip() else '')}]
-    model = prefs.get('small_model')
-    try:
-        response = _client().messages.create(
-            model=model,
-            max_tokens=8000,
-            system=system(tags)[0],
-            messages=[{'role': 'user', 'content': content}],
-            output_config={'effort': 'low', 'format': {'type': 'json_schema', 'schema': SCHEMA}},
-            extra_body={'provider': provider(model)},
-        )
-        if response.stop_reason != 'end_turn':
-            raise ValueError(f'stopped: {response.stop_reason}')
-        found = json.loads(next(b.text for b in response.content if b.type == 'text'))
-        if not isinstance(found, dict):
-            raise ValueError('not an object')
-    except anthropic.APIStatusError as e:
-        logger.warning('whirly: reading with the model failed: HTTP %s', e.status_code)
-        return _plain_proposals(text), 'plain', f'OpenRouter answered with an error, HTTP {e.status_code}'
-    except anthropic.APIConnectionError as e:
-        logger.warning('whirly: reading with the model failed: %s', e.__class__.__name__)
-        return _plain_proposals(text), 'plain', "OpenRouter couldn't be reached"
-    except (StopIteration, ValueError) as e:
-        logger.warning('whirly: the model\'s answer was no use: %s', e)
-        return _plain_proposals(text), 'plain', "the model's answer couldn't be used"
+    found, why = ask(system(tags)[0], content, SCHEMA)
+    if found is None:
+        return _plain_proposals(text), 'plain', why
     return proposals(found, set(tags), new_tags=True) or _plain_proposals(text, sure=True), 'model', ''

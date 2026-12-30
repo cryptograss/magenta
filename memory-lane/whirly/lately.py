@@ -147,7 +147,7 @@ SOURCES = [
     (lambda: Tour.objects.all(), 'created_at', lambda t: Thing(
         t.created_at, '🗺', 'started a tour,', t.name, reverse('whirly:tour', args=[t.pk]), t.made_by)),
     (lambda: Intake.objects.all(), 'created_at', lambda i: Thing(
-        i.created_at, '📋', 'pasted something to read:', i.first_line or '(nothing)', reverse('whirly:intake', args=[i.pk]), i.by)),
+        i.created_at, '📋', 'pasted an update:' if i.about_kind else 'pasted something to read:', i.first_line or '(nothing)', reverse('whirly:intake', args=[i.pk]), i.by)),
     (lambda: Access.objects.all(), 'created_at', lambda a: Thing(
         a.created_at, '🔑', 'let in' if a.allowed else 'took off the list:', a.name, reverse('whirly:people'), a.by)),
     (lambda: Pref.objects.all(), 'updated_at', lambda p: Thing(

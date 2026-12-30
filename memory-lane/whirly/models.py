@@ -1136,6 +1136,8 @@ class Intake(models.Model):
     note = models.TextField(blank=True, help_text='What the reader said beside its proposals, or why it was not asked.')
     mood = models.CharField(max_length=200, blank=True)
     line = models.CharField(max_length=40, blank=True, help_text="The task line's message id, in the Mood.")
+    about_kind = models.CharField(max_length=10, blank=True, help_text='Pasted on the page of something we have, to update it: its kind (updating.KINDS).')
+    about_pk = models.PositiveIntegerField(null=True, blank=True)
     by = models.CharField(max_length=100, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     answered_at = models.DateTimeField(null=True, blank=True)

@@ -19,6 +19,7 @@
   {% if person.website %} · <a href="{{ person.website }}" rel="noopener noreferrer">{{ person.website }}</a>{% endif %}
   {% if person.instagram %} · <a href="{{ person.instagram_url }}" rel="noopener noreferrer">Instagram @{{ person.instagram }}</a>{% endif %}
   {% for label, url in person.social_links %} · <a href="{{ url }}" rel="noopener noreferrer">{{ label }}</a>{% endfor %}</p>
+{% include "whirly/_magic.html" with of="contact" pk=person.pk about=person.name eg="Their new signature, or: left the Sample Room, books Sample Hall now" %}
 <div class="grid">
   <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="details">
     {% if error %}<p class="err">{{ error }}</p>{% endif %}

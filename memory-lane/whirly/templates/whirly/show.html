@@ -36,6 +36,7 @@
   <span class="muted" style="font-size:12px">{% if not can_write_page %}magenta's wiki bot isn't set up here.{% elif not show.date %}It needs its date first.{% elif not show.venue %}It needs a venue first.{% else %}The venue, date, doors and show time go up, and the block it starts at. Nothing private does.{% endif %}</span>
 </form>
 {% endif %}
+{% include "whirly/_magic.html" with of="show" pk=show.pk about="this show" eg="Their email, or: doors are at 7 now, and they'll do $500" %}
 <form class="box moves" method="post">
   {% csrf_token %}<input type="hidden" name="form" value="move">
   <span class="muted">Move it:</span>

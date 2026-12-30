@@ -34,7 +34,7 @@ from . import app
 from . import calendar as cal
 from . import eml, lately
 from . import intake as intakes
-from . import atlas, instagram, jmap, lookup, mail, marks, money, pictures, prefs, showpage, telnyx, texts, tours, turning
+from . import atlas, instagram, jmap, lookup, mail, marks, money, pictures, prefs, showpage, telnyx, texts, tours, turning, updating
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailFolder, MailState, MediaItem,
@@ -251,7 +251,7 @@ def show(request, pk):
 def _show_page(request, show, error=''):
     return render(request, 'whirly/show.html', {
         'here': 'board',
-        'show': show,
+        'show': show, 'can_read': bool(reading.key()),
         'error': error,
         'statuses': Show.STATUSES,
         'types': Show.TYPES, 'runs': Show.RUNS,
@@ -430,7 +430,7 @@ def contact(request, pk):
             return redirect('whirly:contact', pk=person.pk)
         person.refresh_from_db()
     return render(request, 'whirly/contact.html', {
-        'here': 'contacts',
+        'here': 'contacts', 'can_read': bool(reading.key()),
         'person': person, 'places': person.venues.select_related('scene'), 'wiki_places': wiki.for_forms(),
         'tags': Tag.objects.all(),
         'mine': set(person.tags.values_list('name', flat=True)),
@@ -726,7 +726,7 @@ def appointment(request, pk):
     if not error:
         ours['scene'] = item.scene or reading.scene_of(ours['venue'])
     return render(request, 'whirly/appointment.html', {
-        'here': 'front', 'item': item, 'kinds': Appointment.KINDS, 'reader': request.whirly_reader,
+        'here': 'front', 'item': item, 'can_read': bool(reading.key()), 'kinds': Appointment.KINDS, 'reader': request.whirly_reader,
         'place': wiki.find(item.place, wiki.PLACES), 'place_url': wiki_url((wiki.find(item.place, wiki.PLACES) or {}).get('title')),
         'ours': ours, 'error': error, 'statuses': [s for s in Show.STATUSES if s[0] in OPEN], 'types': Show.TYPES,
         'scenes': Scene.objects.order_by('name'), 'wiki_places': wiki.for_forms(),
@@ -856,7 +856,8 @@ def media_item(request, pk):
             return redirect('whirly:media')
         _media_from(request.POST, item).save()
         return redirect('whirly:media_item', pk=item.pk)
-    return render(request, 'whirly/media_item.html', {'here': 'media', 'item': item, **_media_context(request)})
+    return render(request, 'whirly/media_item.html', {
+        'here': 'media', 'item': item, 'can_read': bool(reading.key()), **_media_context(request)})
 
 
 @private
@@ -1457,7 +1458,7 @@ def front(request):
                 item = Intake.objects.create(text=pasted or '(a photo of a card)', public=False,
                                              by=request.whirly_reader)
                 app.remember(request, item)
-                item.proposals, item.how = reading.read(pasted, list(Tag.objects.values_list('name', flat=True)), photo)
+                item.proposals, item.how = reading.read(pasted, _tag_names(), photo)
                 if item.how == 'plain':
                     item.note = "The model couldn't read the photo just now; try again, or type what's on it."
                 item.save()
@@ -1477,7 +1478,7 @@ def front(request):
                 device = mood_auth.device_for(request)
                 intakes.ask(item, request.whirly_reader, key_holder=getattr(device, 'tier', '') == 'key')
             else:
-                item.proposals, item.how, why = reading.read_why(pasted, list(Tag.objects.values_list('name', flat=True)))
+                item.proposals, item.how, why = reading.read_why(pasted, _tag_names())
                 if why:
                     item.note = f"The small model didn't read this: {why}. What's below was picked out without it."
                 item.save()
@@ -1539,6 +1540,8 @@ def _part(post, prefix):
 
 def _typed(proposal, part):
     """A proposal with what was typed over it, for another go at a form that wasn't saved."""
+    if proposal['kind'] == 'change':
+        return updating.typed(proposal, part)
     kept = {k: v for k, v in part.dict().items() if k not in ('take', 'place', 'tags')}
     if proposal['kind'] == 'contact':
         kept.update(places=part.getlist('place'), tags=part.getlist('tags'))
@@ -1606,6 +1609,14 @@ def _save_intake(pk, post, who):
             typed[n] = _typed(proposal, part)
             if 'take' not in part:
                 proposal['dropped'] = True
+                continue
+            if proposal['kind'] == 'change':
+                thing, changed, error = updating.save(proposal, part, made, who, item.text)
+                if error:
+                    errors[n] = error
+                else:
+                    proposal['saved'] = {'kind': 'change', 'of': proposal['of'], 'pk': thing.pk, 'changed': changed,
+                                         'name': updating.name(proposal['of'], thing), 'kept': 'keep' in part}
                 continue
             thing, error = _save_card(proposal, part, made, who)
             if error:
@@ -1675,6 +1686,73 @@ def _turn(pk, n, post):
     return True
 
 
+def _others(contacts, of=None, thing=None):
+    """The contacts' cards read with an update that say something new: not one for whom it's about, nor for someone we have
+    with all of it already."""
+    out = []
+    for card in contacts:
+        have = _already(card)
+        if have and (of == 'contact' and have.pk == thing.pk or not card['notes'] and all(
+                not card[f] or updating.same('contact', f, card[f], have) for f in ('email', 'phone', 'website', 'instagram'))
+                and {p.casefold() for p in card['places']} <= {p.casefold() for p in have.places}):
+            continue
+        out.append(card)
+    return out
+
+
+def _tag_names():
+    return list(Tag.objects.values_list('name', flat=True))
+
+
+@require_POST
+@private
+def update(request, of, pk):
+    """Something pasted on the page of a show, a contact, a calendar entry or a media item, read for what it changes
+    (updating.py). Nothing is changed until it's looked over, on the page this goes to."""
+    thing = updating.get(of, pk)
+    if thing is None:
+        raise Http404('Nothing of that sort')
+    pasted = _shown(request.POST.get('pasted'))
+    if not pasted:
+        return redirect(updating.url(of, pk))
+    pasted = instagram.with_captions(pasted, room=reading.MAX_CHARS)
+    item = Intake.objects.create(text=pasted, about_kind=of, about_pk=pk, by=request.whirly_reader)
+    said, contacts, why = updating.read(pasted, of, thing, _tag_names())
+    contacts = _others(contacts, of, thing)
+    card = updating.card(of, thing, said, [(f'n{n}', c['name']) for n, c in enumerate(contacts, 1)])
+    item.proposals, item.how = ([card] if card else []) + contacts, 'plain' if why else 'model'
+    if why:
+        item.note = f"The small model didn't read this: {why}. Nothing was picked out of it."
+    item.save()
+    return redirect('whirly:intake', pk=item.pk)
+
+
+def _onto(pk, n, of, thing_pk, post):
+    """Turn card `n`, a show or an event just pasted, into an update of the one like it that we have. False if either
+    is gone. Everything typed is kept; the text is read again, for what it changes."""
+    thing = updating.get(of, thing_pk)
+    _keep(pk, post)
+    item = Intake.objects.get(pk=pk)
+    cards = item.proposals or []
+    if thing is None or n >= len(cards) or cards[n].get('kind') not in ('show', 'event') or cards[n].get('saved') or cards[n].get('dropped'):
+        return False
+    said, _, why = updating.read(item.text, of, thing, _tag_names())       # seconds long: nothing is locked meanwhile
+    had = updating.from_card(cards[n], of)
+    notes = said.get('notes') if not why else had.get('notes')
+    people = [(f'n{i}', p.get('name')) for i, p in enumerate(cards)
+              if p.get('kind') == 'contact' and not p.get('saved') and not p.get('dropped')]
+    said = {**had, **{k: v for k, v in said.items() if v}, 'notes': notes or ''}
+    card = updating.card(of, thing, said, people) or updating.blank(of, thing)
+    db = router.db_for_write(Intake)
+    with transaction.atomic(using=db):
+        item = Intake.objects.using(db).select_for_update().get(pk=pk)
+        if item.proposals[n].get('saved') or item.proposals[n].get('dropped'):
+            return False
+        item.proposals[n] = card
+        item.save(update_fields=['proposals'])
+    return True
+
+
 def _put_up(pk, who):
     """The festivals just saved whose box was ticked, put on PickiPedia; how it went is kept on each card. After the
     save, and apart from it: the wiki being away loses nothing."""
@@ -1707,6 +1785,10 @@ def _put_up(pk, who):
 def _card(n, proposal, people):
     """What the page needs to draw one card: the proposal, and who we already have that it's about."""
     p = reading.renewed(dict(proposal))
+    if p['kind'] == 'change':
+        thing = updating.get(p['of'], p['pk'])
+        p.update(url=updating.url(p['of'], p['pk']) if thing else '', rows=updating.rows(p, thing) if thing else [], gone=thing is None)
+        return p
     if p.get('saved') or p.get('dropped'):
         if p['kind'] == 'place' and p.get('saved'):
             p.update(infobox=reading.infobox(p), page=Venue(name=p['saved']['name']))
@@ -1726,6 +1808,7 @@ def _card(n, proposal, people):
                            'last': lookup.in_words(found.get('last_start'), found.get('last_end')),
                            'pages': [title for title, _ in lookup.pages(p['at'], found)]}
         p['day'] = _date(p.get('date' if p['kind'] == 'show' else 'start'))
+        p['like'] = [(of, thing.pk, updating.name(of, thing)) for of, thing in updating.like(p)]
     if p['kind'] == 'show':
         # Who it's with: what was picked, else the card of that name, else the contact of that name we have.
         name, ref = (p.get('contact') or '').strip().casefold(), p.get('contact') or ''
@@ -1746,9 +1829,10 @@ def intake(request, pk):
     errors = {}
     if request.method == 'POST':
         form = request.POST.get('form')
+        about = updating.get(item.about_kind, item.about_pk)
         if form == 'forget':
             item.delete()
-            return redirect('whirly:front')
+            return redirect(updating.url(item.about_kind, about.pk) if about else reverse('whirly:front'))
         if form == 'look':                               # asked by the page itself, once it's drawn
             return JsonResponse({'done': _look(item.pk)})
         if form == 'keep':
@@ -1758,6 +1842,10 @@ def intake(request, pk):
             if not _turn(item.pk, int(turn[1]), request.POST):
                 return HttpResponseBadRequest('That one is saved or left out already.')
             return redirect(reverse('whirly:intake', args=[item.pk]) + f'#p-{turn[1]}')
+        if (onto := re.fullmatch(r'onto-(\d{1,4})-(show|event)-(\d{1,9})', form or '')):
+            if not _onto(item.pk, int(onto[1]), onto[2], int(onto[3]), request.POST):
+                return HttpResponseBadRequest("That one is saved, left out, or not in Whirly any more.")
+            return redirect(reverse('whirly:intake', args=[item.pk]) + f'#p-{onto[1]}')
         if form == 'wiki':
             _put_up(item.pk, request.whirly_reader)
             return redirect('whirly:intake', pk=item.pk)
@@ -1766,13 +1854,15 @@ def intake(request, pk):
         errors = _save_intake(item.pk, request.POST, request.whirly_reader)
         if not errors:
             _put_up(item.pk, request.whirly_reader)
-            return redirect('whirly:intake', pk=item.pk)
+            return redirect(updating.url(item.about_kind, about.pk)) if about else redirect('whirly:intake', pk=item.pk)
         item.refresh_from_db()
     people = [(n, p) for n, p in enumerate(item.proposals or [])
               if p.get('kind') == 'contact' and not p.get('saved') and not p.get('dropped')]
     cards = [(n, _card(n, p, people), errors.get(n, '')) for n, p in enumerate(item.proposals or [])]
+    about = updating.get(item.about_kind, item.about_pk)
     return render(request, 'whirly/intake.html', {
         'here': 'front', 'item': item, 'errors': errors,
+        'about': {'name': updating.name(item.about_kind, about), 'url': updating.url(item.about_kind, about.pk)} if about else None,
         'cards': cards, 'open': item.open_proposals,
         'people': [(f'n{n}', p.get('name')) for n, p in people], 'contacts': Contact.listed(),
         'wiki_places': wiki.for_forms(),
@@ -1782,7 +1872,7 @@ def intake(request, pk):
         # The festivals among them still to be looked up: the page asks for it, so the cards needn't wait.
         'looking': [lookup.place_of(item.proposals[n]) for n in lookup.wanted(item.proposals)] if item.state == Intake.READ and reading.key() else [],
         # A link read in private wasn't opened: one press has the emergent open it, in public.
-        'openable': not item.public and bool(LINK.search(item.text)) and len(item.text) <= intakes.MAX_PUBLIC,
+        'openable': not item.public and not item.about_kind and bool(LINK.search(item.text)) and len(item.text) <= intakes.MAX_PUBLIC,
         'reader_name': prefs.get('reader'), 'reader_mood': prefs.get('reader_mood'),
         'reader': request.whirly_reader,
     }, status=400 if errors else 200)
