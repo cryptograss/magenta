@@ -14,6 +14,7 @@ urlpatterns = [
     path('app/hand/', app.hand, name='app_hand'),
     path('app/enter/', app.enter, name='app_enter'),
     path('read/<int:pk>/', views.intake, name='intake'),
+    path('lately/', views.lately_page, name='lately'),
     path('settings/', views.settings_page, name='settings'),
     path('calendar/', views.calendar, name='calendar'),
     path('calendar/map/', views.calendar_map, name='calendar_map'),

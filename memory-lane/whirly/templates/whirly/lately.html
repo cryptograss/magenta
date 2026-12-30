@@ -1,0 +1,9 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Lately{% endblock %}
+{% block style %}{% include "whirly/_lately_style.css" %}{% endblock %}
+{% block main %}
+<h1>Lately</h1>
+<p class="lede">What's been done in Whirly, newest first. It names who did it where Whirly keeps that.</p>
+{% include "whirly/_lately.html" %}
+{% if older %}<p><a href="?before={{ older|urlencode }}">older →</a></p>{% endif %}
+{% endblock %}

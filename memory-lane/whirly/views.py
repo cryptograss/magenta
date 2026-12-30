@@ -23,6 +23,7 @@ from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonRespo
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.http import content_disposition_header
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
@@ -31,7 +32,7 @@ from conversations.services import mood_auth
 
 from . import app
 from . import calendar as cal
-from . import eml
+from . import eml, lately
 from . import intake as intakes
 from . import atlas, instagram, jmap, lookup, mail, marks, money, pictures, prefs, showpage, telnyx, texts, tours
 from . import wiki
@@ -1467,8 +1468,25 @@ def front(request):
         'unseen': Mail.objects.came().filter(seen=False).count(),
         'waiting': waiting,
         'pitched_media': MediaItem.objects.filter(status=MediaItem.PITCHED).count(),
+        'lately': lately.by_day(lately.happened(12)[0]), 'week': lately.week(),
         'reader': request.whirly_reader, 'in_app': app.here(request), 'app_url': app.address(),
     }, status=400 if error else 200)
+
+
+@require_GET
+@private
+def lately_page(request):
+    """Everything that's happened in Whirly, a hundred at a time (whirly/lately.py)."""
+    try:
+        before = parse_datetime(request.GET.get('before') or '')
+    except ValueError:
+        before = None
+    if before and timezone.is_naive(before):
+        before = None
+    things, older = lately.happened(100, before)
+    return render(request, 'whirly/lately.html', {
+        'here': 'lately', 'reader': request.whirly_reader, 'zone': cal.zone().key, 'lately': lately.by_day(things),
+        'week': [] if before else lately.week(), 'older': older.isoformat() if older else ''})
 
 
 LINK = re.compile(r'https?://\S')

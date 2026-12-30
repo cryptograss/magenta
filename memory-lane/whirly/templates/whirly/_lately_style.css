@@ -1,0 +1,9 @@
+.lately .day { font-size: 12px; font-weight: 600; color: var(--muted); margin: 12px 0 2px; }
+.lately .day:first-child { margin-top: 2px; }
+.lately .did { display: grid; grid-template-columns: 1.7em 1fr auto; gap: 2px 6px; padding: 4px 0; font-size: 13px;
+               border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.lately .did:last-child { border-bottom: 0; }
+.lately .gist, .lately .at { color: var(--muted); }
+.lately .at { font-size: 12px; white-space: nowrap; }
+.week { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+.week strong { color: var(--ink); }

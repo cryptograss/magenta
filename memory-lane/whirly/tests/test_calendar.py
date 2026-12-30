@@ -203,7 +203,7 @@ class CalendarPageTest(TestCase):
                                                        'end': (start + timedelta(2)).isoformat()})
         item = Appointment.objects.get()
         self.assertEqual((item.added_by, item.end), ('justin', start + timedelta(2)))
-        page = self.client.get('/whirly/').content.decode()
+        page = self.client.get('/whirly/').content.decode().split('id="lately"')[0]
         self.assertEqual(page.count('Sample Fest'), 3)
         self.client.post(f'/whirly/appointments/{item.pk}/', {'form': 'delete'})
         self.assertFalse(Appointment.objects.exists())
