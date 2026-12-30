@@ -38,7 +38,7 @@ from . import atlas, instagram, jmap, lookup, mail, marks, money, pictures, pref
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailFolder, MailState, MediaItem,
-                     Money, Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Tour, Venue, instagram_handle, wiki_url)
+                     Money, Note, Pitch, PressImage, PressRelease, Scene, Show, Tag, Text, TextFile, Tour, Venue, done_by, instagram_handle, wiki_url)
 from . import reading
 from .routers import has_own
 
@@ -85,7 +85,8 @@ def private(view):
                 return app.start(request)          # its app, on its own hostname: signed in by way of magenta
             return render(request, 'whirly/closed.html', {'signed_in': signed_in}, status=403)
         request.whirly_reader = who
-        return view(request, *args, **kwargs)
+        with done_by(who):
+            return view(request, *args, **kwargs)
     return wrapped
 
 

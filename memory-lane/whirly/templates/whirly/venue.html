@@ -12,6 +12,7 @@
 <h1>{{ venue.name }}</h1>
 <p class="lede">{% if venue.scene %}{{ venue.scene.name }} · {% endif %}{% if venue.where %}{{ venue.where }} · {% endif %}{% if venue.page_url %}<a href="{{ venue.page_url }}">its PickiPedia page</a>{% else %}no PickiPedia page yet: <a href="{{ venue.new_page_url }}">make one</a>{% endif %}</p>
 {% if venue.notes %}<p style="white-space:pre-wrap">{{ venue.notes }}</p>{% endif %}
+{% include "whirly/_added.html" with it=venue %}
 <div class="grid">
   <section>
     <h2 id="mail" style="margin-top:0">Mail</h2>

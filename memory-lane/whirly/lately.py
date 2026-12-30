@@ -2,9 +2,9 @@
 #interfaces.whirly, 30 Dec 2026: "we need like a summary of all activities on whirly somewhere - bottom of the front
 page?").
 
-Read from what Whirly already keeps, so it goes back to the start and there is nothing more to keep. It says who only
-where that was kept: who added a contact, a pitch or a media item never was. A detail changed on a show or a contact
-isn't here either, nor an email deleted. A source is a table and how to say one of its rows.
+Read from what Whirly's tables keep, so it goes back to the start. It says who where that was kept: who added a contact,
+a venue, a scene, an EPK, a pitch or a media item is kept since 30 Dec 2026 (models.Added), and not known before. A
+detail changed on a show or a contact isn't here, nor an email deleted. A source is a table and how to say one of its rows.
 """
 
 from dataclasses import dataclass, field
@@ -17,8 +17,8 @@ from django.utils import timezone
 
 from . import calendar as cal
 from . import prefs
-from .models import (Access, Appointment, Cell, Contact, Intake, Mail, MediaItem, Note, Pitch, PressImage, PressRelease,
-                     Pref, Scene, Show, Text, Tour)
+from .models import (EPK, Access, Appointment, Cell, Contact, Intake, Mail, MediaItem, Money, Note, Pitch, PressImage,
+                     PressRelease, Pref, Scene, Show, Text, Tour, Venue)
 
 NAMED = 3            # of several of a kind in a row, how many are named
 
@@ -94,8 +94,20 @@ def _text(t):
 
 def _pitch(p):
     to = f'to {p.contact.name}' if p.contact else ''
-    return Thing(p.created_at, '🎯', 'Pitched:', _show_name(p.show), _show_url(p.show), '',
+    return Thing(p.created_at, '🎯', 'pitched' if p.added_by else 'Pitched:', _show_name(p.show), _show_url(p.show), p.added_by,
                  ', '.join(filter(None, [to, f'with {p.epk}' if p.epk else ''])))
+
+
+def _added(icon, one, many, url, gist=lambda row: ''):
+    """How to say that a row of one of the Added was added; several in a row are one line."""
+    return lambda row: Thing(row.created_at, icon, f'added to {many}:' if row.added_by else f'New {one}:',
+                             getattr(row, 'label', '') or row.name, url(row), row.added_by, gist(row), alike=True)
+
+
+def _money(m):
+    name, url = (_show_name(m.show), _show_url(m.show)) if m.show else (m.tour.name, reverse('whirly:tour', args=[m.tour.pk]))
+    return Thing(m.created_at, '💵', 'put money on' if m.added_by else 'Money on', name, url, m.added_by,
+                 f'{m.get_kind_display()}{f" ({m.what})" if m.what else ""}: {m.amount}')
 
 
 def _release(r):
@@ -108,19 +120,24 @@ SOURCES = [
     (lambda: Mail.objects.here().select_related('contact').defer('text'), 'received_at', _mail),
     (lambda: Text.objects.select_related('contact'), 'at', _text),
     (lambda: Pitch.objects.select_related('show__venue', 'show__scene', 'contact', 'epk'), 'created_at', _pitch),
-    (lambda: Contact.objects.all(), 'created_at', lambda c: Thing(
-        c.created_at, '👤', 'New contact:', c.name, reverse('whirly:contact', args=[c.pk]), alike=True)),
-    (lambda: Scene.objects.all(), 'created_at', lambda s: Thing(
-        s.created_at, '📍', 'New scene:', s.name, reverse('whirly:scenes'), alike=True)),
+    (lambda: Money.objects.select_related('show__venue', 'show__scene', 'tour'), 'created_at', _money),
+    (lambda: Contact.objects.all(), 'created_at',
+     _added('👤', 'contact', 'contacts', lambda c: reverse('whirly:contact', args=[c.pk]))),
+    (lambda: Venue.objects.all(), 'created_at',
+     _added('🏠', 'venue', 'venues', lambda v: reverse('whirly:venue', args=[v.pk]))),
+    (lambda: Scene.objects.all(), 'created_at', _added('📍', 'scene', 'scenes', lambda s: reverse('whirly:scenes'))),
+    (lambda: EPK.objects.all(), 'created_at', _added('🎁', 'EPK', 'EPKs', lambda e: reverse('whirly:epks'))),
     (lambda: Appointment.objects.all(), 'created_at', lambda a: Thing(
         a.created_at, '📅', 'put in the calendar:', a.title, reverse('whirly:appointment', args=[a.pk]), a.added_by,
         _days(a.start, a.end) + (' (not announced)' if a.hush else ''))),
     (lambda: Cell.objects.select_related('column'), 'updated_at', lambda c: Thing(
         c.updated_at, '📅', 'wrote under', c.column.name, reverse('whirly:front') + '#calendar', c.written_by,
         f'{_days(c.day)}: {c.text}')),
-    (lambda: MediaItem.objects.select_related('contact').prefetch_related('contact__venues'), 'created_at', lambda i: Thing(
-        i.created_at, '📻', 'New in media:', i.label, reverse('whirly:media_item', args=[i.pk]), '',
-        f'{i.get_kind_display()}, {i.get_status_display()}'.lower())),
+    (lambda: MediaItem.objects.select_related('contact').prefetch_related('contact__venues'), 'created_at',
+     _added('📻', 'in media', 'media', lambda i: reverse('whirly:media_item', args=[i.pk]),
+            lambda i: f'{i.get_kind_display()}, {i.get_status_display()}'.lower())),
+    (lambda: PressRelease.objects.defer('body').exclude(added_by=''), 'created_at', lambda r: Thing(
+        r.created_at, '📰', 'started the press release', r.title, _release(r), r.added_by)),
     (lambda: PressRelease.objects.defer('body'), 'saved_at', lambda r: Thing(
         r.saved_at, '📰', 'saved the press release', r.title, _release(r), r.saved_by)),
     (lambda: PressRelease.objects.defer('body'), 'published_at', lambda r: Thing(
@@ -155,15 +172,27 @@ def happened(limit, before=None):
     things = sorted((t for t in things if not floor or t.at >= floor), key=lambda t: t.at, reverse=True)
     out, last = [], None
     for thing in things:
-        top = out[-1] if out else None
-        if top and top.alike and thing.alike and top.what == thing.what and _day(top) == _day(thing):
-            top.more.append(thing)
+        with_it = _alike(out, thing)
+        if with_it:
+            with_it.more.append(thing)
         elif len(out) == limit:
             return out, last
         else:
             out.append(thing)
         last = thing.at
     return out, last if floor else None
+
+
+def _alike(out, thing):
+    """The line this one belongs on: the same person adding the same kind of thing that day, with nothing between but
+    other things added (a contact comes with its venue, so a sheet of them alternates)."""
+    if thing.alike:
+        for had in reversed(out):
+            if not had.alike or _day(had) != _day(thing):
+                return None
+            if (had.what, had.who) == (thing.what, thing.who):
+                return had
+    return None
 
 
 def _day(thing):

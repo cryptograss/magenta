@@ -14,6 +14,8 @@ The design is on PickiPedia, at Cryptograss/Whirly (contemplation). In short:
 """
 
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import quote
 
@@ -30,7 +32,36 @@ def wiki_url(title):
     return f"{base}/wiki/{quote(title.replace(' ', '_'), safe='/:_,()')}"
 
 
-class Scene(models.Model):
+_at_it = ContextVar('whirly_at_it', default='')
+
+
+@contextmanager
+def done_by(name):
+    """Whatever is added to Whirly inside this is `name`'s doing. Every page of Whirly's is (views.private)."""
+    was = _at_it.set(name or '')
+    try:
+        yield
+    finally:
+        _at_it.reset(was)
+
+
+class Added(models.Model):
+    """Keeps who added it, however it came to be added: typed in, pasted, imported, or made along with something else
+    (Justin, #interfaces.whirly, 30 Dec 2026: "let's start keeping the who and when of data additions"). Blank for
+    what was here before, and for what no person at Whirly's pages added. When is each one's created_at."""
+
+    added_by = models.CharField(max_length=100, blank=True, editable=False)
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and not self.added_by:
+            self.added_by = _at_it.get()
+        super().save(*args, **kwargs)
+
+
+class Scene(Added):
     """A place we want to play in: a town's or a region's music, as people there know it."""
 
     name = models.CharField(max_length=200, unique=True)
@@ -76,7 +107,7 @@ class Scene(models.Model):
         return scene, made
 
 
-class Venue(models.Model):
+class Venue(Added):
     """A room, a festival or an event; and, since a contact is from one, a station, a podcast or a paper. What it is
     (its town, its website, where it is) lives on its PickiPedia page; here, only which page, which scene, and what
     we think of it."""
@@ -175,7 +206,7 @@ class Tag(models.Model):
         return out
 
 
-class Contact(models.Model):
+class Contact(Added):
     """Someone we work with: a talent buyer, a radio DJ, a podcast host, a writer. Their tags say which; `venues` is
     every place they book, play records for or write for, each a reference to its PickiPedia page where it has one
     (Justin, 24 Dec 2026: a role field and a typed-in station or venue said the same things twice). Private."""
@@ -261,7 +292,7 @@ def instagram_handle(text):
     return text
 
 
-class EPK(models.Model):
+class EPK(Added):
     """An electronic press kit. Several, for different rooms: one for bluegrass venues and
     festivals, one for crypto, AI and cypherpunk events (Justin, 14 Dec 2026)."""
 
@@ -270,6 +301,7 @@ class EPK(models.Model):
     meant_for = models.CharField(max_length=200, blank=True, help_text='Which rooms it is for.')
     public = models.BooleanField(default=False, help_text='Listed on the public page. Off: only sent to whom we pitch.')
     notes = models.TextField(blank=True, help_text='Private.')
+    created_at = models.DateTimeField(auto_now_add=True, null=True, help_text='Unknown for one from before 30 Dec 2026.')
 
     class Meta:
         ordering = ['name']
@@ -559,7 +591,7 @@ class Money(models.Model):
         return shown(self.came_to) if self.came_to is not None else ''
 
 
-class Pitch(models.Model):
+class Pitch(Added):
     """Which EPK went to which talent buyer, for which show, and when."""
 
     show = models.ForeignKey(Show, on_delete=models.CASCADE, related_name='pitches')
@@ -738,7 +770,7 @@ class Cell(models.Model):
         return f'{self.column}, {self.day}: {self.text}'
 
 
-class PressRelease(models.Model):
+class PressRelease(Added):
     """A press release: what we said, and when. Who it went to is the media items pitched with it.
 
     Written together in Whirly, in markdown (whirly/marks.py), by whoever is let in (Justin, #interfaces.other-web,
@@ -803,7 +835,7 @@ class PressImage(models.Model):
         return 'png' if self.mime == 'image/png' else 'jpg'
 
 
-class MediaItem(models.Model):
+class MediaItem(Added):
     """Radio play, a podcast appearance, an article, a video: anything but a show that puts the music in front of
     people, from the moment we pitch it (Justin, 17 Dec 2026). A press release sent to someone is one of these,
     pitched, with the release named."""
