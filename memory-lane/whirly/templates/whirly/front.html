@@ -23,6 +23,7 @@
   @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
   h2 a.more { font-weight: 400; font-size: 12.5px; margin-left: 6px; }
   {% include "whirly/_calendar_style.css" %}
+  {% include "whirly/_lately_style.css" %}
   .item { border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
   .item:last-child { border-bottom: 0; }
   .item.new a { font-weight: 700; }
@@ -116,4 +117,7 @@
     </div>
   </section>
 </div>
+
+<h2 id="lately">Lately <a class="more" href="{% url 'whirly:lately' %}">everything →</a></h2>
+{% include "whirly/_lately.html" %}
 {% endblock %}
