@@ -116,7 +116,7 @@ class PrivateReadingTest(Base):
         show = item.proposals[1]
         self.assertEqual((show['date'], show['date_note']), ('', 'June 2027'))        # not a day: kept as words
         self.assertIn('A contact</label>', page)
-        self.assertIn('A show, wanted</label>', page)
+        self.assertIn('A show of ours</label>', page)
         self.assertIn('<option value="n0" selected>Sam Sample (above)</option>', page)   # the show is with the contact
         self.assertIn('value="SampleFest"', page)
         self.assertFalse(Contact.objects.exists() or Show.objects.exists())

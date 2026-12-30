@@ -34,7 +34,7 @@ from . import app
 from . import calendar as cal
 from . import eml, lately
 from . import intake as intakes
-from . import atlas, instagram, jmap, lookup, mail, marks, money, pictures, prefs, showpage, telnyx, texts, tours
+from . import atlas, instagram, jmap, lookup, mail, marks, money, pictures, prefs, showpage, telnyx, texts, tours, turning
 from . import wiki
 from .importing import import_contacts
 from .models import (EPK, Access, Appointment, Cell, Column, Contact, Intake, Mail, MailFolder, MailState, MediaItem,
@@ -708,10 +708,39 @@ def appointment(request, pk):
         if request.POST.get('form') == 'delete':
             item.delete()
             return _to_calendar()
-        _appointment_from(request.POST, item)
-        return redirect('whirly:appointment', pk=item.pk)
+        if request.POST.get('form') == 'ours':
+            made, error = _ours_from(request, item)
+            if made:
+                return redirect('whirly:show', pk=made.pk)
+        else:
+            _appointment_from(request.POST, item)
+            return redirect('whirly:appointment', pk=item.pk)
+    else:
+        error = ''
+    ours = request.POST if error else {
+        'venue': turning.place_in(item.title, item.kind), 'date': item.start.isoformat(), 'status': Show.HELD,
+        'show_type': Show.FESTIVAL if item.kind == Appointment.FESTIVAL else ''}
     return render(request, 'whirly/appointment.html', {
-        'here': 'front', 'item': item, 'kinds': Appointment.KINDS, 'reader': request.whirly_reader})
+        'here': 'front', 'item': item, 'kinds': Appointment.KINDS, 'reader': request.whirly_reader,
+        'ours': ours, 'error': error, 'statuses': [s for s in Show.STATUSES if s[0] in OPEN], 'types': Show.TYPES,
+        'scenes': Scene.objects.order_by('name'), 'wiki_places': wiki.for_forms(),
+    }, status=400 if error else 200)
+
+
+def _ours_from(request, item):
+    """A calendar entry made a show of ours, as its form says (turning.py). Returns (Show or None, error)."""
+    post, day, status = request.POST, _date(request.POST.get('date')), request.POST.get('status')
+    if status not in OPEN:
+        return None, 'Is it wanted, pitched, held or confirmed?'
+    if not day:
+        return None, 'Which day do we play?'
+    scene = _scene(post.get('scene'))
+    venue = _venue(post.get('venue'), scene)
+    if not (scene or venue):
+        return None, 'A show needs a venue or a scene.'
+    show = Show(scene=scene or venue.scene, venue=venue, status=status, date=day)
+    show.set_kind_from(post)
+    return turning.into_show(item, show, request.whirly_reader), ''
 
 
 @private
@@ -1547,11 +1576,12 @@ def _save_card(proposal, part, made, who):
     notes, found = (part.get('notes') or '').strip(), proposal.get('found') or {}
     if 'filled' in part and 'wiki' not in part and lookup.where(found) and not (venue and venue.page):
         notes = '\n'.join(filter(None, [notes, 'Where: ' + lookup.where(found)]))      # no page to say so
-    show = Show(scene=scene or venue.scene, venue=venue, contact=contact, status=Show.WANTED,
+    status = part.get('status') if part.get('status') in OPEN else Show.WANTED
+    show = Show(scene=scene or venue.scene, venue=venue, contact=contact, status=status,
                 date=day, maybe_dates=maybe, date_note=(part.get('date_note') or '').strip()[:200], notes=notes)
     show.set_kind_from(part)
     show.save()
-    Note.objects.create(show=show, kind=Note.STATUS, written_by=who, body='wanted: added from what was pasted')
+    Note.objects.create(show=show, kind=Note.STATUS, written_by=who, body=f'{status}: added from what was pasted')
     return show, ''
 
 
@@ -1618,6 +1648,25 @@ def _keep(pk, post):
             if f'p{n}-kind' in post and not p.get('saved') and not p.get('dropped'):
                 item.proposals[n] = lookup.fill(_typed(reading.renewed(p), _part(post, f'p{n}-')))
         item.save(update_fields=['proposals'])
+
+
+def _turn(pk, n, post):
+    """Turn card `n` from something on the calendar into a show of ours, or back, keeping what's typed on every card;
+    nothing is saved from any. False if there is no such card."""
+    db = router.db_for_write(Intake)
+    with transaction.atomic(using=db):
+        item = Intake.objects.using(db).select_for_update().get(pk=pk)
+        cards = item.proposals or []
+        open_ = [i for i, p in enumerate(cards) if f'p{i}-kind' in post and not p.get('saved') and not p.get('dropped')]
+        if n not in open_ or cards[n].get('kind') not in ('event', 'show'):
+            return False
+        if post[f'p{n}-kind'] != cards[n]['kind']:       # turned already, in another tab or by a second press
+            return True
+        for i in open_:
+            cards[i] = _typed(reading.renewed(cards[i]), _part(post, f'p{i}-'))
+        cards[n] = turning.over(cards[n])
+        item.save(update_fields=['proposals'])
+    return True
 
 
 def _put_up(pk, who):
@@ -1694,6 +1743,10 @@ def intake(request, pk):
         if form == 'keep':
             _keep(item.pk, request.POST)
             return redirect('whirly:intake', pk=item.pk)
+        if (turn := re.fullmatch(r'turn-(\d{1,4})', form or '')):
+            if not _turn(item.pk, int(turn[1]), request.POST):
+                return HttpResponseBadRequest('That one is saved or left out already.')
+            return redirect(reverse('whirly:intake', args=[item.pk]) + f'#p-{turn[1]}')
         if form == 'wiki':
             _put_up(item.pk, request.whirly_reader)
             return redirect('whirly:intake', pk=item.pk)
@@ -1713,6 +1766,7 @@ def intake(request, pk):
         'people': [(f'n{n}', p.get('name')) for n, p in people], 'contacts': Contact.listed(),
         'wiki_places': wiki.for_forms(),
         'tags': Tag.objects.all(), 'types': Show.TYPES, 'kinds': Appointment.KINDS,
+        'statuses': [s for s in Show.STATUSES if s[0] in OPEN],
         'waiting': item.state == Intake.ASKED,
         # The festivals among them still to be looked up: the page asks for it, so the cards needn't wait.
         'looking': [item.proposals[n]['venue'] for n in lookup.wanted(item.proposals)] if item.state == Intake.READ and reading.key() else [],

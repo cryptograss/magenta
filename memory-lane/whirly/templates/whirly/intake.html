@@ -39,7 +39,7 @@
 {% elif item.note and item.state == 'read' %}<p class="err">{{ item.note }}</p>{% endif %}
 
 {% for n, p, error in cards %}{% if p.saved %}
-  <div class="box proposal done">✓ Saved: {% if p.saved.kind == 'contact' %}<a href="{% url 'whirly:contact' p.saved.pk %}">{{ p.saved.name }}</a>, a contact{% elif p.saved.kind == 'show' %}<a href="{% url 'whirly:show' p.saved.pk %}">{{ p.saved.name }}</a>, a wanted show{% elif p.saved.kind == 'event' %}<a href="{% url 'whirly:appointment' p.saved.pk %}">{{ p.saved.name }}</a>, on the calendar{% else %}{{ p.saved.name }}, a place{% endif %}.
+  <div class="box proposal done">✓ Saved: {% if p.saved.kind == 'contact' %}<a href="{% url 'whirly:contact' p.saved.pk %}">{{ p.saved.name }}</a>, a contact{% elif p.saved.kind == 'show' %}<a href="{% url 'whirly:show' p.saved.pk %}">{{ p.saved.name }}</a>, a show of ours{% elif p.saved.kind == 'event' %}<a href="{% url 'whirly:appointment' p.saved.pk %}">{{ p.saved.name }}</a>, on the calendar{% else %}{{ p.saved.name }}, a place{% endif %}.
     {% if p.saved.kind == 'place' %}{% if p.page.page %}<a href="{{ p.page.page_url }}">Its PickiPedia page</a>.{% else %}<a href="{{ p.page.new_page_url }}" target="_blank" rel="noopener">Start its PickiPedia page ↗</a>{% if p.infobox %} with this:<pre class="infobox">{{ p.infobox }}</pre>{% endif %}{% endif %}{% endif %}
     {% if p.wiki %}{% for title, how, url in p.wiki.pages %}{% if forloop.first %}On PickiPedia: {% else %}, {% endif %}<a href="{{ url }}">{{ title }}</a>{% if how == 'there' %} (there already, left as it was){% endif %}{% if forloop.last %}.{% endif %}{% endfor %}
       {% if p.wiki.moved %}You changed the days, so this year's page wasn't made.{% endif %}
@@ -49,13 +49,16 @@
 {% endif %}{% endfor %}
 
 {% if open %}<form method="post" id="cards">{% csrf_token %}
+{# Enter in a box presses a form's first button: that's Save, as before, and not one that turns a card. #}
+<button type="submit" name="form" value="save" tabindex="-1" aria-hidden="true" style="position:absolute; left:-9999px">Save</button>
 {% if looking %}<p class="looking" id="looking"><span id="looking-says">Looking up {{ looking|join:", " }} on the web: its days, where it is, how to play it. About ten seconds.</span>
   <button type="submit" name="form" value="keep" formnovalidate class="quiet" id="keep" hidden>Fill it in</button></p>{% endif %}
 {% if errors %}<p class="err">Nothing is saved yet: see below.</p>{% endif %}
 {% for n, p, error in cards %}{% if not p.saved and not p.dropped %}{% with pre=n|stringformat:"s" %}{% with f="p"|add:pre|add:"-" %}
   <fieldset class="box proposal" id="p-{{ n }}"><input type="hidden" name="{{ f }}kind" value="{{ p.kind }}">
     <label class="take"><input type="checkbox" name="{{ f }}take" value="yes"{% if not p.left_out %} checked{% endif %}>
-      {% if p.kind == 'contact' %}A contact{% elif p.kind == 'show' %}A show, wanted{% elif p.kind == 'event' %}On the calendar, not a show of ours{% else %}A place{% endif %}</label>
+      {% if p.kind == 'contact' %}A contact{% elif p.kind == 'show' %}A show of ours{% elif p.kind == 'event' %}On the calendar, not a show of ours{% else %}A place{% endif %}</label>
+    {% if p.kind == 'show' or p.kind == 'event' %}<p class="small" style="margin-top:0"><button type="submit" name="form" value="turn-{{ n }}" formnovalidate class="quiet">{% if p.kind == 'event' %}🎪 It is a show of ours{% else %}📅 Not ours: just for the calendar{% endif %}</button></p>{% endif %}
     {% if error %}<p class="err">{{ error }}</p>{% endif %}
     {% if p.filled %}<input type="hidden" name="{{ f }}filled" value="yes">{% endif %}
     {% if p.found.why %}<p class="muted small">{{ p.venue }} wasn't looked up: {{ p.found.why }}.</p>
@@ -84,6 +87,8 @@
       <div><label for="{{ f }}maybe">Or possible days</label><input type="text" id="{{ f }}maybe" name="{{ f }}maybe_dates" value="{{ p.maybe_dates|default:"" }}" placeholder="March 12 to 14, 3/20/2027"></div>
       <div><label for="{{ f }}window">When, in words</label><input type="text" id="{{ f }}window" name="{{ f }}date_note" value="{{ p.date_note }}"></div>
       <div><label for="{{ f }}scene">Scene</label><input type="text" id="{{ f }}scene" name="{{ f }}scene" value="{{ p.scene }}" placeholder="Nashville, Tampa Bay…"></div>
+      <div><label for="{{ f }}status">Status</label><select id="{{ f }}status" name="{{ f }}status">
+        {% for value, label in statuses %}<option value="{{ value }}"{% if p.status == value %} selected{% endif %}>{{ label }}{% if value == 'confirmed' %}: its date goes on our public page{% endif %}</option>{% endfor %}</select></div>
       <div><label for="{{ f }}type">Type</label><select id="{{ f }}type" name="{{ f }}show_type"><option value="">not said</option>
         {% for value, label in types %}<option value="{{ value }}"{% if p.show_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     </div>
