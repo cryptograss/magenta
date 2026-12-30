@@ -69,8 +69,12 @@ class Client:
             raise JMAPError('session', 'no mail account for this token')
 
     def call(self, *calls, using=(CORE, MAIL)):
-        """Make the method calls, given as (name, arguments) with accountId filled in; returns each answer's
-        arguments in order. An error answer raises JMAPError."""
+        """Make the method calls, given as (name, arguments) with accountId filled in; returns each call's answer, its
+        arguments, in order. An error answer raises JMAPError.
+
+        A call may be answered twice: EmailSubmission/set's onSuccessUpdateEmail makes an Email/set of its own, answered
+        after it under the same id (RFC 8621, 7.5). By then the call itself is done, so that second answer is only
+        logged if it went wrong."""
         method_calls = [[name, {'accountId': self.account, **args}, f'c{n}'] for n, (name, args) in enumerate(calls)]
         try:
             r = requests.post(self.session['apiUrl'], headers=self._headers(), timeout=TIMEOUT,
@@ -79,12 +83,16 @@ class Client:
             raise JMAPError('unreachable', e.__class__.__name__)
         if r.status_code != 200:
             raise JMAPError('request', f'HTTP {r.status_code}')
-        out = []
-        for name, args, _ in r.json().get('methodResponses', []):
+        answers = {}
+        for name, args, tag in r.json().get('methodResponses', []):
+            if tag in answers:
+                if name == 'error' or args.get('notUpdated'):
+                    logger.warning('whirly mail: done, but not what follows from it: %s', args.get('type') or args['notUpdated'])
+                continue
             if name == 'error':
                 raise JMAPError(args.get('type', 'error'), args.get('description', ''))
-            out.append(args)
-        return out
+            answers[tag] = args
+        return list(answers.values())
 
     # --- reading ---
 
@@ -189,7 +197,7 @@ class Client:
     def send(self, identity_id, sender, to, subject, text, in_reply_to=None, references=None, name='',
              files=()):
         """Send a plain-text email, with files already uploaded ({blobId, name, type}); it lands in Sent.
-        Returns the new email's id."""
+        Returns what Fastmail says of the new email: its id, threadId and blobId."""
         boxes = self.mailboxes()
         drafts, sent = boxes.get('drafts'), boxes.get('sent')
         if not drafts or not sent:
@@ -222,7 +230,7 @@ class Client:
         if 'send' not in (submitted.get('created') or {}):
             why = (submitted.get('notCreated') or {}).get('send', {})
             raise JMAPError(why.get('type', 'notSent'), why.get('description', ''))
-        return made['created']['draft']['id']
+        return made['created']['draft']
 
     # --- waiting ---
 

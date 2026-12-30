@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from email.utils import formataddr
 
 from django.core.cache import cache
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from . import eml, jmap
 from .models import Contact, Mail, MailState
@@ -129,7 +129,13 @@ def list_files_again(client=None):
 def keep(email, boxes):
     """A Mail from a JMAP Email, saved; None if it's one we leave (a draft, junk, the bin, or already kept)."""
     roles = {role for role, box in boxes.items() if box in (email.get('mailboxIds') or {})}
-    if roles & SKIP_ROLES or Mail.objects.filter(jmap_id=email['id']).exists():
+    if roles & SKIP_ROLES:
+        return None
+    have = Mail.objects.filter(jmap_id=email['id']).first()
+    if have:
+        if not have.message_id:                          # one Whirly sent: Fastmail gave it its Message-ID on the way out
+            have.message_id = ((email.get('messageId') or [''])[0])[:500]
+            have.save(update_fields=['message_id'])
         return None
     out = 'sent' in roles
     senders = _addresses(email.get('from'))
@@ -174,7 +180,12 @@ def read(client=None):
         kept = 0
         with transaction.atomic(using=Mail.objects.db):
             for email in client.emails(ids):
-                if keep(email, boxes):
+                try:
+                    with transaction.atomic(using=Mail.objects.db):
+                        item = keep(email, boxes)
+                except IntegrityError:                   # one Whirly is sending: send() kept it a moment before
+                    continue
+                if item:
                     kept += 1
         state.value, state.error = new_state, ''
     except jmap.JMAPError as e:
@@ -250,16 +261,23 @@ def send(sender, to, subject, text, written_by, answering=None, client=None, att
     for f in attached:
         kind = file_type(f.content_type)
         ready.append({'blobId': client.upload(f, kind), 'name': file_name(f.name), 'type': kind, 'size': f.size})
-    email_id = client.send(identity, sender, to, subject, text,
-                           in_reply_to=answering.message_id if answering and answering.message_id else None,
-                           references=answering.references if answering else None, files=ready)
+    new = client.send(identity, sender, to, subject, text,
+                      in_reply_to=answering.message_id if answering and answering.message_id else None,
+                      references=answering.references if answering else None, files=ready)
     contact = Contact.objects.filter(email__iexact=to[0]).first() if to else None
-    return Mail.objects.create(
-        jmap_id=email_id, thread_id=answering.thread_id if answering else '', direction=Mail.OUT,
-        ours=sender.lower(), sender=sender, sender_email=sender.lower(), to=', '.join(to), subject=subject[:500],
+    contact = contact or (answering.contact if answering else None)
+    show = answering.show if answering else None
+    # The reader (whirly_mail) hears of it from Fastmail as it goes, and may have kept it already.
+    item, made = Mail.objects.get_or_create(jmap_id=new['id'], defaults=dict(
+        thread_id=new.get('threadId') or (answering.thread_id if answering else ''), blob_id=new.get('blobId') or '',
+        direction=Mail.OUT, ours=sender.lower(), sender=sender, sender_email=sender.lower(), to=', '.join(to), subject=subject[:500],
         references=(list(answering.references) + [answering.message_id]) if answering and answering.message_id else [],
         text=text, attachments=[{k: f[k] for k in ('name', 'type', 'size')} for f in ready], received_at=datetime.now(timezone.utc), seen=True, sent_by=written_by,
-        contact=contact or (answering.contact if answering else None), show=answering.show if answering else None)
+        contact=contact, show=show))
+    if not made:
+        item.sent_by, item.contact, item.show = written_by, contact or item.contact, show or item.show
+        item.save(update_fields=['sent_by', 'contact', 'show'])
+    return item
 
 
 def senders(also=''):
