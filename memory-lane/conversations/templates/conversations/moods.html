@@ -9297,12 +9297,15 @@
   // A merger signed in with their key (services/merge_orders.can_press): /merge and a 🪢 ask's Merge… open the sheet.
   const CAN_MERGE = {{ can_merge|yesno:'true,false' }};
   const AGENT_COMMAND = /^\/(compact|context|usage|cost)\s+(?:@?[\w.-]+\s*,\s*)*@?([\w.-]*)$/i;
+  const LEND_COMMAND = /^\/lend\s+@?([\w.-]*)$/i;
   function wordAtCaret() {
     const upto = sayBox.value.slice(0, sayBox.selectionStart);
     const slash = upto.match(/^\/([a-z]*)$/i);
     if (slash) return { kind: 'command', start: 1, prefix: slash[1].toLowerCase() };
     const forAgent = upto.match(AGENT_COMMAND);
     if (forAgent) return { kind: 'command-agent', start: upto.length - forAgent[2].length, prefix: forAgent[2].toLowerCase() };
+    const lendTo = upto.match(LEND_COMMAND);
+    if (lendTo) return { kind: 'command-person', start: upto.length - lendTo[1].length, prefix: lendTo[1].toLowerCase() };
     // A clip plays wherever its line sits (Justin, 21 Nov), so names are suggested on any line, not only the first.
     const y = upto.split('\n').pop().match(/^\/(?:clips?|yarn)(?:\s+forget)?\s+([a-z0-9_-]*)$/i);
     if (y) return { kind: 'clips', start: upto.length - y[1].length, prefix: y[1].toLowerCase() };
@@ -9458,6 +9461,15 @@
       // Which agents it's for: one, or several with commas; then (for /compact) what to keep.
       choices = people.filter(p => !p.is_human && p.name.startsWith(at.prefix)).map(p => p.name).sort()
         .map(n => ({ insert: n + ' ', html: `${icon(n)}${esc(n)}<small>emergent · more with a comma: ${esc(n)},…</small>` }));
+    } else if (at.kind === 'command-person') {
+      // Who /lend may lend waking to: people, not yourself (services/wake_loans.py), found by either name; what's
+      // put in is the name here, the one the command takes (Justin, 30 Dec 2026). What follows the name isn't
+      // offered: Enter takes what's offered, and a loan of tools is asked for in so many words.
+      const here = new Set((moods.find(m => m.slug === current) || {}).participants || []);
+      choices = people.filter(p => p.is_human && p.name !== viewer).map(p => p.name)
+        .filter(n => n.startsWith(at.prefix) || shown(n).toLowerCase().startsWith(at.prefix))
+        .sort(atOrder(here)).slice(0, 8)
+        .map(n => ({ insert: n + ' ', html: `${icon(n)}${esc(n)}<small>${shown(n) !== n ? esc(shown(n)) + ' · ' : ''}person${here.has(n) ? '' : ' · not here yet'}</small>` }));
     } else if (at.kind === 'mood') {
       // By its slug (#interfaces.threads), its thread name, or the words of its title; open first, local threads prioritized.
       const p = at.prefix;
