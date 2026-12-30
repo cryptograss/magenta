@@ -3707,7 +3707,7 @@
         <div class="meta">${block ? block + ' · ' : ''}${m.message_count != null ? m.message_count.toLocaleString() + ' messages in the record' : ''}</div>
         <div class="people" id="people">${(m.participants || []).map(n =>
           `<span class="who ${human[n] ? 'human' : 'agent'}" data-who="${esc(n)}"${human[n] ? '' : whoStyle(n)}>${icon(n)}${nameHtml(n)}${tokenBadges(n)}</span>`).join('')}</div>
-        <div class="macts"><a href="/moods/${encodeURIComponent(m.slug)}/instructions/" title="What magent is told here: its instructions, this Mood's settings, what each wake says">instructions</a><a href="${moodFolder(m)}" target="_blank" rel="noopener" title="The pictures, video, sound and PDFs left in this Mood's folder on hunter">folder</a>${keyHolder ? `<button type="button" class="newthread" title="Open a thread from here: a Mood of its own, its emergents forked from where they are here, or fresh">⑂ thread</button>` : ''}</div>`;
+        <div class="macts"><a href="/moods/${encodeURIComponent(m.slug)}/instructions/" title="What magent is told here: its instructions, this Mood's settings, what each wake says">instructions</a><a href="${moodFolder(m)}" target="_blank" rel="noopener" title="The pictures, video, sound and PDFs left in this Mood's folder on hunter">folder</a>${keyHolder && !m.thread_of ? `<button type="button" class="newthread" title="Open a thread from here: a Mood of its own, its emergents forked from where they are here, or fresh">⑂ thread</button>` : ''}</div>`;
   }
   moodbar.addEventListener('click', e => {
     if (!e.target.closest('.headhandle, .mbar')) return;
@@ -6135,10 +6135,9 @@
       drawCloseModel(parent);
       closeBox.showModal();
     } else if (e.target.closest('.mood-head .movethread')) {
-      // Moving: to any open Mood but its own and those under it (the server says no to those too).
+      // Moving: to any open Mood but its own, and not to a thread: they go one deep (the server says no to those too).
       const parent = (headMood || {}).thread_of || '';
-      const under = slug => { for (let m = moods.find(x => x.slug === slug), n = 0; m && n < 50; m = moods.find(x => x.slug === m.thread_of), n++) if (m.slug === current) return true; return false; };
-      const choices = moods.filter(m => !m.archived && m.slug !== parent && !under(m.slug)).map(m => m.slug).sort();
+      const choices = moods.filter(m => !m.archived && m.slug !== parent && !m.thread_of).map(m => m.slug).sort();
       document.getElementById('moveTitle').textContent = `#${current}`;
       wordsFrom(document.getElementById('moveToWords'), 'move-to').innerHTML = said('move-to');
       document.getElementById('moveTo').innerHTML = '<option value="">…</option>'

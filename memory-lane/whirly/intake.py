@@ -68,7 +68,7 @@ def where(slug, by):
         return slug
     parent_slug, name = slug.rsplit('.', 1)
     parent, person = Mood.by_slug(parent_slug), ThinkingEntity.objects.filter(name=(by or '').lower()).first()
-    if parent is None or person is None or not name:
+    if parent is None or parent.thread_of_id is not None or person is None or not name:  # threads go one deep
         return slug
     had = Mood.holder(name, thread_of=parent)
     if had is not None:                          # it is there by another slug (its name taken once, and renamed)
