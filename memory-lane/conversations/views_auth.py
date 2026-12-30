@@ -1344,6 +1344,9 @@ def api_new_mood(request):
         parent = Mood.by_slug(str(body['thread_of']).lstrip('#'))
         if parent is None:
             return JsonResponse({'error': 'no such Mood to open a thread from'}, status=404)
+        if parent.thread_of_id is not None:  # one level (Justin, #interfaces, 30 Dec 2026)
+            return JsonResponse({'error': f'#{parent.slug} is a thread itself: open this one from '
+                                          f'#{parent.thread_of.slug}'}, status=400)
     fork = bool(parent) and body.get('fork', True) is not False
     taken = name_taken(title, thread_of=parent)
     if taken:
@@ -1500,6 +1503,8 @@ def api_move_thread(request, slug):
                                 status=400)
         seen.add(walk.pk)
         walk = walk.thread_of
+    if to.thread_of_id is not None:  # one level (Justin, #interfaces, 30 Dec 2026)
+        return JsonResponse({'error': f'#{to.slug} is a thread itself: a thread goes under a Mood'}, status=400)
     from .services import settings as knobs
     if to.slug in knobs.archived_slugs():
         return JsonResponse({'error': f'#{to.slug} is archived: open it again first'}, status=400)
