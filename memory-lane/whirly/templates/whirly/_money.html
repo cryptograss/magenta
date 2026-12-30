@@ -1,0 +1,14 @@
+{# What a show or a tour brings in and costs: `money`, its lines, and the form for another. #}
+{% for l in money %}<div class="cash"><span class="k">{{ l.get_kind_display }}{% if l.what %} <span class="muted">{{ l.what }}</span>{% endif %}</span>
+  <span class="amt">{% if l.came_to is not None %}<s class="muted">{{ l.amount }}</s> {{ l.came_to_shown }}{% else %}{{ l.amount }}{% endif %} <span class="muted">{% if l.comes_in %}in{% else %}out{% endif %}</span></span>
+  <details><summary aria-label="Change {{ l.get_kind_display }}">⋯</summary>
+    <form method="post">{% csrf_token %}<input type="hidden" name="line" value="{{ l.pk }}">
+      <input type="text" name="came_to" value="{{ l.came_to|default_if_none:'' }}" placeholder="came to, in all" aria-label="What it came to, in all" inputmode="decimal">
+      <button type="submit" name="form" value="money_came">Save</button> <button type="submit" name="form" value="money_drop" class="quiet">Remove</button></form></details></div>
+{% endfor %}
+<form class="cash-add" method="post">{% csrf_token %}<input type="hidden" name="form" value="money_add">
+  <select name="kind" aria-label="What sort">{% if not tour %}<optgroup label="In">{% for v, l in money_ins %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</optgroup>{% endif %}<optgroup label="Out">{% for v, l in money_outs %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</optgroup>{% if tour %}<optgroup label="In">{% for v, l in money_ins %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</optgroup>{% endif %}</select>
+  <input type="text" name="amount" required placeholder="500, or 200 to 600" aria-label="How much, in dollars">
+  <input type="text" name="times" placeholder="× 1" aria-label="How many times" inputmode="numeric" class="times">
+  <input type="text" name="what" maxlength="200" placeholder="what (optional)" aria-label="What it is" class="what">
+  <button type="submit" class="quiet">Add</button></form>

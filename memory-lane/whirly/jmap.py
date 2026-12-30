@@ -69,8 +69,12 @@ class Client:
             raise JMAPError('session', 'no mail account for this token')
 
     def call(self, *calls, using=(CORE, MAIL)):
-        """Make the method calls, given as (name, arguments) with accountId filled in; returns each answer's
-        arguments in order. An error answer raises JMAPError."""
+        """Make the method calls, given as (name, arguments) with accountId filled in; returns each call's answer, its
+        arguments, in order. An error answer raises JMAPError.
+
+        A call may be answered twice: EmailSubmission/set's onSuccessUpdateEmail makes an Email/set of its own, answered
+        after it under the same id (RFC 8621, 7.5). By then the call itself is done, so that second answer is only
+        logged if it went wrong."""
         method_calls = [[name, {'accountId': self.account, **args}, f'c{n}'] for n, (name, args) in enumerate(calls)]
         try:
             r = requests.post(self.session['apiUrl'], headers=self._headers(), timeout=TIMEOUT,
@@ -79,12 +83,16 @@ class Client:
             raise JMAPError('unreachable', e.__class__.__name__)
         if r.status_code != 200:
             raise JMAPError('request', f'HTTP {r.status_code}')
-        out = []
-        for name, args, _ in r.json().get('methodResponses', []):
+        answers = {}
+        for name, args, tag in r.json().get('methodResponses', []):
+            if tag in answers:
+                if name == 'error' or args.get('notUpdated'):
+                    logger.warning('whirly mail: done, but not what follows from it: %s', args.get('type') or args['notUpdated'])
+                continue
             if name == 'error':
                 raise JMAPError(args.get('type', 'error'), args.get('description', ''))
-            out.append(args)
-        return out
+            answers[tag] = args
+        return list(answers.values())
 
     # --- reading ---
 
@@ -100,10 +108,10 @@ class Client:
         (got,) = self.call(('Email/get', {'ids': [], 'properties': ['id']}))
         return got['state']
 
-    def latest(self, limit):
-        """The ids of the newest `limit` emails, newest first."""
-        (got,) = self.call(('Email/query', {'sort': [{'property': 'receivedAt', 'isAscending': False}],
-                                            'limit': limit}))
+    def latest(self, limit, box=None):
+        """The ids of the newest `limit` emails (in the mailbox of that id, if one is given), newest first."""
+        (got,) = self.call(('Email/query', {**({'filter': {'inMailbox': box}} if box else {}),
+                                            'sort': [{'property': 'receivedAt', 'isAscending': False}], 'limit': limit}))
         return got.get('ids', [])
 
     def changes(self, since):
@@ -117,9 +125,11 @@ class Client:
                 break
         return created, state
 
+    # What a mailing list says of itself (RFC 2369, RFC 2919), in the forms RFC 8621 4.1.2 allows each.
+    BULK_HEADERS = ['header:List-Unsubscribe:asURLs', 'header:List-Id:asText', 'header:Precedence:asText']
     PROPERTIES = ['id', 'blobId', 'threadId', 'mailboxIds', 'keywords', 'receivedAt', 'sentAt', 'messageId',
                   'inReplyTo', 'references', 'from', 'to', 'cc', 'replyTo', 'subject', 'textBody', 'bodyValues',
-                  'attachments']
+                  'attachments', *BULK_HEADERS]
 
     def emails(self, ids):
         """The emails, as JMAP gives them, with their text parts' words in bodyValues."""
@@ -132,15 +142,16 @@ class Client:
 
     # --- moving ---
 
-    def move(self, ids, role):
-        """Put emails in the mailbox with this role, and in no other. Returns {id: error type} for those it couldn't
+    def move(self, ids, role, keywords=None):
+        """Put emails in the mailbox with this role, and in no other; and set or clear `keywords` ({'$junk': True}). Returns {id: error type} for those it couldn't
         move; 'notFound' is one the mailbox hasn't got any more."""
         box = self.mailboxes().get(role)
         if not box:
             raise JMAPError('mailboxes', f'no {role} mailbox')
         failed = {}
+        patch = {'mailboxIds': {box: True}, **{f'keywords/{k}': True if on else None for k, on in (keywords or {}).items()}}
         for start in range(0, len(ids), 200):
-            (got,) = self.call(('Email/set', {'update': {i: {'mailboxIds': {box: True}} for i in ids[start:start + 200]}}))
+            (got,) = self.call(('Email/set', {'update': {i: patch for i in ids[start:start + 200]}}))
             failed.update({i: why.get('type', 'error') for i, why in (got.get('notUpdated') or {}).items()})
         return failed
 
@@ -189,7 +200,7 @@ class Client:
     def send(self, identity_id, sender, to, subject, text, in_reply_to=None, references=None, name='',
              files=()):
         """Send a plain-text email, with files already uploaded ({blobId, name, type}); it lands in Sent.
-        Returns the new email's id."""
+        Returns what Fastmail says of the new email: its id, threadId and blobId."""
         boxes = self.mailboxes()
         drafts, sent = boxes.get('drafts'), boxes.get('sent')
         if not drafts or not sent:
@@ -222,7 +233,7 @@ class Client:
         if 'send' not in (submitted.get('created') or {}):
             why = (submitted.get('notCreated') or {}).get('send', {})
             raise JMAPError(why.get('type', 'notSent'), why.get('description', ''))
-        return made['created']['draft']['id']
+        return made['created']['draft']
 
     # --- waiting ---
 

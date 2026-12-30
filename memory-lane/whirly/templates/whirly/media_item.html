@@ -11,6 +11,7 @@
 <form class="box" method="post">{% csrf_token %}<input type="hidden" name="form" value="details">
   {% include "whirly/_media_fields.html" with m=item %}
   <p style="margin-bottom:0"><button type="submit">Save</button></p>
+  {% include "whirly/_added.html" with it=item %}
 </form>
 <form method="post" style="margin-top:14px" onsubmit="return confirm('Forget this one?')">{% csrf_token %}<input type="hidden" name="form" value="delete"><button type="submit" class="quiet">Forget it</button></form>
 {% endblock %}

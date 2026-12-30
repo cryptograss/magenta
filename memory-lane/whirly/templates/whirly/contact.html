@@ -13,7 +13,7 @@
 {% block main %}
 <p class="muted"><a href="{% url 'whirly:contacts' %}">← Contacts</a></p>
 <h1>{{ person.name }} {% for t in person.tags.all %}<span class="t">{{ t.name }}</span> {% endfor %}</h1>
-<p class="lede">{% for v in places %}{% if not forloop.first %}, {% endif %}{% if v.page_url %}<a href="{{ v.page_url }}">{{ v.name }}</a>{% else %}{{ v.name }}{% endif %}{% if v.where %} ({{ v.where }}){% endif %}{% endfor %}
+<p class="lede">{% for v in places %}{% if not forloop.first %}, {% endif %}{% if v.page_url %}<a href="{{ v.page_url }}">{{ v.name }}</a>{% else %}{{ v.name }}{% endif %} <a class="muted" href="{% url 'whirly:venue' v.pk %}" title="Its people, shows and mail in Whirly">🌀</a>{% if v.where %} ({{ v.where }}){% endif %}{% endfor %}
   {% if person.email %} · <a href="mailto:{{ person.email }}">{{ person.email }}</a>{% endif %}
   {% if person.phone %} · <a href="tel:{{ person.phone }}">{{ person.phone }}</a>{% endif %}
   {% if person.website %} · <a href="{{ person.website }}" rel="noopener noreferrer">{{ person.website }}</a>{% endif %}
@@ -24,6 +24,7 @@
     {% if error %}<p class="err">{{ error }}</p>{% endif %}
     {% include "whirly/_contact_fields.html" with c=person chosen=mine p="c-" %}
     <p style="margin-bottom:0"><button type="submit">Save</button></p>
+    {% include "whirly/_added.html" with it=person %}
   </form>
   <section>
     <h2 style="margin-top:0">Media</h2>

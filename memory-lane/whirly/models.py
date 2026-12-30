@@ -14,7 +14,9 @@ The design is on PickiPedia, at Cryptograss/Whirly (contemplation). In short:
 """
 
 import re
-from datetime import date
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import quote
 
 from django.conf import settings
@@ -30,7 +32,36 @@ def wiki_url(title):
     return f"{base}/wiki/{quote(title.replace(' ', '_'), safe='/:_,()')}"
 
 
-class Scene(models.Model):
+_at_it = ContextVar('whirly_at_it', default='')
+
+
+@contextmanager
+def done_by(name):
+    """Whatever is added to Whirly inside this is `name`'s doing. Every page of Whirly's is (views.private)."""
+    was = _at_it.set(name or '')
+    try:
+        yield
+    finally:
+        _at_it.reset(was)
+
+
+class Added(models.Model):
+    """Keeps who added it, however it came to be added: typed in, pasted, imported, or made along with something else
+    (Justin, #interfaces.whirly, 30 Dec 2026: "let's start keeping the who and when of data additions"). Blank for
+    what was here before, and for what no person at Whirly's pages added. When is each one's created_at."""
+
+    added_by = models.CharField(max_length=100, blank=True, editable=False)
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and not self.added_by:
+            self.added_by = _at_it.get()
+        super().save(*args, **kwargs)
+
+
+class Scene(Added):
     """A place we want to play in: a town's or a region's music, as people there know it."""
 
     name = models.CharField(max_length=200, unique=True)
@@ -76,7 +107,7 @@ class Scene(models.Model):
         return scene, made
 
 
-class Venue(models.Model):
+class Venue(Added):
     """A room, a festival or an event; and, since a contact is from one, a station, a podcast or a paper. What it is
     (its town, its website, where it is) lives on its PickiPedia page; here, only which page, which scene, and what
     we think of it."""
@@ -175,7 +206,7 @@ class Tag(models.Model):
         return out
 
 
-class Contact(models.Model):
+class Contact(Added):
     """Someone we work with: a talent buyer, a radio DJ, a podcast host, a writer. Their tags say which; `venues` is
     every place they book, play records for or write for, each a reference to its PickiPedia page where it has one
     (Justin, 24 Dec 2026: a role field and a typed-in station or venue said the same things twice). Private."""
@@ -261,7 +292,7 @@ def instagram_handle(text):
     return text
 
 
-class EPK(models.Model):
+class EPK(Added):
     """An electronic press kit. Several, for different rooms: one for bluegrass venues and
     festivals, one for crypto, AI and cypherpunk events (Justin, 14 Dec 2026)."""
 
@@ -270,6 +301,7 @@ class EPK(models.Model):
     meant_for = models.CharField(max_length=200, blank=True, help_text='Which rooms it is for.')
     public = models.BooleanField(default=False, help_text='Listed on the public page. Off: only sent to whom we pitch.')
     notes = models.TextField(blank=True, help_text='Private.')
+    created_at = models.DateTimeField(auto_now_add=True, null=True, help_text='Unknown for one from before 30 Dec 2026.')
 
     class Meta:
         ordering = ['name']
@@ -323,6 +355,7 @@ class Show(models.Model):
         (DECLINED, 'Declined'),
         (CANCELLED, 'Cancelled'),
     ]
+    LIVE = [WANTED, PITCHED, HELD, CONFIRMED]         # still ahead of us
     # Where a show goes next, in the usual run of things. Any status can still be set by hand.
     ONWARD = {
         WANTED: [PITCHED, CANCELLED],
@@ -399,13 +432,30 @@ class Show(models.Model):
                 pass
         return sorted(out)
 
+    def people_ids(self):
+        """Whose mail is about this show: who we're booking it with, whom it was pitched to, and the venue's people."""
+        ids = set(self.pitches.exclude(contact=None).values_list('contact', flat=True))
+        if self.contact_id:
+            ids.add(self.contact_id)
+        if self.venue_id:
+            ids.update(self.venue.contacts.values_list('pk', flat=True))
+        return ids
+
+    def over_since(self):
+        """When it was played, declined or cancelled, as near as we know."""
+        last = self.whirly_notes.filter(kind=Note.STATUS).order_by('-created_at').values_list('created_at', flat=True).first()
+        ends = [last or self.updated_at]
+        if self.date:
+            ends.append(datetime.combine(self.date, time(12), tzinfo=timezone.utc))
+        return max(ends)
+
     @property
     def is_sketch(self):
         """Nothing but a place and maybe some days: put on a tour's map, and nobody has done anything about it yet."""
         said = (self.venue_id, self.contact_id, self.date_note, self.deal, self.lodging, self.wiki_show_title, self.show_type,
                 self.sound, self.lights, self.doors_time, self.show_time, self.ticket_stubs, self.set_stones, self.notes)
         return (self.status == self.WANTED and not any(said) and not self.pitches.exists() and not self.mail.exists()
-                and not self.texts.exists() and not self.whirly_notes.exclude(kind=Note.STATUS).exists())
+                and not self.texts.exists() and not self.money.exists() and not self.whirly_notes.exclude(kind=Note.STATUS).exists())
 
     @property
     def maybe_text(self):
@@ -491,7 +541,57 @@ class Show(models.Model):
         )
 
 
-class Pitch(models.Model):
+class Money(models.Model):
+    """One thing a show or a tour brings in or costs (whirly/money.py). A range until it's known; `came_to` once it is.
+    Private, as the deal is."""
+
+    INS = [('guarantee', 'Guarantee'), ('door', 'Door or tickets'), ('merch', 'Merch'), ('tips', 'Tips'), ('in', 'Other money in')]
+    OUTS = [('travel', 'Getting there'), ('lodging', 'Lodging'), ('food', 'Food'), ('players', 'Players'),
+            ('production', 'Sound and lights'), ('commission', 'Commission'), ('out', 'Other cost')]
+    KINDS = INS + OUTS
+
+    show = models.ForeignKey(Show, null=True, blank=True, on_delete=models.CASCADE, related_name='money')
+    tour = models.ForeignKey(Tour, null=True, blank=True, on_delete=models.CASCADE, related_name='money')
+    kind = models.CharField(max_length=20, choices=KINDS)
+    what = models.CharField(max_length=200, blank=True)
+    low = models.DecimalField(max_digits=10, decimal_places=2)
+    high = models.DecimalField(max_digits=10, decimal_places=2)
+    times = models.PositiveIntegerField(default=1, help_text='How many of it: nights, players, tanks.')
+    came_to = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text='What it really was, in all.')
+    added_by = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+        verbose_name_plural = 'money'
+        constraints = [models.CheckConstraint(
+            condition=models.Q(show=None, tour__isnull=False) | models.Q(show__isnull=False, tour=None),
+            name='whirly_money_show_or_tour')]
+
+    def __str__(self):
+        return f'{self.get_kind_display()}: {self.amount}'
+
+    @property
+    def comes_in(self):
+        return self.kind in dict(self.INS)
+
+    @property
+    def counted(self):
+        """(least, most) of it, in all."""
+        return (self.came_to,) * 2 if self.came_to is not None else (self.low * self.times, self.high * self.times)
+
+    @property
+    def amount(self):
+        from .money import span
+        return span(self.low, self.high) + (f' × {self.times}' if self.times > 1 else '')
+
+    @property
+    def came_to_shown(self):
+        from .money import shown
+        return shown(self.came_to) if self.came_to is not None else ''
+
+
+class Pitch(Added):
     """Which EPK went to which talent buyer, for which show, and when."""
 
     show = models.ForeignKey(Show, on_delete=models.CASCADE, related_name='pitches')
@@ -670,7 +770,7 @@ class Cell(models.Model):
         return f'{self.column}, {self.day}: {self.text}'
 
 
-class PressRelease(models.Model):
+class PressRelease(Added):
     """A press release: what we said, and when. Who it went to is the media items pitched with it.
 
     Written together in Whirly, in markdown (whirly/marks.py), by whoever is let in (Justin, #interfaces.other-web,
@@ -735,7 +835,7 @@ class PressImage(models.Model):
         return 'png' if self.mime == 'image/png' else 'jpg'
 
 
-class MediaItem(models.Model):
+class MediaItem(Added):
     """Radio play, a podcast appearance, an article, a video: anything but a show that puts the music in front of
     people, from the moment we pitch it (Justin, 17 Dec 2026). A press release sent to someone is one of these,
     pitched, with the release named."""
@@ -811,9 +911,38 @@ class MailFolder(models.Model):
 
 
 class MailQuerySet(models.QuerySet):
+    # What comes first (Justin, #interfaces.whirly, 29 Dec 2026: "some kind of spam protection / priority mail marking"):
+    # what someone starred; and, unless someone took the star off, mail from a contact (their newsletters aside), an
+    # answer to something we sent, and whatever is filed under a show. Mail.why says which, by the same rule.
+    FIRST = models.Q(priority=True) | models.Q(priority=None) & (
+        models.Q(contact__isnull=False, bulk=False) | models.Q(answers=True) | models.Q(show__isnull=False))
+
     def here(self):
-        """What hasn't been deleted."""
-        return self.filter(trashed_at=None)
+        """What hasn't been deleted, and isn't junk."""
+        return self.filter(trashed_at=None, junked_at=None)
+
+    def came(self):
+        """What came in, newsletters and the like left out."""
+        return self.here().filter(direction=Mail.IN).filter(self.FIRST | models.Q(bulk=False))
+
+    def first_class(self):
+        return self.here().filter(self.FIRST, direction=Mail.IN)
+
+    def newsletters(self):
+        return self.here().filter(direction=Mail.IN, bulk=True).exclude(pk__in=self.model.objects.first_class().values('pk'))
+
+    def about(self, show):
+        """The mail that belongs on a show's page: what's filed under it, and what its people wrote, or we wrote them,
+        that isn't filed under another. A show that's over takes no more of theirs after a month."""
+        theirs = models.Q(show=None, contact__in=show.people_ids())
+        if show.status not in Show.LIVE:
+            theirs &= models.Q(received_at__lte=show.over_since() + timedelta(30))
+        return self.here().filter(models.Q(show=show) | theirs)
+
+    def with_venue(self, venue):
+        """The same for a venue: its shows' mail, and its people's that isn't filed under a show somewhere else."""
+        return self.here().filter(models.Q(show__venue=venue)
+                                  | models.Q(show=None, contact__in=venue.contacts.values('pk')))
 
 
 class Mail(models.Model):
@@ -850,6 +979,13 @@ class Mail(models.Model):
     trashed_at = models.DateTimeField(null=True, blank=True, db_index=True,
                                       help_text="When it was deleted: it's in the trash, here and at Fastmail.")
     trashed_by = models.CharField(max_length=100, blank=True)
+    junked_at = models.DateTimeField(null=True, blank=True, db_index=True, help_text="When it was put in junk, here and at Fastmail.")
+    junked_by = models.CharField(max_length=100, blank=True,
+                                 help_text="Who called it junk; blank: Fastmail's own filter. A person's word holds for whatever "
+                                           "else comes from that address.")
+    bulk = models.BooleanField(default=False, help_text='Sent to a list: a newsletter, an announcement (mail.is_bulk).')
+    answers = models.BooleanField(default=False, help_text='In a thread we had written in when it came.')
+    priority = models.BooleanField(null=True, blank=True, help_text="Starred by hand, or the star taken off; blank: by the rule.")
     seen = models.BooleanField(default=False)
     sent_by = models.CharField(max_length=100, blank=True, help_text='Who sent it from Whirly, if Whirly did.')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -867,6 +1003,19 @@ class Mail(models.Model):
     def files(self):
         """The attachments, as {name, type, size}; one kept when only names were has no type or size."""
         return [a if isinstance(a, dict) else {'name': a, 'type': '', 'size': None} for a in self.attachments]
+
+    @property
+    def why(self):
+        """Why it comes first, in a few words; '' if it doesn't. The same rule as MailQuerySet.FIRST."""
+        if self.direction != self.IN or self.priority is False:
+            return ''
+        if self.priority:
+            return 'starred by one of us'
+        if self.show_id:
+            return 'filed under a show'
+        if self.answers:
+            return 'an answer to us'
+        return 'from a contact' if self.contact_id and not self.bulk else ''
 
     @property
     def answer_to(self):

@@ -1,0 +1,1 @@
+{% if it.created_at %}<p class="muted" style="font-size:12px">Added {{ it.created_at|date:"j M Y" }}{% if it.added_by %} by {{ it.added_by }}{% endif %}</p>{% endif %}

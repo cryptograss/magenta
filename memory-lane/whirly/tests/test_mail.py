@@ -51,6 +51,8 @@ class Fastmail:
         self.uploads = []
         self.upload_status = 201
         self.stuck = set()                       # ids it won't move
+        self.on_submit = lambda: None            # what happens elsewhere just as it sends
+        self.moved_to_sent = ['Email/set', {'updated': {'e-sent': None}, 'notUpdated': None}]
 
     def get(self, url, headers=None, timeout=None, **kw):
         assert headers['Authorization'] == 'Bearer sample-token'
@@ -80,7 +82,9 @@ class Fastmail:
             elif name == 'Email/get':
                 out.append([name, {'list': [self.emails[i] for i in args['ids'] if i in self.emails]}, tag])
             elif name == 'Email/query':
-                out.append([name, {'ids': list(self.emails)[::-1][:args['limit']], 'queryState': 'q'}, tag])
+                box = args.get('filter', {}).get('inMailbox')
+                ids = [i for i, e in self.emails.items() if not box or box in e['mailboxIds']]
+                out.append([name, {'ids': ids[::-1][:args['limit']], 'queryState': 'q'}, tag])
             elif name == 'Email/changes':
                 if self.refuse_changes:
                     out.append(['error', {'type': 'cannotCalculateChanges'}, tag])
@@ -101,14 +105,20 @@ class Fastmail:
                         done[i] = None
                 out.append([name, {'updated': done, 'notUpdated': failed or None}, tag])
             elif name == 'Email/set':
-                out.append([name, {'created': {'draft': {'id': 'e-sent'}}}, tag])
+                self.emails['e-sent'] = {**email('e-sent', box='b-sent', sender='booking@justinholmes.com',
+                                                 to='buyer@galax.example', subject='Sent'), 'threadId': 't-new'}
+                out.append([name, {'created': {'draft': {'id': 'e-sent', 'threadId': 't-new', 'blobId': 'blob-new',
+                                                         'size': 900}}}, tag])
             elif name == 'EmailSubmission/set':
                 assert args['create']['send']['emailId'] == '#draft'
+                self.on_submit()
                 out.append([name, {'created': {'send': {'id': 'sub1'}}}, tag])
+                # onSuccessUpdateEmail is an Email/set of its own, answered under the same id (RFC 8621, 7.5).
+                out.append(self.moved_to_sent + [tag])
         return mock.Mock(status_code=200, json=lambda: {'methodResponses': out})
 
 
-class MailTest(TestCase):
+class MailCase(TestCase):
     databases = DATABASES
 
     def setUp(self):
@@ -125,19 +135,21 @@ class MailTest(TestCase):
     def fastmail(self, fm):
         return mock.patch.multiple('whirly.jmap.requests', get=fm.get, post=fm.post)
 
+
+class MailTest(MailCase):
     def test_first_read_keeps_the_newest_and_files_by_sender(self):
         fm = Fastmail([email('e1'), email('e2', box='b-junk', subject='Win a prize'),
                        email('e3', box='b-sent', sender='booking@justinholmes.com', to='buyer@galax.example',
                              subject='Re: Avails?')])
         with self.fastmail(fm):
-            self.assertEqual(mail.read(), 2)
+            self.assertEqual(mail.read(), 3)
         got = Mail.objects.get(jmap_id='e1')
         self.assertEqual((got.direction, got.ours, got.sender_email, got.contact), ('in', 'galax@booking.justinholmes.com',
                                                                                     'buyer@galax.example', self.sam))
         self.assertEqual((got.text, got.attachments, got.message_id), ('Do you have Aug 8?', [{'name': 'rider.pdf', 'type': 'application/pdf', 'size': 2048}], 'e1@galax.example'))
         sent = Mail.objects.get(jmap_id='e3')
         self.assertEqual((sent.direction, sent.ours, sent.contact, sent.seen), ('out', 'booking@justinholmes.com', self.sam, True))
-        self.assertFalse(Mail.objects.filter(jmap_id='e2').exists())            # junk stays out
+        self.assertEqual({m.jmap_id for m in Mail.objects.here()}, {'e1', 'e3'})        # junk is kept apart
         self.assertEqual(MailState.objects.get(name='email').value, 's1')
 
     def test_then_only_what_changed(self):
@@ -190,6 +202,51 @@ class MailTest(TestCase):
         sent = Mail.objects.get(jmap_id='e-sent')
         self.assertEqual((sent.direction, sent.sent_by, sent.contact), ('out', 'justin', self.sam))
         self.assertTrue(Mail.objects.get(jmap_id='e1').seen)
+
+    # --- one sent, and the reader that hears of it too (auntrhonda, #interfaces.whirly, 30 Dec 2026) ---
+
+    NEW = {'sender': 'booking@justinholmes.com', 'to': 'buyer@galax.example', 'subject': 'Avails', 'text': 'Aug 8?'}
+
+    def test_a_new_email_goes_and_its_page_opens(self):
+        fm = Fastmail([])
+        with self.fastmail(fm):
+            r = self.client.post('/whirly/mail/', self.NEW, follow=True)
+            self.assertEqual(r.status_code, 200)
+            sent = Mail.objects.get()
+            self.assertEqual((sent.thread_id, sent.blob_id, sent.sent_by, sent.message_id), ('t-new', 'blob-new', 'justin', ''))
+            mail.read()                                                          # and its Message-ID, once read
+        sent = Mail.objects.get()
+        self.assertEqual((sent.message_id, sent.sent_by, sent.text), ('e-sent@galax.example', 'justin', 'Aug 8?'))
+
+    def test_the_reader_kept_it_first(self):
+        fm = Fastmail([])
+        fm.on_submit = lambda: mail.read()
+        with self.fastmail(fm):
+            r = self.client.post('/whirly/mail/', self.NEW)
+        self.assertEqual(r.status_code, 302)
+        sent = Mail.objects.get()
+        self.assertEqual((sent.sent_by, sent.contact, sent.message_id), ('justin', self.sam, 'e-sent@galax.example'))
+
+    def test_the_reader_loses_the_race_and_reads_on(self):
+        fm = Fastmail([email('e1'), email('e2')])
+        keep = mail.keep
+
+        def beaten(one, boxes):
+            if one['id'] == 'e1':
+                Mail.objects.create(jmap_id='e1')
+                return Mail.objects.create(jmap_id='e1')
+            return keep(one, boxes)
+        with self.fastmail(fm), mock.patch('whirly.mail.keep', beaten):
+            self.assertEqual(mail.read(), 1)
+        self.assertTrue(Mail.objects.filter(jmap_id='e2').exists())
+
+    def test_sent_but_left_in_drafts_is_still_sent(self):
+        fm = Fastmail([])
+        fm.moved_to_sent = ['error', {'type': 'serverFail'}]
+        with self.fastmail(fm), self.assertLogs('whirly.jmap', 'WARNING'):
+            r = self.client.post('/whirly/mail/', self.NEW)
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(Mail.objects.get().sent_by, 'justin')
 
     def test_not_from_someone_elses_address(self):
         fm = Fastmail([])

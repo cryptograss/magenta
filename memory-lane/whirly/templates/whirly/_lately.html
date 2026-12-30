@@ -1,0 +1,9 @@
+{% load tz %}{% timezone zone %}{% now "Y" as year %}{% if week %}<p class="week">Past 7 days: {% for n, what in week %}<strong>{{ n }}</strong> {{ what }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+<div class="box lately">
+  {% for day, those in lately %}<div class="day">{{ day|date:"l j F" }}{% if day|date:"Y" != year %} {{ day|date:"Y" }}{% endif %}</div>
+  {% for t in those %}<div class="did"><span aria-hidden="true">{{ t.icon }}</span>
+    <span>{% if t.who %}<b>{{ t.who }}</b> {{ t.what }}{% else %}{{ t.what|capfirst }}{% endif %}
+      {% for one in t.names %}{% if one.url %}<a href="{{ one.url }}">{{ one.name|truncatechars:80 }}</a>{% else %}{{ one.name|truncatechars:80 }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}{% if t.others %} and {{ t.others }} more{% endif %}{% if t.gist and not t.more %} <span class="gist">· {{ t.gist|truncatechars:120 }}</span>{% endif %}</span>
+    <span class="at">{{ t.at|date:"H:i" }}</span></div>
+  {% endfor %}{% empty %}<p class="muted" style="margin:4px 0">Nothing yet.</p>{% endfor %}
+</div>{% endtimezone %}

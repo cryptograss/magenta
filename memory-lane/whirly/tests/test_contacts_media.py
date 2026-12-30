@@ -243,7 +243,7 @@ class MediaTest(TestCase):
         self.assertIn('sent to 2', page)
         self.assertNotIn('name="to" value="%d"' % self.jo.pk, page)     # not offered again
         # a pitch isn't on the calendar
-        self.assertNotIn('Sample Record Out Now', self.client.get('/whirly/').content.decode())
+        self.assertNotIn('Sample Record Out Now', self.client.get('/whirly/').content.decode().split('id="lately"')[0])
 
     def test_private(self):
         anyone = Client()

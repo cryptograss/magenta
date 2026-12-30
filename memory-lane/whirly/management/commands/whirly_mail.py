@@ -54,8 +54,12 @@ class Command(BaseCommand):
                     again = mail.list_files_again(client)
                     if again is not None:
                         self.stdout.write(f'whirly mail: looked at the files of what was here again; {again} changed')
+                    again = mail.sort_again(client)
+                    if again is not None:
+                        self.stdout.write(f'whirly mail: sorted what was here again, {again}, and fetched the junk')
                 except jmap.JMAPError as e:
-                    self.stdout.write(f'whirly mail: files not looked at again yet: {e}')
+                    self.stdout.write(f"whirly mail: what was here isn't looked at again yet: {e}")
+                mail.sweep_junk()
                 if kept:
                     self.stdout.write(f'whirly mail: kept {kept}')
             if once:

@@ -18,7 +18,10 @@
 <h1>{{ item.subject|default:"(no subject)" }}{% if item.direction == 'out' %} <span class="t">sent{% if item.sent_by %} by {{ item.sent_by }}{% endif %}</span>{% endif %}</h1>
 <form class="acts" method="post">{% csrf_token %}{% if item.trashed_at %}<button type="submit" name="form" value="back">Put back</button>
   <span class="muted">In the trash{% if item.trashed_by %}: {{ item.trashed_by }} deleted it{% endif %}, {{ item.trashed_at|date:"j M, H:i" }}.</span>
-  {% else %}<button type="submit" name="form" value="delete" class="del">Delete</button>{% endif %}</form>
+  {% elif item.junked_at %}<button type="submit" name="form" value="not-junk">Not junk</button> <button type="submit" name="form" value="delete" class="del">Delete</button>
+  <span class="muted">In junk: {% if item.junked_by %}{{ item.junked_by }} called mail from this address junk{% else %}Fastmail's filter put it there{% endif %}. {% if item.contact %}The address is {{ item.contact.name }}'s, but anyone can write that: make sure it's them before you answer.{% endif %}</span>
+  {% else %}{% if item.direction == 'in' %}{% if item.why %}<button type="submit" name="form" value="unstar" class="quiet" title="Press to take the star off">⭐ Priority: {{ item.why }}</button>{% else %}<button type="submit" name="form" value="star" class="quiet">☆ Mark as priority</button>{% endif %}
+  <button type="submit" name="form" value="junk" class="quiet" title="Whatever else comes from this address goes there too, unless it's a contact's">🚫 Junk</button>{% endif %}<button type="submit" name="form" value="delete" class="del">Delete</button>{% endif %}</form>
 {% if error %}<p class="err">{{ error }}</p>{% endif %}
 <div class="grid">
   <section>
@@ -28,7 +31,7 @@
         <div><b>To</b> {{ item.to }}</div>
         {% if item.cc %}<div><b>Cc</b> {{ item.cc }}</div>{% endif %}
         <div><b>When</b> {{ item.received_at|date:"l j F Y, H:i" }}</div>
-        {% if item.attachments %}<div><b>📎</b> {% for a in item.files %}<a href="{% url 'whirly:mail_file' item.pk forloop.counter0 %}" target="_blank" rel="noopener">{{ a.name }}</a>{% if a.size %} <span class="muted">{{ a.size|filesizeformat }}</span>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+        {% if item.attachments %}<div><b>📎</b> {% for a in item.files %}{% if item.junked_at %}{{ a.name }}{% else %}<a href="{% url 'whirly:mail_file' item.pk forloop.counter0 %}" target="_blank" rel="noopener">{{ a.name }}</a>{% endif %}{% if a.size %} <span class="muted">{{ a.size|filesizeformat }}</span>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
       </div>
       <hr>
       <div class="words">{{ item.text|default:"(no words)" }}</div>
@@ -47,7 +50,7 @@
         <input type="text" name="new_folder" maxlength="60" placeholder="or a new folder" aria-label="Or a new folder"></div>
       <label for="f-contact">Contact</label>
       <select id="f-contact" name="contact"><option value="">—</option>{% for c in contacts %}<option value="{{ c.pk }}"{% if item.contact_id == c.pk %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
-      <label for="f-show">Show</label>
+      <label for="f-show">Show (the whole thread goes with it)</label>
       <select id="f-show" name="show"><option value="">—</option>{% for s in shows %}<option value="{{ s.pk }}"{% if item.show_id == s.pk %} selected{% endif %}>{{ s.place }}{% if s.date %}, {{ s.date|date:"j M Y" }}{% endif %}</option>{% endfor %}</select>
       <p style="margin-bottom:0"><button type="submit">File</button></p>
     </form>

@@ -1,0 +1,32 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{{ venue.name }}{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .note { border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
+  .note.new .meta a { font-weight: 700; }
+  .t { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:board' %}">← Shows</a></p>
+<h1>{{ venue.name }}</h1>
+<p class="lede">{% if venue.scene %}{{ venue.scene.name }} · {% endif %}{% if venue.where %}{{ venue.where }} · {% endif %}{% if venue.page_url %}<a href="{{ venue.page_url }}">its PickiPedia page</a>{% else %}no PickiPedia page yet: <a href="{{ venue.new_page_url }}">make one</a>{% endif %}</p>
+{% if venue.notes %}<p style="white-space:pre-wrap">{{ venue.notes }}</p>{% endif %}
+{% include "whirly/_added.html" with it=venue %}
+<div class="grid">
+  <section>
+    <h2 id="mail" style="margin-top:0">Mail</h2>
+    {% include "whirly/_mail_list.html" %}
+    {% if texts %}<h2>Texts</h2>
+    {% for t in texts %}<div class="note"><div class="meta"><a href="{% url 'whirly:text_thread' t.theirs %}">{% if t.contact %}{{ t.contact.name }}{% else %}{{ t.number }}{% endif %}</a> · {{ t.at|date:"j M Y, H:i" }}</div><div class="muted">{{ t.text|default:"(a picture)"|truncatechars:160 }}</div></div>{% endfor %}{% endif %}
+  </section>
+  <section>
+    <h2 style="margin-top:0">People</h2>
+    {% for c in people %}<div class="note"><a href="{% url 'whirly:contact' c.pk %}">{{ c.name }}</a> {% for t in c.tags.all %}<span class="t">{{ t.name }}</span> {% endfor %}{% if c.email %}<br><a class="muted" href="{% url 'whirly:mail' %}?write={{ c.email|urlencode }}">{{ c.email }}</a>{% endif %}{% if c.phone %}<br><span class="muted">{{ c.phone }}</span>{% endif %}</div>
+    {% empty %}<p class="muted">Nobody yet: add {{ venue.name }} to someone's places on their contact page.</p>{% endfor %}
+    <h2>Shows</h2>
+    {% for s in shows %}<div class="note"><a href="{% url 'whirly:show' s.pk %}">{% if s.date %}{{ s.date|date:"j M Y" }}{% elif s.maybe_text %}maybe {{ s.maybe_text }}{% else %}{{ s.date_note|default:"no date yet" }}{% endif %}</a> <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span>{% if s.new_mail %}<span class="new-mail" title="{{ s.new_mail }} new email{{ s.new_mail|pluralize }} from its people">✉ {{ s.new_mail }}</span>{% endif %}</div>
+    {% empty %}<p class="muted">None.</p>{% endfor %}
+  </section>
+</div>
+{% endblock %}
