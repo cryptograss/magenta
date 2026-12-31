@@ -69,12 +69,12 @@ def links_in(text):
     return out
 
 
-def links_of(message_id, text):
+def links_of(message_id, text, pages=None):
     """What a message can be promoted as: its links (links_in), then the PickiPedia file pages its pictures
     were put up as (services/wiki_upload.py), so a picture said here can be a tiding, with its discussion,
-    by its page on the wiki (Justin, 3 Dec)."""
+    by its page on the wiki (Justin, 3 Dec). `pages`: uploaded(), from a caller with many to ask about."""
     found = links_in(text)
-    for page in uploaded().get(str(message_id), []):
+    for page in (uploaded() if pages is None else pages).get(str(message_id), []):
         if page not in found:
             found.append(page)
     return found

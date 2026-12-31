@@ -16,6 +16,7 @@ import re
 from urllib.parse import unquote, urlparse
 
 from django.conf import settings
+from django.utils.functional import cached_property
 
 MACHINERY_SENDERS = {'tool-result', 'system'}
 # Claude Code's own notes to an agent (an isMeta line: "Already available in this conversation: ..."): kept,
@@ -1221,7 +1222,10 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
 
     speakers = set(ThinkingEntity.objects.values_list('name', flat=True))
     answers = windows(mood)  # a task's answer is on /tasks/, not here (Justin, #ramp, 20 Dec 2026)
-    rows = mood.messages.filter(is_sidechain=False).select_related('sender', 'tooluse', 'thought')
+    # What tools sent back is never an item, and is most of an emergent's bytes: left in the database, not read here
+    # and dropped. sender__thinkingentity: who is a person, for every turn at once (turn_payload).
+    rows = (mood.messages.filter(is_sidechain=False).exclude(sender_id='tool-result')
+            .select_related('sender__thinkingentity', 'tooluse', 'thought'))
     if after is not None:
         rows = rows.filter(created_at__gt=after.created_at)
     if start is not None:
@@ -1570,17 +1574,37 @@ def attestation_of(msg):
     return {k: c.get(k, '') for k in ('signed', 'signature', 'key', 'namespace')}
 
 
-def turn_payload(msg, text, mentionable=()):
+class TurnLookups:
+    """What every turn_payload asks that is the same for each: read once for a page of them, not once a turn
+    (each was a query, or a file of the shared cache unpickled: 190 of them in #general, 31 Dec 2026)."""
+
+    @cached_property
+    def agents(self):
+        return agent_names()
+
+    @cached_property
+    def uploaded(self):
+        from .tiding_links import uploaded
+        return uploaded()
+
+    @cached_property
+    def tidings(self):
+        from .tiding_links import by_message
+        return by_message()
+
+
+def turn_payload(msg, text, mentionable=(), lookups=None):
     from . import tiding_links
     from .links import linked_from
     # A ```voice block is how its writer wants it read aloud: performed, not shown.
     # A ```handoff block went to another Mood (services/handoff.py): a line says so, not the block.
     from .handoff import split as split_handoffs
     from .voice import split_voices
+    lookups = lookups or TurnLookups()
     if wakes_nobody(msg):
         # Signed in with PickiPedia: an @emergent is plain text, not a mention (Justin, 3 Nov). People still are.
         # Unless waking was lent to them (services/wake_loans.py).
-        mentionable = set(mentionable) - agent_names()
+        mentionable = set(mentionable) - lookups.agents
     text, directions = split_voices(text)
     text, _ = split_handoffs(text)
     target, said = reply_to(text)
@@ -1615,8 +1639,8 @@ def turn_payload(msg, text, mentionable=()):
         # Who linked here, or replied (services/links.py): shown under it.
         'linked_from': linked_from(msg.id),
         # Its links, which can be put on Tidings, and the one that is (services/tiding_links.py).
-        'links': tiding_links.links_of(msg.id, said),
-        'tidings': tiding_links.by_message().get(str(msg.id), []),
+        'links': tiding_links.links_of(msg.id, said, lookups.uploaded),
+        'tidings': lookups.tidings.get(str(msg.id), []),
         # A poll (services/polls.py): drawn as its card, its votes from the Mood's 'polls'.
         'poll': poll_of(said, mentionable),
     }
@@ -1821,10 +1845,25 @@ def set_running(slug, agent, since=None, now=None, tasks=None):
     return running
 
 
+def _at_rest(mood, now=None):
+    """Whether nobody can be at work here, told by one quick look: nothing but the system's own lines for
+    ACTIVITY_WINDOW, and no runner holding or running a turn. _activity says None for every agent then, after
+    reading a hundred rows and more for each, tool results and all."""
+    import time
+    now = now or time.time()
+    if held_in(mood.slug, now) or running_in(mood.slug, now):
+        return False
+    newest = (mood.messages.filter(is_sidechain=False).exclude(sender_id='system').order_by('-created_at')
+              .values_list('created_at', flat=True).first())
+    return newest is None or now - newest.timestamp() > ACTIVITY_WINDOW
+
+
 def activity(mood, now=None, only=None):
     """What an agent in this Mood is doing now, or None: see _activity.
     Someone stopping the agent since that began ends it at once, without
     waiting for its runner to notice."""
+    if _at_rest(mood, now):
+        return None
     doing = _activity(mood, now, only)
     if doing and doing['doing'] != 'held':
         stopped = latest_interrupt(mood, doing['emergent'])
@@ -1840,6 +1879,8 @@ def activities(mood, now=None):
     thinking, as activity() says only whose line is newest). Each is read from its own
     lines and the posts that name it, as activity() reads them all."""
     from conversations.models import ThinkingEntity
+    if _at_rest(mood, now):
+        return []
     agents = sorted(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
     found = [a for a in (activity(mood, now, only=agent) for agent in agents) if a]
     return sorted(found, key=lambda a: a['since'])
@@ -1849,7 +1890,7 @@ def latest_interrupt(mood, agent=None):
     """{'emergent', 'by', 'at', 'at_ts'} for the newest time someone stopped
     `agent` (any agent, if None) here; None if nobody ever has."""
     for msg in (mood.messages.filter(source_file=INTERRUPT_SOURCE).order_by('-created_at')
-                .only('content', 'timestamp', 'created_at')[:20]):
+                .only('content', 'timestamp', 'created_at', 'mood')[:20]):  # mood: see last_said
         c = msg.content if isinstance(msg.content, dict) else {}
         if agent is None or c.get('agent') == agent:
             at = _when(msg)
@@ -2151,8 +2192,10 @@ def last_said(mood, scan=200):
     Not an agent's silences (the dots), nor its thinking and tool calls on the
     way to one, nor the system's rows (a redeploy, a rename, a turn's tally):
     a Mood where an agent quietly looked and let it pass hasn't become active."""
+    # .only() from mood.messages names 'mood' too: Django reads it off every row to tie it to this Mood, and left out
+    # it was a query a row, up to 200 of them each time a word landed here (31 Dec 2026).
     rows = (mood.messages.filter(is_sidechain=False, thought__isnull=True, tooluse__isnull=True, toolresult__isnull=True)
-            .exclude(sender_id__in=MACHINERY_SENDERS).order_by('-created_at').only('content', 'created_at')[:scan])
+            .exclude(sender_id__in=MACHINERY_SENDERS).order_by('-created_at').only('content', 'created_at', 'mood')[:scan])
     oldest = None
     for msg in rows:
         oldest = msg.created_at

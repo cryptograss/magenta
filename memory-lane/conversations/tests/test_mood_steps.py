@@ -37,6 +37,36 @@ class StepsTest(TestCase):
         self.assertEqual([t['sender'] for t in body['turns']], ['justin', 'magent'])
         self.assertEqual([(s['tool'], s['verb'], s['summary']) for s in body['steps']], [('Bash', 'ran', 'List files')])
 
+    def test_a_page_of_turns_costs_no_more_queries_than_a_few_and_reads_no_tool_results(self):
+        # #general took 2 to 12 seconds, 31 Dec 2026: a query and two cache files for every turn drawn.
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from conversations.services.mood_view import timeline
+
+        def cost():  # the second look: what the first one keeps, kept
+            self.get()
+            with CaptureQueriesContext(connection) as asked:
+                self.get()
+            return len(asked)
+        for _ in range(3):
+            self.add(self.justin, 'hello')
+        few = cost()
+        for _ in range(20):
+            self.add(self.justin, 'hello again')
+        self.add(self.tool, 'a long answer', model=ToolResult, tool_use_id='t1')
+        self.assertLessEqual(cost(), few + 1)
+        with CaptureQueriesContext(connection) as asked:
+            list(timeline(self.mood, limit=10))
+        self.assertTrue(any("'tool-result'" in q['sql'] and 'NOT' in q['sql'] for q in asked))
+
+    def test_when_it_was_last_said_is_one_query_however_many_silences_came_after(self):
+        from conversations.services.mood_view import last_said
+        said = self.add(self.justin, 'hello')
+        for _ in range(30):
+            self.add(self.magent, [{'type': 'text', 'text': '<silent/>'}])
+        with self.assertNumQueries(1):
+            self.assertEqual(last_said(self.mood), said.created_at)
+
     def test_a_choice_not_to_speak_is_a_dot_not_a_turn(self):
         self.add(self.justin, '@magent anything?')
         self.add(self.magent, [{'type': 'text', 'text': '<silent/>'}])

@@ -2,6 +2,7 @@
 
 import time
 import uuid
+from datetime import datetime, timezone
 
 from django.test import TestCase
 
@@ -37,6 +38,21 @@ class ActivityTest(TestCase):
 
     def test_nothing_said_is_nothing_underway(self):
         self.assertIsNone(self.now())
+
+    def test_a_mood_at_rest_is_told_by_one_look_and_a_runner_s_word_wakes_it(self):
+        from conversations.services.mood_view import ACTIVITY_WINDOW, activities
+        said = self.add(self.magent, ACTIVITY_WINDOW + 60, {}, model=ToolUse, tool_name='Bash', tool_id='t1',
+                        stop_reason='tool_use')
+        when = lambda ago: Message.objects.filter(id=said.id).update(
+            created_at=datetime.fromtimestamp(NOW - ago, timezone.utc))
+        when(ACTIVITY_WINDOW + 60)
+        with self.assertNumQueries(1):
+            self.assertEqual(activities(self.mood, now=NOW), [])
+        with self.assertNumQueries(1):
+            self.assertIsNone(self.now())
+        set_running('m26', 'magent', since=NOW - 900, now=NOW - 5)  # half an hour in one tool call: still at work
+        self.assertEqual([a['emergent'] for a in activities(self.mood, now=NOW)], ['magent'])
+        self.assertEqual(self.now()['since'], NOW - 900)
 
     def test_a_prompt_then_a_thought_is_thinking_since_the_prompt(self):
         self.add(self.justin, 40, 'justin: look at this')

@@ -29,7 +29,7 @@ from .services import emergent_commands, merge_orders, mood_auth
 from .services.mood_view import agent_names, bundle_marks, turn_tools, turn_wakes  # which tools and instructions a turn had
 from .services.tiding_links import said_html  # a comment on a work's page, as the Mood shows it
 from .services.mood_view import (
-    wakes_nobody,
+    TurnLookups, wakes_nobody,
     MACHINERY_SENDERS, how_payload, activity, activities, background_tasks, is_summary, is_wrapper, known_names, mentions_in, addressed_in, mood_payload,
     prose, render_html, step_detail, step_images, step_payload, timeline, turn_payload, turns, wiki_title,
 )
@@ -383,13 +383,14 @@ def api_mood_turns(request, slug):
         limit = max(1, min(int(request.GET['limit']), PAGE))
 
     names = clock('names', known_names)
+    lookups = TurnLookups()
     turns_out, step_msgs, quiet_out, thoughts_out, compactions_out, events_out = [], [], [], [], [], []
     agents_said = []  # agents' messages: which tools each turn had (👀 or 🔨 by its name)
     for kind, msg, text in timeline(mood, after=after, before=before, limit=limit, start=start):
         if kind in ('turn', 'thought', 'quiet', 'step'):
             agents_said.append(msg)
         if kind == 'turn':
-            turns_out.append(turn_payload(msg, text, names))
+            turns_out.append(turn_payload(msg, text, names, lookups))
         elif kind == 'thought':
             thoughts_out.append({**how_payload(msg), 'id': str(msg.id), 'sender': msg.sender_id,
                                  'created_at': msg.created_at.isoformat(), 'text': text})
@@ -465,7 +466,7 @@ def api_mood_turns(request, slug):
         for c in retract.changes_since(mood, since):
             msg = Message.objects.filter(id=c['id']).select_related('sender').first()
             text = prose(msg.content) if msg else ''
-            changes.append({**c, 'turn': retract.mark(turn_payload(msg, text, names), retract.change_of(msg))
+            changes.append({**c, 'turn': retract.mark(turn_payload(msg, text, names, lookups), retract.change_of(msg))
                             if msg and text else None})
     clock.lap('changes')
     from .services import announce, pins, polls, reactions
