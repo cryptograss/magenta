@@ -13,6 +13,7 @@ from datetime import date
 from django.db import router, transaction
 
 from . import calendar as cal
+from . import reading
 from .models import Appointment, Note, Show
 
 AT = re.compile(r'^.+\s(?:at|@)\s+(\S.*)$', re.I)       # the last 'at': 'Live at Five at Sample Hall'
@@ -35,11 +36,13 @@ def notes_of(title, venue, url, hush, notes):
 def over(card):
     """A pasted event's card as a show's, or a show's as an event's. What only the other kind has a field for stays on
     the card, out of sight, for turning it back."""
-    card = {k: v for k, v in card.items() if k not in ('found', 'filled', 'wiki_off', 'left_out')}
+    sorted_as = (card.get('found') or {}).get('sort')           # a venue looked up is the same venue; a festival's days aren't its
+    card = {k: v for k, v in card.items() if k != 'left_out' and (sorted_as == 'venue' or k not in ('found', 'filled', 'wiki_off'))}
     if card['kind'] == 'event':
         title, start, end = card.get('title') or '', card.get('start') or '', card.get('end') or ''
-        venue = card.get('venue') or place_in(title, card.get('what'))
-        return {'scene': '', 'contact': '', 'date_note': '', **card, 'kind': 'show', 'venue': venue,
+        venue = card.get('place') or place_in(title, card.get('what'))
+        return {'contact': '', 'date_note': '', **card, 'kind': 'show', 'venue': venue,
+                'scene': card.get('scene') or reading.scene_of(venue),
                 'date': '' if end else start, 'maybe_dates': f'{start} to {end}' if start and end else '',
                 'show_type': card.get('show_type') or (Show.FESTIVAL if card.get('what') == Appointment.FESTIVAL else ''),
                 'status': Show.HELD, 'notes': notes_of(title, venue, card.get('url'), card.get('hush'), card.get('notes'))}
@@ -55,6 +58,7 @@ def over(card):
     if card.get('date_note') and not days:
         notes.append(card['date_note'])
     return {'url': '', 'hush': False, **card, 'kind': 'event', 'title': card.get('title') or card.get('venue') or card.get('scene') or '',
+            'place': card.get('venue') or '', 'scene': card.get('scene') or '',
             'start': days[0] if days else '', 'end': days[-1] if run else '',
             'what': Appointment.FESTIVAL if card.get('show_type') == Show.FESTIVAL else Appointment.SHOW,
             'notes': '\n'.join(n for i, n in enumerate(notes) if n and n not in notes[:i])}
