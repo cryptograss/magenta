@@ -2109,13 +2109,13 @@
   <span class="crumb" id="crumb"></span>
   <!-- Not a <nav>: the page's nav rule is the Moods pane's (190 px wide, scrolling, a border), and took these
        too -- "status" cut off, a scrollbar (Justin, 21 Oct). -->
-  <span class="sections" role="navigation" aria-label="Sections"><a href="/tidings/" data-section="tidings" data-tour="nav-tidings">tidings<span class="badge soft" data-badge="tidings" hidden></span><span class="badge" data-badge="comments" hidden></span></a><a href="/polls/" data-section="polls" data-tour="nav-polls" title="Polls & Plebiscites: every Mood's polls">polls</a><a href="/ramp/" data-section="ramp" title="The ramp: every open candidate branch, the last few merged">ramp</a><a href="/alarms/" data-section="alarms" class="alarms-link" title="Alarms: Jenkins checks on maybelle that went red, what woke whom, and what was found" hidden>🚨 alarms<span class="badge" data-badge="alarms" hidden></span></a><span class="morewrap"><button id="sectionsMoreBtn" type="button" class="morebtn" popovertarget="sectionsMoreMenu" title="More sections" aria-label="More sections">▾<span class="badge bot" data-badge="tasks" hidden></span></button><div id="sectionsMoreMenu" class="moremenu" popover><a href="/prompts/" data-section="prompts">prompts</a><a href="/status/" data-section="status">status</a><a href="/todo/" data-section="todo">todo</a><a href="/deploys/" data-section="deploys" title="The deploy queue: one box for each server, and what has merged and waits for it">deploys</a><a href="/alarms/" data-section="alarms" title="Jenkins checks that went red, what woke whom, and what was found">alarms</a><a href="/tasks/" data-section="tasks" title="Every emergent's tasks: what each page says, when each last ran, and what each run answered">tasks<span class="badge bot" data-badge="tasks" hidden></span></a><a href="/journals/" data-section="journals" title="The emergents' journals, newest entries first">journals</a><a href="/dropoff/" target="_blank" rel="noopener" title="The drop-off: links to videos, on their way to delivery-kid and PickiPedia">drop-off</a><a href="https://pickipedia.xyz/wiki/Magenta:Clips" target="_blank" rel="noopener" title="The team's clips, and when each one fits (Magenta:Clips)">clips</a><a href="/verify/" data-section="verify" title="The wiki pages the emergents are told from (the bundle's segments), and which wait for a verify">instructions bundles</a><a href="/hooks/" data-section="hooks" title="What happens here when a page changes on PickiPedia: the hooks, the push and the log">wiki hooks</a><a href="/traffic/" data-section="traffic" title="Traffic: who comes to magenta and PickiPedia, and from where (public dashboards, no addresses)">stats</a></div></span></span>
+  <span class="sections" role="navigation" aria-label="Sections" data-tour="sections"><a href="/tidings/" data-section="tidings" data-tour="nav-tidings">tidings<span class="badge soft" data-badge="tidings" hidden></span><span class="badge" data-badge="comments" hidden></span></a><a href="/polls/" data-section="polls" data-tour="nav-polls" title="Polls & Plebiscites: every Mood's polls">polls</a><a href="/ramp/" data-section="ramp" title="The ramp: every open candidate branch, the last few merged">ramp</a><a href="/alarms/" data-section="alarms" class="alarms-link" title="Alarms: Jenkins checks on maybelle that went red, what woke whom, and what was found" hidden>🚨 alarms<span class="badge" data-badge="alarms" hidden></span></a><span class="morewrap"><button id="sectionsMoreBtn" type="button" class="morebtn" popovertarget="sectionsMoreMenu" title="More sections" aria-label="More sections">▾<span class="badge bot" data-badge="tasks" hidden></span></button><div id="sectionsMoreMenu" class="moremenu" popover><a href="/prompts/" data-section="prompts">prompts</a><a href="/status/" data-section="status">status</a><a href="/todo/" data-section="todo">todo</a><a href="/deploys/" data-section="deploys" title="The deploy queue: one box for each server, and what has merged and waits for it">deploys</a><a href="/alarms/" data-section="alarms" title="Jenkins checks that went red, what woke whom, and what was found">alarms</a><a href="/tasks/" data-section="tasks" title="Every emergent's tasks: what each page says, when each last ran, and what each run answered">tasks<span class="badge bot" data-badge="tasks" hidden></span></a><a href="/journals/" data-section="journals" title="The emergents' journals, newest entries first">journals</a><a href="/dropoff/" target="_blank" rel="noopener" title="The drop-off: links to videos, on their way to delivery-kid and PickiPedia">drop-off</a><a href="https://pickipedia.xyz/wiki/Magenta:Clips" target="_blank" rel="noopener" title="The team's clips, and when each one fits (Magenta:Clips)">clips</a><a href="/verify/" data-section="verify" title="The wiki pages the emergents are told from (the bundle's segments), and which wait for a verify">instructions bundles</a><a href="/hooks/" data-section="hooks" title="What happens here when a page changes on PickiPedia: the hooks, the push and the log">wiki hooks</a><a href="/traffic/" data-section="traffic" title="Traffic: who comes to magenta and PickiPedia, and from where (public dashboards, no addresses)">stats</a></div></span></span>
   {% if preview_label %}<span class="preview" title="A branch's code, not production; see the label for which record">{{ preview_label }}</span>{% endif %}
   <span class="grow"></span>
   <!-- The block, the servers and the bloom, in one drop-down (Justin, 3 Nov): folded, a dot for how the servers are. -->
   <span class="statewrap">
     <button type="button" id="stateBtn" popovertarget="stateMenu" title="The block, the servers and the bloom"><span class="sr-only">The block, the servers and the bloom</span><span class="servers" id="servers"></span><span class="caret" aria-hidden="true">▾</span></button>
-    <div id="stateMenu" popover>
+    <div id="stateMenu" popover data-tour="state" data-tour-open="stateBtn">
       <div class="block" id="block" title="Ethereum mainnet's block height"></div>
       <div class="bloom" id="bloomLine" hidden></div>
     </div>
@@ -2125,7 +2125,7 @@
        trusted revision, which /api/tour/ says. -->
   <span class="helpwrap">
     <button type="button" id="helpBtn" popovertarget="helpMenu" aria-label="Help" title="New here? Docs, the tour, who's who">?</button>
-    <div id="helpMenu" popover data-tour-open="helpBtn">
+    <div id="helpMenu" popover data-tour="help-menu" data-tour-open="helpBtn">
       <a href="https://pickipedia.xyz/wiki/Magenta:Help" target="_blank" rel="noopener" data-tour="help"><b>docs</b><small>how magenta works, and your first ten minutes</small></a>
       <a href="https://pickipedia.xyz/wiki/Cryptograss:Magenta_app" target="_blank" rel="noopener"><b>install</b><small>magenta as an app, on a phone or a desktop</small></a>
       <a href="#" id="tourLink"><b>tour</b><small id="tourNote">a walk round this page, on the page itself</small></a>
@@ -2164,7 +2164,7 @@
   </span>
   <span class="account">
     <button id="userBtn" data-tour="user-menu" type="button" popovertarget="userMenu"></button>
-    <div id="userMenu" popover data-tour-open="userBtn">
+    <div id="userMenu" popover data-tour="your-menu" data-tour-open="userBtn">
       <div class="auth" id="auth" data-tour="sign-in"></div>
       <label class="me">viewing as <select id="me"><option value="">nobody</option></select></label>
       <label class="only"><input type="checkbox" id="onlyMine"> only mentions of me</label>
@@ -2328,7 +2328,7 @@
     <div id="readQueue" hidden></div>
     <div id="catchup" hidden><span class="spin"></span><span>catching up on what's new…</span></div>
     <div id="activity"><span id="activityText"></span><button type="button" id="stopBtn" title="Stop it, as Esc does in a terminal (Esc in the message box does the same). What was said stays; add to it and it reads both." hidden>■ stop</button></div>
-    <div class="hush" id="hush"></div>
+    <div class="hush" id="hush" data-tour="emergents"></div>
     <div id="licenseBar" hidden><span class="what"></span> <button type="button" id="licenseFlip"></button>
       <label id="stripLocation" title="Phone photos carry where and when they were taken (GPS), and the camera. They go with the picture unless this is ticked; ticked, all of it is removed before anyone sees it (a HEIC photo's carried into its JPEG)."><input type="checkbox"> Remove photo details (place, time, camera)</label>
       <label id="picSize" title="How big the picture goes up: taken down to this on its long side before it is sent, here in your browser. Some photos don't need to be huge (Justin, 27 Nov 2026).">at most <select aria-label="How big a picture goes up">
@@ -2340,7 +2340,7 @@
     <form id="composer" data-tour="composer" autocomplete="off">
       <div id="suggest"></div>
       <button type="button" id="expandComposer" class="expand" title="Expand the box to write at length" aria-label="Expand the message box" aria-expanded="false">▴</button>
-      <button type="button" id="agentsBtn" data-tour="emergents-bar" title="Emergents here: listening, model, effort" aria-label="Emergent settings" aria-expanded="false">⚙</button>
+      <button type="button" id="agentsBtn" title="Emergents here: listening, model, effort" aria-label="Emergent settings" aria-expanded="false">⚙</button>
       <div id="tray" hidden></div>
       <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif,application/pdf,.pdf,audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.m4a,.mp3,.wav,.ogg,.oga,.weba" multiple hidden>
       <!-- One field, as Signal and WhatsApp have it: ＋ and 🎙 inside it, the words between. -->
@@ -2362,7 +2362,7 @@
   <aside id="todo" hidden aria-label="To do">
     <div id="paneTabs">
       <button type="button" id="todoTab" data-tour="todo" title="What the people here have to do: a list kept on PickiPedia"><span>To do</span><b class="n"></b></button>
-      <button type="button" id="glanceTab" title="At a glance: who's on what across every Mood, what each person means to do, and what needs people"><span>At a glance</span></button>
+      <button type="button" id="glanceTab" data-tour="glance" title="At a glance: who's on what across every Mood, what each person means to do, and what needs people"><span>At a glance</span></button>
     </div>
     <div id="todoBody">
       <div class="head"><b><a id="todoPage" target="_blank" rel="noopener" title="The list's page on PickiPedia">To do</a></b><a id="toGlance" role="button" tabindex="0" title="Who's on what across every Mood, and what needs people">at a glance</a><a id="todoEdit" target="_blank" rel="noopener" title="The list is YAML on PickiPedia: anyone can edit it">edit</a><button type="button" id="todoClose" aria-label="Close the to-do list">✕</button></div>
@@ -5200,6 +5200,7 @@
     const el = document.createElement('div');
     el.className = 'work' + (cont ? ' cont' : '');
     el.dataset.sender = s.sender;
+    el.dataset.tour = 'work';  // the guided tour points at the newest one: an emergent's steps, folded
     el.style.setProperty('--who', agentColor(s.sender));
     // The work fold's date is a permalink to the step that opened it, like
     // a post's date (Justin, 29 Oct): a bug report can now link to the exact
@@ -8541,6 +8542,7 @@
   // glow survives it. On a phone, the footer.
   const hushBox = document.getElementById('hush');
   const hushGist = Object.assign(document.createElement('span'), { id: 'hushGist', className: 'hush gistline' });
+  hushGist.dataset.tour = 'emergents';  // the guided tour: the one-line gist on a computer, #hush itself on a phone
   const hushInBar = () => !!hushBox.closest('.mood-head');
   function placeHush() {
     const gistSlot = moodbar.querySelector('.mgist-slot'), tableSlot = moodbar.querySelector('.hush-slot');

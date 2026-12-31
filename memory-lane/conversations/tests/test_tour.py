@@ -10,9 +10,12 @@ from django.test import Client, TestCase
 from conversations.services import tour
 
 # re's contract (#docs-tests-qa, 4 Nov): the anchors the Tour is written against. A rename here is a rename there.
-CONTRACT = ['moods', 'mood-bar', 'pins', 'sign-in', 'composer', 'emergents-bar', 'attach', 'memo', 'message-actions',
+# 31 Dec, for the tour of the page as it is now (Justin, #docs-tests-qa: "it's time to make it happen"): sections,
+# state, help-menu, your-menu, emergents, glance and work are new; emergents-bar is gone, since it sat on the
+# composer's gear, which no rule shows any more, so a step there could never draw.
+CONTRACT = ['moods', 'mood-bar', 'pins', 'sign-in', 'composer', 'attach', 'memo', 'message-actions',
             'more-menu', 'todo', 'search', 'jump', 'bell', 'nav-tidings', 'nav-polls', 'faq', 'user-menu', 'help',
-            'voice-mode']
+            'voice-mode', 'sections', 'state', 'help-menu', 'your-menu', 'emergents', 'glance', 'work']
 
 PAGE = """Intro for people reading the wiki.
 == The Moods ==
@@ -90,6 +93,29 @@ class TourAnchorsTest(TestCase):
     def test_no_anchor_outside_the_contract(self):
         """A new anchor is a new word in the contract: add it to CONTRACT and tell the Tour's writer."""
         self.assertEqual(sorted(tour.anchors() - set(CONTRACT)), [])
+
+
+class TourStopsTest(TestCase):
+    """The stops added on 31 Dec: what each needs from the page for the tour to be able to show it."""
+
+    PAGE = (tour.TEMPLATES / 'moods.html').read_text()
+
+    def test_a_menu_shown_whole_names_the_button_that_opens_it(self):
+        """The tour opens a closed menu by clicking the button its data-tour-open names (tourReveal)."""
+        for menu, anchor, button in (('stateMenu', 'state', 'stateBtn'), ('helpMenu', 'help-menu', 'helpBtn'),
+                                     ('userMenu', 'your-menu', 'userBtn')):
+            tag = re.search(rf'<div id="{menu}"[^>]*>', self.PAGE)[0]
+            self.assertIn(f'data-tour="{anchor}"', tag)
+            self.assertIn(f'data-tour-open="{button}"', tag)
+            self.assertIn(f'id="{button}"', self.PAGE)
+
+    def test_the_emergents_stop_has_an_element_at_both_sizes(self):
+        """A computer shows the one-line gist and a phone the bar above the box; the tour takes whichever is shown."""
+        self.assertIn('id="hush" data-tour="emergents"', self.PAGE)
+        self.assertIn("hushGist.dataset.tour = 'emergents'", self.PAGE)
+
+    def test_no_anchor_on_the_gear_nothing_shows(self):
+        self.assertNotIn('data-tour', re.search(r'<button[^>]*id="agentsBtn"[^>]*>', self.PAGE)[0])
 
 
 class TourViewsTest(TestCase):
