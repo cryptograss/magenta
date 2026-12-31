@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from pathlib import Path
+import hashlib
 import os
 from dotenv import load_dotenv
 
@@ -325,6 +326,10 @@ GITHUB_WEBHOOK_SECRET = os.getenv('GITHUB_WEBHOOK_SECRET', '')
 # (X-Magenta-Signature); the hooks for the page run at once (conversations/services/wiki_hooks.py).
 # Unset: the minute sweep alone, and no push is expected.
 WIKI_HOOK_SECRET = os.getenv('WIKI_HOOK_SECRET', '')
+# Rabbithole's relay, on the wiki's box, says here what is said in a dig (conversations/services/digs.py), with a key
+# made from that secret: maybelle-config's rabbithole-together role makes the same one, so the vault has nothing new to
+# hold, and the relay is never given the secret itself. Unset: nobody can.
+DIG_KEY = hashlib.sha256(f'digs:{WIKI_HOOK_SECRET}'.encode()).hexdigest() if WIKI_HOOK_SECRET else ''
 # A merged pull request's to-do item, ticked on PickiPedia too (conversations/services/todo_ticks.py):
 # a bot password with "Edit existing pages" and "High-volume (bot) access". Unset: ticked in magenta only.
 PICKIPEDIA_TODO_BOT_USER = os.getenv('PICKIPEDIA_TODO_BOT_USER', '')
