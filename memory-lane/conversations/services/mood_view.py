@@ -2210,6 +2210,7 @@ def mood_payload(mood, light=False):
     if light:
         return head
     from conversations.models import Message, Mood
+    from .digs import digs_of
     said = said_in(mood)
     return {
         **head,
@@ -2222,7 +2223,9 @@ def mood_payload(mood, light=False):
             # An emergent compacted in its Mood since the fork (Justin, 29 Oct): what it was forked from is gone
             # there, so the page shows it as fresh (🌱), whatever else it is, until it's forked again.
             'compacted': bool(mood.forked_at) and Message.objects.filter(
-                mood_id=mood.thread_of_id, is_continuation_message=True, created_at__gt=mood.forked_at).exists()}
+                mood_id=mood.thread_of_id, is_continuation_message=True, created_at__gt=mood.forked_at).exists(),
+            # A dig's (services/digs.py): the relay's names for it, the latest first, to find it in the list of digs by.
+            **({'digs': sorted(digs, key=digs.get, reverse=True)} if (digs := digs_of(mood)) else {})}
            if mood.thread_of_id else {}),
         # Threads opened from here, newest first (closing one archives it).
         'threads': [{'slug': s, 'title': t or s} for s, t in mood.threads.order_by('-created_at').values_list('slug', 'title')],

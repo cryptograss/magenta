@@ -523,6 +523,9 @@
   nav a.mood.sub .title::before { content: '⑂'; color: var(--muted); font-weight: 400; margin-right: -3px; }
   /* A fresh thread isn't a fork of anything (Justin, 27 Oct): its own mark. */
   nav a.mood.sub.fresh .title::before { content: '🌱'; font-size: .8em; }
+  /* A dig's thread, from Rabbithole (Justin, 1 Jan 2027, 18:10Z: "the thread icons, instead of being the plant or fork,
+     need to be a rabbit"). */
+  nav a.mood.sub.dig .title::before { content: '🐇'; font-size: .9em; }
   /* Handed back to its Mood to incorporate (Justin, 29 Oct: "some kind of arrow"), until it's forked again. */
   nav a.mood.sub.back .title::before { content: '↩'; font-size: 1em; }
   nav a.mood.active { background: var(--accent-soft); border-left-color: var(--accent); }
@@ -772,6 +775,13 @@
   .mood-head .desc { color: var(--muted); margin: 0 0 4px; font-size: 13.5px; }
   .mood-head .meta { font-size: 12px; color: var(--muted); }
   .mood-head .meta a { color: var(--muted); }
+  /* A dig's thread: who is digging now, and the ways in (digBar). */
+  .digbar { max-width: 760px; margin: 0 auto; padding: 4px 12px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+            border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+  .digbar[hidden] { display: none; }
+  .digbar .on { min-width: 0; flex: 1 1 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .digbar a { flex: none; padding: 1px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--accent); text-decoration: none; }
+  .digbar a:hover { border-color: var(--accent); }
   /* A thread (services: Mood.thread_of): where it came from, and the threads opened from here. */
   .mood-head .thread { font-size: 12.5px; color: var(--muted); margin: 2px 0 4px; }
   .mood-head .thread a { color: var(--accent); }
@@ -2842,7 +2852,7 @@
         : (trailIdx === 0 && pathTrail[0] && pathTrail[0].posted ? `<span class="trailpip current" title="You sent a message here"><span class="pen">✎</span></span>` : '');
       const label = !depth && m.thread_of ? m.slug : m.title;
       return `
-      <a class="mood ${m.slug === current ? 'active' : ''}${onTrail ? ' on-trail' : ''}${depth ? ' sub' : ''}${depth && (!m.forked_at || m.compacted) ? ' fresh' : depth && m.incorporated ? ' back' : ''}" style="--depth: ${depth}; ${onTrail ? `--trail-pct: ${trailPct}%; --trail-op: ${trailOp};` : ''}" href="/moods/${encodeURIComponent(m.slug)}/" data-slug="${esc(m.slug)}">
+      <a class="mood ${m.slug === current ? 'active' : ''}${onTrail ? ' on-trail' : ''}${depth ? ' sub' : ''}${depth && m.digs ? ' dig' : depth && (!m.forked_at || m.compacted) ? ' fresh' : depth && m.incorporated ? ' back' : ''}" style="--depth: ${depth}; ${onTrail ? `--trail-pct: ${trailPct}%; --trail-op: ${trailOp};` : ''}" href="/moods/${encodeURIComponent(m.slug)}/" data-slug="${esc(m.slug)}">
         ${trailMark}
         <div class="title">${m.pinned && !m.archived ? '<span class="pin" title="Pinned">📌</span>' : ''}${esc(label)}${foldBtn}${askGroups(m.asked || [])
           ? `<span class="toolsask" title="${esc(m.asked.map(askLine).join('; '))}">${askGroups(m.asked)}</span>` : ''}${badgeHtml(m.slug)}</div>
@@ -3640,8 +3650,8 @@
   }
 
   // A thread's mark: 🌱 fresh, or forked from what its Mood has since compacted away (Justin, 29 Oct), whatever
-  // else; ↩ handed back to its Mood; ⑂ forked.
-  const threadMark = m => !m.forked_at || m.compacted ? '🌱' : m.incorporated ? '↩' : '⑂';
+  // else; ↩ handed back to its Mood; ⑂ forked. 🐇 a dig's (services/digs.py).
+  const threadMark = m => m.digs ? '🐇' : !m.forked_at || m.compacted ? '🌱' : m.incorporated ? '↩' : '⑂';
   // A thread's line: where it was opened from, forked or fresh, and closing it (archiving); a Mood's threads.
   // A Mood's folder as a gallery on hunter (hunter-mood-folders, maybelle-config). A thread works in the
   // folder of the Mood it came from, threads of threads too (mood_poller.mood_dir), so that's the one shown.
@@ -3693,9 +3703,48 @@
         ${desk ? '<div class="hush-slot"></div>' : m.description ? `<p class="desc">${esc(m.description)}</p>` : ''}
         ${m ? moodAbout(m) : ''}
       </div>` : '';
-    moodbar.innerHTML = (line || body ? `<div class="mood-head${barOpen ? ' open' : ''}${desk ? ' desk' : ''}">${line}${body}</div>` : '') + handle;
+    moodbar.innerHTML = (line || body ? `<div class="mood-head${barOpen ? ' open' : ''}${desk ? ' desk' : ''}">${line}${body}</div>` : '') + handle
+      + (digsOf(m) ? '<div class="digbar" role="status" hidden></div>' : '');
     placeHush();
+    digBar();
   }
+
+  // A dig's thread has the ways into the dig (Justin, #connectome, 1 Jan 2027, 18:09Z: "the threads here in magenta need a
+  // way to dig along / ask to dig together"). Which digs there are, Rabbithole's relay tells anybody (rabbithole:
+  // server/together.py); this finds the thread's own among them, by the relay's name for it, and the links are the
+  // player's to follow (rabbithole: stores/talk.js). Asked as the thread opens, and every half minute it is looked at.
+  const PLAYER = "{{ pickipedia_url|escapejs }}" || 'https://pickipedia.xyz';
+  const digsOf = m => m && (m.digs || (moods.find(x => x.slug === m.slug) || {}).digs) || null;
+  let digsNow = null, digsAt = 0;
+  async function digBar() {
+    const el = moodbar.querySelector('.digbar');
+    if (!el) return;
+    if (Date.now() - digsAt > 5000) {
+      digsAt = Date.now();
+      try {
+        const r = await fetch(`${PLAYER}/together/here`, { credentials: 'omit' });
+        digsNow = r.ok ? (await r.json()).digs : null;
+      } catch (e) { digsNow = null; }
+    }
+    const at = moodbar.querySelector('.digbar'), ours = digsOf(barMood);
+    if (!at || !ours) return;
+    at.hidden = !Array.isArray(digsNow);
+    if (at.hidden) return;
+    const d = ours.map(id => digsNow.find(x => x && x.id === id)).find(Boolean);
+    const way = (href, title, text) => `<a href="${PLAYER}/rabbithole/${href}" target="_blank" rel="noopener" title="${title}">${text}</a>`;
+    if (!d) {
+      at.innerHTML = `<span class="on">🐇 this dig is over</span>${way('', 'Rabbithole: who is digging now is under the headphones', 'Rabbithole ↗')}`;
+      return;
+    }
+    const names = (d.who || []).map(p => p.name).slice(0, 3), n = (d.n || 0) + (d.rest || 0), more = n - names.length;
+    const who = names.length ? names.join(', ') + (more > 0 ? ` and ${more} more` : '') : n === 1 ? 'somebody' : `${n} people`;
+    const on = `${who}${d.song ? ', on ' + d.song : ''}${d.n ? '' : ' (paused)'}`;
+    at.innerHTML = `<span class="on" title="${esc(on)}">🐇 ${esc(on)}</span>` + (d.along
+      ? way(`?dig=${encodeURIComponent(d.id)}`, 'Hear what they hear, song after song: they pick', 'Dig along')
+        + way(`?dig=${encodeURIComponent(d.id)}&ask`, 'Dig along, and ask them: once they say yes, any of you picks', 'Ask to dig together') : '');
+  }
+  setInterval(() => { if (!document.hidden) digBar(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) digBar(); });
   // What the bar says of a Mood once opened: its thread's line, its record, its people, and last what's done from here.
   function moodAbout(m) {
     const block = m.eth_blockheight ? 'opened at block ' + m.eth_blockheight.toLocaleString() : '';
@@ -5604,7 +5653,8 @@
       el.className = 'event';
       const there = e.type === 'thread' ? e.to_mood : e.from_mood;
       const how = e.kind === 'fresh' ? 'fresh' : 'forked';
-      el.innerHTML = `${how === 'fresh' ? '🌱' : '⑂'} <b>${esc(e.by || 'someone')}</b> ${e.type === 'thread' ? 'opened a thread,' : 'opened this thread from'} `
+      const thread = moods.find(x => x.slug === (e.type === 'thread' ? e.to_mood : current));
+      el.innerHTML = `${e.dig || (thread && thread.digs) ? '🐇' : how === 'fresh' ? '🌱' : '⑂'} <b>${esc(e.by || 'someone')}</b> ${e.type === 'thread' ? 'opened a thread,' : 'opened this thread from'} `
         + `<a href="/moods/${encodeURIComponent(there)}/">#${esc(there)}</a> (${how}) · ${esc(stamp(e.created_at))}`;
       container.appendChild(el);
       prev = null;
