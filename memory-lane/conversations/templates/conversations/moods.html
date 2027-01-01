@@ -1692,10 +1692,7 @@
     font: inherit; font-size: 18px; line-height: 1; padding: 8px 10px; background: none; color: var(--muted);
             border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   #composer #attach:hover { color: var(--ink); }
-  /* On a phone, the agents' settings fold behind ⚙ and Send is an arrow: the room goes to the conversation. */
-  #composer #agentsBtn { display: none; position: relative; font: inherit; font-size: 17px; line-height: 1; padding: 8px 9px;
-                         background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-  #composer #agentsBtn .pie { position: absolute; top: -3px; right: -3px; margin: 0; }
+  /* On a phone, Send is an arrow: the room goes to the conversation. */
   #send svg { display: none; width: 18px; height: 18px; vertical-align: middle; }
   /* Voice: a memo recorded here, and messages read aloud (services/voice.py). */
   #composer #memoBtn { font: inherit; font-size: 16px; line-height: 1; padding: 8px 9px; background: none; color: var(--muted);
@@ -2340,7 +2337,6 @@
     <form id="composer" data-tour="composer" autocomplete="off">
       <div id="suggest"></div>
       <button type="button" id="expandComposer" class="expand" title="Expand the box to write at length" aria-label="Expand the message box" aria-expanded="false">▴</button>
-      <button type="button" id="agentsBtn" title="Emergents here: listening, model, effort" aria-label="Emergent settings" aria-expanded="false">⚙</button>
       <div id="tray" hidden></div>
       <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif,application/pdf,.pdf,audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.m4a,.mp3,.wav,.ogg,.oga,.weba" multiple hidden>
       <!-- One field, as Signal and WhatsApp have it: ＋ and 🎙 inside it, the words between. -->
@@ -8518,11 +8514,7 @@
   // Wherever an agent is named with its settings -- the people chips, the
   // agent rows -- its pie leads; drawn in place, since the rest changes rarely.
   function refreshPies() {
-    // ⚙ on a phone carries the pie of whichever agent here is fullest.
-    const fullest = Object.keys(agentsNow).sort((a, b) => ((pieAttrs(b) || {}).pct || 0) - ((pieAttrs(a) || {}).pct || 0))[0];
-    const gear = document.getElementById('agentsBtn');
-    if (fullest) gear.dataset.who = fullest; else delete gear.dataset.who;
-    document.querySelectorAll('.people .who.agent, #hush .agent, #hushGist .agent, #agentsBtn').forEach(el => {
+    document.querySelectorAll('.people .who.agent, #hush .agent, #hushGist .agent').forEach(el => {
       const a = pieAttrs(el.dataset.who);
       let p = el.querySelector('.pie');
       if (!a) { if (p) p.remove(); return; }
@@ -9608,10 +9600,6 @@
     const scale = TEXT_SIZES[Math.max(0, Math.min(TEXT_SIZES.length - 1, at + Number(b.dataset.step)))];
     store.set('textScale', scale);
     applyTextSize(scale);
-  });
-  const agentsBtn = document.getElementById('agentsBtn');
-  agentsBtn.addEventListener('click', () => {
-    agentsBtn.setAttribute('aria-expanded', document.body.classList.toggle('agents-open'));
   });
   const menu = document.getElementById('menu');
   menu.addEventListener('click', () => {

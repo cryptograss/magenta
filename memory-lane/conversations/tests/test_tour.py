@@ -114,8 +114,8 @@ class TourStopsTest(TestCase):
         self.assertIn('id="hush" data-tour="emergents"', self.PAGE)
         self.assertIn("hushGist.dataset.tour = 'emergents'", self.PAGE)
 
-    def test_no_anchor_on_the_gear_nothing_shows(self):
-        self.assertNotIn('data-tour', re.search(r'<button[^>]*id="agentsBtn"[^>]*>', self.PAGE)[0])
+    def test_the_gear_nothing_showed_is_gone(self):
+        self.assertNotIn('agentsBtn', self.PAGE)  # the composer's ⚙: no rule had shown it for months
 
 
 class TourViewsTest(TestCase):
