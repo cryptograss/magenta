@@ -194,6 +194,7 @@ urlpatterns = [
     path('api/deploys/', views_runner.api_deploys, name='api_deploys'),
     path('api/access/ssh/', views_runner.api_ssh, name='api_ssh'),
     path('api/alarms/', views_runner.api_alarms, name='api_alarms'),
+    path('api/digs/say/', views_runner.api_dig_say, name='api_dig_say'),
     path('api/alarms/known/', views_settings.api_alarm_known, name='api_alarm_known'),
     path('api/servers/', views_runner.api_servers, name='api_servers'),
     path('api/bundles/', views_bundles.api_bundles, name='api_bundles'),
