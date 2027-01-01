@@ -11,13 +11,12 @@ asked the wiki about, so a post here is a PickiPedia sign-in's post: it can ment
 And what is written in the thread, here, is said back to the relay, for whoever is in the dig (Justin, 1 Jan 2027, 18:17Z:
 "messages in the thread need to go to the UI on rabbithole"): send_on, as the message is saved (signals.py).
 
-One conversation, one thread. A dig's first message opens its thread. While digs cross, what any of them says goes in
-whichever thread among them was opened first, so a hello and its answer stand together; once they part, each goes back
-to its own.
+One rabbithole, one thread ("maybe each rabbithole gets a thread"): the first message said in it opens its thread, and dug
+again tomorrow, by another dig, it is the same one. While digs cross, what any of them says goes in whichever thread among
+them was opened first, so a hello and its answer stand together; once they part, each goes back to its own.
 """
 
 import logging
-import random
 import re
 import threading
 import time
@@ -40,17 +39,10 @@ LONGEST = 700                  # characters of a message from here that are said
 TRIES = (0, 2, 10)             # seconds before each try at the relay, which is down for a moment while it is deployed
 _TAG = re.compile(r'<(?:tools|merge|deploy|wait|take|react|silent)\b[^<>]*/>', re.I)       # an emergent's asks of the page
 
-# A thread's name, two words of these and nothing of who or what (Justin, 1 Jan 2027, 18:05Z: "this naming scheme is too
-# unwieldy - better to just have something random"; it was connectome.auntrhonda-digging-the-morning-of-the-bank-run).
-# Who opened it, and over what, its description says.
-HOW = ('barefoot', 'blue', 'briar', 'copper', 'crooked', 'dusty', 'early', 'foggy', 'gravel', 'hickory', 'high', 'hollow',
-       'honey', 'laurel', 'lonesome', 'long', 'lost', 'midnight', 'mossy', 'muddy', 'old', 'quiet', 'rainy', 'ramblin',
-       'rocky', 'rusty', 'salty', 'shady', 'silver', 'sleepy', 'sly', 'snowy', 'sorghum', 'sweet', 'tall', 'velvet',
-       'wandering', 'wild', 'windy', 'woodsmoke')
-WHAT = ('acorn', 'badger', 'barn', 'bramble', 'burrow', 'cabin', 'clover', 'creek', 'crow', 'fern', 'fiddle', 'firefly',
-        'ford', 'gap', 'gourd', 'hare', 'heron', 'holler', 'kettle', 'lantern', 'meadow', 'mule', 'orchard', 'owl', 'pine',
-        'porch', 'possum', 'quail', 'raven', 'ridge', 'root', 'shovel', 'sparrow', 'spring', 'stump', 'thistle', 'trout',
-        'wagon', 'warren', 'willow')
+# What a rabbithole is called, "Barely Crooked Badger": three words the relay gives each, no two alike (rabbithole:
+# server/together.py, Names), and its thread is "Digging Barely Crooked Badger" (Justin, 1 Jan 2027, 21:33Z: "the nice name
+# needs to be "Digging <rabbithole_name>""). Who opened it, and over what, its description says.
+RABBITHOLE = re.compile(r'^[A-Z][a-z]{1,19}( [A-Z][a-z]{1,19}){2}$')
 
 
 class Refused(Exception):
@@ -67,9 +59,15 @@ def _opened():
     return Message.objects.filter(source_file=NEW_MOOD_SOURCE, content__type='created', content__dig__isnull=False)
 
 
-def thread_of(digs):
-    """The thread, among these digs', that was opened first; None where none has one."""
-    row = _opened().filter(content__dig__in=list(digs)).select_related('mood').order_by('created_at').first()
+def thread_of(dig, crossing=(), rabbithole=''):
+    """The thread of what is said in a dig: its rabbithole's, or one of those it crosses, whichever was opened first; None
+    where there is none. One thread a dig has opened is not that of the next rabbithole it goes down; but by a name or
+    without, what has none yet is known by its dig."""
+    from django.db.models import Q
+    own = Q(content__dig=dig)
+    if rabbithole:
+        own = Q(content__rabbithole=rabbithole) | own & Q(content__rabbithole__isnull=True)
+    row = _opened().filter(own | Q(content__dig__in=list(crossing))).select_related('mood').order_by('created_at').first()
     return row.mood if row else None
 
 
@@ -94,29 +92,20 @@ def _talked(mood, dig):
         row.save(update_fields=['content'])
 
 
-def name_for(parent):
-    """Two words nobody's thread there has."""
-    from conversations.models import Mood
-    for _ in range(50):
-        name = f'{random.choice(HOW)} {random.choice(WHAT)}'
-        if Mood.holder(name, thread_of=parent) is None:
-            return name
-    return name                                                       # make_mood numbers it
-
-
-def _open(dig, wiki_name, song, by):
-    """This dig's thread. Emergents there answer to their names only."""
+def _open(dig, wiki_name, song, by, rabbithole=''):
+    """A rabbithole's thread, called by its name; "a rabbithole" from a page opened before they had any. Emergents there
+    answer to their names only."""
     from conversations.models import Message, Mood, ThinkingEntity
     from conversations.services import settings as knobs
     from conversations.services.mood_view import NEW_MOOD_SOURCE
     from conversations.views_auth import make_mood
     parent = Mood.by_slug(PARENT)
     opened = f'{wiki_name}, over {song}' if song else wiki_name
-    mood = make_mood(name_for(parent), f'What was said in a dig, over the music, and what is written here is heard there. Opened by {opened}.',
+    mood = make_mood(f'Digging {rabbithole or "a rabbithole"}', f'What was said in a dig, over the music, and what is written here is heard there. Opened by {opened}.',
                      parent, False, by)
     for row in (Message.objects.get(mood=mood, source_file=NEW_MOOD_SOURCE, content__type='created'),
                 Message.objects.get(mood=parent, source_file=NEW_MOOD_SOURCE, content__type='thread', content__to_mood=mood.slug)):
-        row.content = {**row.content, 'dig': dig}
+        row.content = {**row.content, 'dig': dig, **({'rabbithole': rabbithole} if rabbithole else {})}
         row.save(update_fields=['content'])
     for agent in ThinkingEntity.objects.filter(is_biological_human=False):
         knobs.change('listening', {'mode': 'mentions', 'until': None}, mood=mood, agent=agent, by=by,
@@ -136,9 +125,10 @@ def _song_there(mood):
     return None
 
 
-def keep(id, dig, wiki_name, text, song='', crossing=()):
+def keep(id, dig, wiki_name, text, song='', crossing=(), rabbithole=''):
     """One message, kept: (the Message, its thread). `id`: the relay's, a UUID, so one it sends twice is kept once.
-    `song`: what was on, written under the first message said over it. `crossing`: the other digs that heard it."""
+    `song`: what was on, written under the first message said over it. `crossing`: the other digs that heard it.
+    `rabbithole`: what the one they are digging is called."""
     from datetime import timedelta
     from django.utils import timezone
     from conversations.models import Message, Mood
@@ -147,6 +137,7 @@ def keep(id, dig, wiki_name, text, song='', crossing=()):
     from conversations.views_auth import WEB_SOURCE
     text = text.replace('\x00', '').strip()
     song = ' '.join(song.split())[:120]
+    rabbithole = rabbithole if RABBITHOLE.match(rabbithole) else ''
     if not text:
         raise Refused('nothing to say')
     if len(text) > MOST:
@@ -169,7 +160,7 @@ def keep(id, dig, wiki_name, text, song='', crossing=()):
         if Message.objects.filter(sender=entity, client_version=CLIENT,
                                   created_at__gt=timezone.now() - timedelta(minutes=1)).count() >= PER_MINUTE:
             raise Refused('slow down', 429)
-        mood = thread_of([dig, *crossing]) or _open(dig, wiki_name, song, entity)
+        mood = thread_of(dig, crossing, rabbithole) or _open(dig, wiki_name, song, entity, rabbithole)
         _talked(mood, dig)
         text, _ = redact(text)
         if song and song != _song_there(mood):

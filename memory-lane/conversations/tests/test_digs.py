@@ -31,11 +31,11 @@ class DigsTest(TestCase):
 
     def test_the_first_message_opens_the_digs_thread_and_the_next_goes_in_it(self):
         self.assertEqual(self.parent.threads.count(), 0)
-        first = self.say(song='Shady Grove')
+        first = self.say(song='Shady Grove', rabbithole='Barely Crooked Badger')
         self.assertEqual(first.status_code, 201, first.content)
         thread = self.parent.threads.get()
-        self.assertRegex(thread.title, r'^[a-z]+ [a-z]+$')               # two words, and nothing of who or what (Justin, 1 Jan)
-        self.assertEqual((thread.slug, first.json()['thread']), (f"connectome.{thread.title.replace(' ', '-')}",) * 2)
+        self.assertEqual(thread.title, 'Digging Barely Crooked Badger')  # nothing of who or what (Justin, 1 Jan, 18:05Z and 21:33Z)
+        self.assertEqual((thread.slug, first.json()['thread']), ('connectome.digging-barely-crooked-badger',) * 2)
         self.assertIn('Opened by Rhonda, over Shady Grove.', thread.description)
         for mood in (self.parent, thread):                               # the line that says so, in both, has the rabbit
             events = [e for e in self.client.get(f'/api/moods/{mood.slug}/turns/').json()['events'] if e['type'] in ('thread', 'created')]
@@ -46,11 +46,24 @@ class DigsTest(TestCase):
         turns = self.client.get(f'/api/moods/{thread.slug}/turns/').json()['turns']
         self.assertEqual([t['sender'] for t in turns], ['rhonda', 'skyler'])
 
-    def test_two_digs_have_a_thread_each_and_no_two_have_one_name(self):
-        with mock.patch.object(digs, 'HOW', ('sly',)), mock.patch.object(digs, 'WHAT', ('possum', 'hare')):
-            named = [self.say(dig='d' + str(n) * 19).json()['thread'] for n in range(3)]
-        self.assertEqual(set(named[:2]), {'connectome.sly-possum', 'connectome.sly-hare'})
-        self.assertRegex(named[2], r'^connectome\.sly-(possum|hare)-2$')    # every name had: numbered
+    def test_a_rabbithole_has_one_thread_whoever_digs_it_and_whenever(self):
+        first = self.say(rabbithole='Barely Crooked Badger').json()['thread']
+        self.assertEqual(self.say(dig=TWO, name='JMyles', rabbithole='Barely Crooked Badger').json()['thread'], first)       # dug again, by another
+        self.assertEqual(set(digs.digs_of(Mood.by_slug(first))), {ONE, TWO})                 # who hears what is written there
+        kettle = 'connectome.digging-mostly-humming-kettle'
+        self.assertEqual(self.say(rabbithole='Mostly Humming Kettle').json()['thread'], kettle)      # the same dig, down another
+        self.assertEqual(self.say(rabbithole='Barely Crooked Badger').json()['thread'], first)
+        self.assertEqual(self.say(dig=THREE, crossing=[ONE], rabbithole='Yearly Steely Chickpea').json()['thread'], first)   # met on a song
+        self.assertEqual(self.say(dig=THREE, rabbithole='Yearly Steely Chickpea').json()['thread'], 'connectome.digging-yearly-steely-chickpea')
+
+    def test_a_thread_opened_before_rabbitholes_had_names_is_gone_on_with(self):
+        first = self.say().json()['thread']
+        self.assertEqual(self.say(rabbithole='Barely Crooked Badger').json()['thread'], first)
+
+    def test_one_with_no_name_or_none_that_could_be_has_a_thread_all_the_same(self):
+        for n, said in enumerate(('', None, 'Buy My <b>Thing</b>', 'two words')):
+            self.assertEqual(self.say(dig='d' + str(n) * 19, rabbithole=said).json()['thread'], 'connectome.digging-a-rabbithole' + (f'-{n + 1}' if n else ''))
+        self.assertEqual(self.say(rabbithole=7).status_code, 400)
 
     def test_digs_that_cross_talk_in_the_thread_opened_first_and_go_home_after(self):
         first = self.say(crossing=[TWO]).json()['thread']
