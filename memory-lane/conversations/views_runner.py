@@ -539,7 +539,8 @@ def api_dig_say(request):
     """Rabbithole's relay says what somebody said in a dig; it is kept in the dig's thread (services/digs.py).
 
     Body: {"id": "<a UUID, the same if it is sent again>", "dig": "<the relay's name for it>", "name": "<the PickiPedia
-    account the wiki says it is>", "text": "...", "song": "<what was on>", "crossing": ["<another dig that heard it>"]}.
+    account the wiki says it is>", "text": "...", "song": "<what was on>", "crossing": ["<another dig that heard it>"],
+    "rabbithole": "<what the one they are digging is called>"}.
     Answers 201 {"id", "thread": "<its slug>", "url": "<it, there>"}.
     """
     from .services import digs
@@ -552,18 +553,19 @@ def api_dig_say(request):
         return JsonResponse({'error': 'unauthorized'}, status=401)
     if locked_response():
         return locked_response()
-    expected = 'expected {"id": <a UUID>, "dig", "name", "text"; "song", "crossing": [digs]}'
+    expected = 'expected {"id": <a UUID>, "dig", "name", "text"; "song", "crossing": [digs], "rabbithole"}'
     try:
         body = json.loads(request.body)
         id, crossing = uuid.UUID(body['id']), body.get('crossing') or []
         said = [body['dig'], body['name'], body['text'], body.get('song') or '']
+        rabbithole = body.get('rabbithole') or ''
     except (ValueError, KeyError, TypeError, AttributeError):
         return JsonResponse({'error': expected}, status=400)
-    if (not isinstance(crossing, list) or not all(isinstance(w, str) for w in said + crossing) or len(crossing) > 100
+    if (not isinstance(crossing, list) or not all(isinstance(w, str) for w in [*said, rabbithole, *crossing]) or len(crossing) > 100
             or not all(digs.DIG.match(d) for d in [said[0], *crossing])):
         return JsonResponse({'error': expected}, status=400)
     try:
-        message, mood = digs.keep(id, *said, crossing=crossing)
+        message, mood = digs.keep(id, *said, crossing=crossing, rabbithole=rabbithole)
     except digs.Refused as e:
         return JsonResponse({'error': str(e)}, status=e.status)
     return JsonResponse({'id': str(message.id), 'thread': mood.slug,

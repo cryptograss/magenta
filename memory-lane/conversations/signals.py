@@ -34,6 +34,12 @@ def handoffs_carried(sender, instance, created, **kwargs):
         verify_block.from_message(instance)
     except Exception:  # noqa: BLE001
         logger.exception('verify items in %s could not be made', instance.id)
+    try:
+        # Written in a dig's thread: said to whoever is in the dig, over the music (services/digs.py).
+        from .services import digs
+        digs.send_on(instance)
+    except Exception:  # noqa: BLE001
+        logger.exception('a message in %s could not be said to its dig', instance.mood_id)
 
 
 @receiver(post_save, sender=Media)
