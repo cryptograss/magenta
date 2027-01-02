@@ -27,6 +27,10 @@ neither does a page whose title has a '/' after Release: -- a release's
 (blu's ask), as Tidings' release_scan already leaves them out. A track
 delivered on its own still has its line.
 
+On 2 Jan, eight tracks of 23 Dec came up as new: a track leaves no line, only a mark in the cache, and with those
+marks gone they were read again while the wiki was restarting, so nothing said they were tracks. A page that can't
+be read is asked for again at the next look, and one made over a day ago (RELEASE_LATE) is never new.
+
 A picture uploaded to the wiki is a change too, though the wiki logs it rather than editing a page (Justin,
 27 Oct: Aunt Rhonda's upload never showed): its line has a small thumbnail of it.
 """
@@ -43,6 +47,7 @@ SOURCE = 'wiki'
 RELEASE_SOURCE = 'release'
 RELEASE_NS = 3004         # PickiPedia's Release: namespace
 RELEASE_FRESH = 3 * 3600  # seconds: on the first look, a release this new is still news
+RELEASE_LATE = 24 * 3600  # seconds: on any later look, one made longer ago than this is no news
 EVERY = 60          # seconds between looks at the wiki
 FIRST_LOOK = 3      # changes taken the first time, before there's anything to go on from
 LIMIT = 25          # changes asked for per look
@@ -196,17 +201,21 @@ def new_releases(http=None):
 
 def release_card(title, http=None):
     """{'title', 'by', 'kind', 'part'} from a Release page's YAML (its uploader's wiki name, without 'wiki:'; part:
-    the record it's a track of, its parent_release); what can't be read is left out, and the line still says a
-    release was made."""
+    the record it's a track of, its parent_release). None when the wiki doesn't give the page, so it's asked for
+    again; {} when the page is there and isn't YAML, and the line still says a release was made."""
     import requests
     import yaml
     from conversations.services.mood_view import pickipedia_url
     http = http or requests
     try:
-        raw = http.get(f'{pickipedia_url()}/index.php', params={'title': title, 'action': 'raw'}, timeout=8,
-                       headers={'User-Agent': 'memory-lane (magenta)'}).text
-        data = yaml.safe_load(raw)
+        answer = http.get(f'{pickipedia_url()}/index.php', params={'title': title, 'action': 'raw'}, timeout=8,
+                          headers={'User-Agent': 'memory-lane (magenta)'})
+        answer.raise_for_status()
     except Exception:
+        return None
+    try:
+        data = yaml.safe_load(answer.text)
+    except yaml.YAMLError:
         return {}
     if not isinstance(data, dict):
         return {}
@@ -228,12 +237,12 @@ def refresh_releases(http=None):
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
     now = datetime.now(timezone.utc)
 
-    def recent(change):
+    def recent(change, within):
         try:
             when = datetime.fromisoformat(change['timestamp'].replace('Z', '+00:00'))
         except (KeyError, ValueError):
             return False
-        return (now - when).total_seconds() < RELEASE_FRESH
+        return (now - when).total_seconds() < within
 
     cards, added = {}, 0
     for mood in moods:
@@ -241,14 +250,19 @@ def refresh_releases(http=None):
                     .values_list('content__rcid', flat=True)[:500])
         shown.discard(None)
         # Only what's newer than the newest line here; the first time, only what's recent.
-        fresh = [c for c in found if c.get('rcid', 0) > max(shown)] if shown else [c for c in found if recent(c)]
+        fresh = ([c for c in found if c.get('rcid', 0) > max(shown) and recent(c, RELEASE_LATE)] if shown
+                 else [c for c in found if recent(c, RELEASE_FRESH)])
         for change in fresh:
-            if not cache.add(f"wiki-feed:release:{mood.slug}:{change['rcid']}", 1, 7 * 86400):
+            mark = f"wiki-feed:release:{mood.slug}:{change['rcid']}"
+            if not cache.add(mark, 1, 7 * 86400):
                 continue  # another worker took it just now
             title = change['title']
             if title not in cards:
                 cards[title] = release_card(title, http)
             card = cards[title]
+            if card is None:  # the wiki is down or restarting: ask again at the next look
+                cache.delete(mark)
+                continue
             if card.get('kind') == 'track' and card.get('part'):
                 continue  # a track of a record: the record's own line says it
             cid = title.partition(':')[2]

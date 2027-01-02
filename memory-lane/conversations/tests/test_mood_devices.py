@@ -548,6 +548,42 @@ class WikiFeedTest(TestCase):
         self.assertEqual([(e['title'], e['cid']) for e in events], [('Vowel Sounds', record), ('A single', lone)])
         self.assertFalse([t for t in asked if '/' in t.partition(':')[2]])  # what's under a release isn't even read
 
+    def test_a_track_read_while_the_wiki_restarts_is_not_a_new_release(self):
+        # 2 Jan 2027: eight tracks of records made on 23 Dec came up in #general as new releases, named by their cids.
+        from datetime import datetime, timedelta, timezone
+        from django.core.cache import cache
+        from conversations.services import wiki_feed
+        record, track, lone = 'Qm' + 'r' * 44, 'Qm' + 't' * 44, 'Qm' + 's' * 44
+        yaml_of = {record: 'title: Medicinal Whiskey\nrelease_type: record\n',
+                   track: f'title: Oliver\nrelease_type: track\nparent_release: {record}\n',
+                   lone: 'title: A single\nrelease_type: track\n'}
+
+        def wiki(made, up=True):
+            now = datetime.now(timezone.utc)
+            listed = [{'type': 'new', 'ns': 3004, 'title': f'Release:{cid}', 'rcid': rcid,
+                       'timestamp': (now - timedelta(hours=ago)).strftime('%Y-%m-%dT%H:%M:%SZ')}
+                      for rcid, cid, ago in reversed(made)]
+
+            def get(url, params=None, **kwargs):
+                if url.endswith('/index.php'):
+                    down = None if up else OSError('503')
+                    return mock.Mock(text=yaml_of[params['title'].partition(':')[2]] if up else '<h1>503</h1>',
+                                     raise_for_status=mock.Mock(side_effect=down))
+                return mock.Mock(json=lambda: {'query': {'recentchanges': listed}})
+            return mock.Mock(get=mock.Mock(side_effect=get))
+
+        made = [(1, record, 1), (2, track, 1)]
+        self.assertEqual(wiki_feed.refresh_releases(wiki(made)), 1)  # the record; its track says nothing
+        cache.clear()
+        made.append((3, lone, 0))
+        self.assertEqual(wiki_feed.refresh_releases(wiki(made, up=False)), 0)  # can't be read: nothing said yet
+        self.assertEqual(wiki_feed.refresh_releases(wiki(made)), 1)            # back up: the single, not the track
+        events = self.client.get('/api/moods/general/turns/').json()['events']
+        self.assertEqual([e['title'] for e in events], ['Medicinal Whiskey', 'A single'])
+        # One made days ago is never new, whatever the cache has forgotten.
+        cache.clear()
+        self.assertEqual(wiki_feed.refresh_releases(wiki([(9, 'Qm' + 'o' * 44, 240)])), 0)
+
     def test_a_redeploy_line_links_its_server(self):
         from conversations.services import servers
         servers.record_deploy('delivery-kid', 'finished', by='jmyles')
