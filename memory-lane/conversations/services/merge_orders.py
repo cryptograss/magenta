@@ -45,7 +45,8 @@ FOR_FIELD = 'for'
 # table, standard library only). Every repository runs production since 13 Nov (Justin, #radicle: merge to
 # production, run it, promote to main); githouse made it where there was none.
 DEPLOYS_FROM = {'magenta': 'production', 'maybelle-config': 'production', 'pickipedia': 'production',
-                'arthel': 'production', 'rabbithole': 'production', 'pickipedia-mcp': 'production'}
+                'arthel': 'production', 'rabbithole': 'production', 'pickipedia-mcp': 'production',
+                'magentoid': 'production'}
 # Promotion (Justin, #ramp, 11 Nov): machines run production; main is the primary branch, never forced, brought
 # up to production by a person when things are stable. githouse.PROMOTES: the one deploy branch merged into another,
 # into the repository's primary: main, or master where it has no main (pickipedia-mcp).
