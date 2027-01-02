@@ -48,6 +48,27 @@ class TaskAnswersTest(TestCase):
         self.assertEqual(self.shown(), ['nice'])
         self.assertEqual([s['text'] for s in task_answers.said(line)], ['Journal written: three new connections.'])
 
+    def test_a_link_straight_to_an_answer_shows_it(self):
+        # Search finds a task's answer, and the bell tells of one: both opened on "That message is no longer here"
+        # (Justin, #connectome, 2 Jan 2027).
+        line = self.task_line()
+        mood_view.set_running('connectome', 'blu', time.time() - 5, tasks=[str(line.id)])
+        said = self.said(self.blu, 'What do you wish you had shown first?')
+        self.said(self.blu, 'And one more line.')
+        mood_view.set_running('connectome', 'blu', None)
+        self.said(self.justin, 'huh?')
+        got = Client().get('/api/moods/connectome/turns/', {'from': str(said.id), 'limit': 150}).json()
+        self.assertEqual([t['id'] for t in got['turns']][:1], [str(said.id)])
+        self.assertEqual(len(got['turns']), 2)  # it, and what the stream has after it; not the answer's other line
+        self.assertEqual(self.shown(), ['huh?'])  # the stream still leaves it out
+
+    def test_a_journals_line_says_journals(self):
+        answered = {'answered': {'agent': 'blu', 'from': 1, 'to': 2}}
+        say = lambda **c: tasks.line({'type': 'task', 'for': 'blu', 'by': 'schedule', 'state': 'started', **c, **answered})
+        self.assertIn('/journals/', say(task='Journal'))
+        self.assertIn('/tasks/', say(task='Weekly'))
+        self.assertIn('/alarms/', say(task='Weekly', by='jenkins'))
+
     def test_an_ordinary_turn_stays(self):
         mood_view.set_running('connectome', 'blu', time.time() - 5)
         self.said(self.blu, 'Answering Justin.')

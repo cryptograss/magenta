@@ -1248,7 +1248,9 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
             return ('note', msg, text) if text else None
         if msg.sender_id in MACHINERY_SENDERS or msg.sender_id not in speakers:
             return None
-        if answers and answer_of(msg, answers):
+        # Left out of the stream, but not of a link straight to it: search finds it and the bell tells of it, and both
+        # opened on "That message is no longer here" (Justin, #connectome, 2 Jan 2027).
+        if answers and answer_of(msg, answers) and not (start is not None and msg.id == start.id):
             return None
         if hasattr(msg, 'tooluse'):
             return ('step', msg, None)
