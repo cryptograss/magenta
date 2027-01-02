@@ -492,8 +492,11 @@ def line(c):
     if c.get('state') == 'refused':
         return f"✗ {who} didn't start ({how}): {c.get('reason', '')}"
     if c.get('answered'):
-        # A red check's: what the emergent found is on /alarms/, beside the alarm (services/alarms.py).
-        return f"▶ {who}, started {how} · its answer is on /{'alarms' if c.get('by') == 'jenkins' else 'tasks'}/"
+        # A red check's: what the emergent found is on /alarms/, beside the alarm (services/alarms.py). A journal's
+        # is its entry, on /journals/: /tasks/ leaves journals out (board, below).
+        from .task_answers import is_journal
+        where = 'alarms' if c.get('by') == 'jenkins' else 'journals' if is_journal(c.get('task')) else 'tasks'
+        return f"▶ {who}, started {how} · its answer is on /{where}/"
     return f"▶ {who}, started {how}"
 
 
