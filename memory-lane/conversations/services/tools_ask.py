@@ -63,6 +63,10 @@ def open_requests():
         asks = [said] if said else trailing_asks(text)[1]  # alone, or after words (Justin, 31 Oct)
         for kind, reasons in _by_kind(asks).items():
             key = (m.mood.slug, m.sender_id, kind, str(m.id) if kind == 'merge' else '')
+            if kind == 'deploy' and (key not in latest or latest[key][0] != m.id):
+                _need(m, reasons)   # once, when this scan first meets the ask; the overlap reads it again
+            if kind == 'merge' and (key not in latest or latest[key][0] != m.id):
+                _need_after_merge(m, reasons)  # the servers its deploy="…" names, waiting on the merge
             if key not in latest or latest[key][1] <= m.created_at:
                 latest[key] = (m.id, m.created_at, '; '.join(reasons))
     # Older than the look back: no longer shown, so no longer kept.
@@ -89,6 +93,39 @@ def open_requests():
     cache.set(SCAN_KEY, {'to': now, 'latest': latest, 'answered': answered}, 2 * LOOK_BACK.total_seconds())
     cache.set(KEY, found, KEEP)
     return found
+
+
+def _need(message, reasons):
+    """A deploy ask goes on the standing list too (services/deploy_needs.py): the line in the Mood is what was
+    said, the list is what's owed, and the deploy clears it. Read again with every overlapping scan, and kept once."""
+    from . import deploy_needs
+    for reason in reasons:
+        try:
+            deploy_needs.from_ask(message, reason)
+        except Exception as e:  # noqa: BLE001 -- the ask still shows in its Mood
+            import logging
+            logging.getLogger(__name__).warning('asks: deploy need from %s: %s', message.id, e)
+
+
+def _need_after_merge(message, reasons):
+    """A merge ask's deploy="…" on the standing list of deploys (services/deploy_needs.py): a need for each server
+    it names, for the branches it merges, cleared once they're merged and a deploy carries them. The merge and its
+    redeploy asked for at once, in one ask (Justin, #ramp, 21 Dec 2026)."""
+    from . import deploy_needs
+    from .deploys import servers_named
+    from .mood_view import THEN
+    for reason in reasons:
+        merge, sep, servers = reason.partition(THEN)
+        if not sep or not servers_named(servers):
+            continue
+        try:
+            mood = getattr(message.mood, 'slug', '') if getattr(message, 'mood', None) else ''
+            deploy_needs.from_words(f'after {merge}', who=str(message.sender_id or ''), mood=mood,
+                                    source=f'ask:{message.id}', at=message.created_at,
+                                    key=f'ask:{message.id}:merge', servers=servers_named(servers), reread=True)
+        except Exception as e:  # noqa: BLE001 -- the ask still shows in its Mood
+            import logging
+            logging.getLogger(__name__).warning('asks: deploy need from merge ask %s: %s', message.id, e)
 
 
 def _by_kind(asks):
@@ -170,7 +207,7 @@ def unmerged(purpose):
     emergent asking for it (Justin, 9 Nov: an ask naming #451 and #449 kept a Merge for #449 after #449 merged);
     the Mood list shows each by its branch's name (Justin, 9 Nov), a pull request's as the ramp last had it (''
     if it hasn't). One it can't say about counts as not merged."""
-    from . import githouse
+    from . import deploy_watches, githouse
     from .ramp import branch_of, pull_done
     out, seen = [], set()
     for _, repo, number in named_pulls(purpose) or []:
@@ -190,7 +227,7 @@ def unmerged(purpose):
         if not (githouse.branch_merged(repo, branch) or githouse.branch_closed(repo, branch)
                 or githouse.branch_gone(repo, branch)):
             out.append({'repo': repo, 'branch': branch})
-    return with_thumbs(out)
+    return deploy_watches.with_waiting(with_thumbs(out))
 
 
 def with_thumbs(works):

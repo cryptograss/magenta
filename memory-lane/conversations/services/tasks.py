@@ -17,9 +17,17 @@ agent can edit pages, so it can propose a task but not set one going.
               18:30" (UTC), or "every 7200 blocks" (at Ethereum heights that are
               multiples of it); several joined by commas; none: only on call
     cap       the most the agent may spend in that Mood in a day, in dollars:
-              past it, the task doesn't start, and says so
+              past it, the task doesn't start, and says so. A turn on the Claude
+              plan (Claude Code) counts at its list price divided by the
+              task_plan_divisor setting (spent_today)
     tools     full (it may change things: edit the wiki, push a branch) or
               look (the default: read and search only)
+    model     the model the task runs on, named as a Mood's model setting is
+              ('opus', 'sonnet', 'fable', 'haiku', a full name, or vendor/model
+              on Pi); none: whatever the agent runs on in that Mood (Justin,
+              #interfaces, 17 Dec 2026)
+    effort    how hard it thinks (low, medium, high, xhigh, max); none: the
+              agent's effort in that Mood
     shared    a page whose text is the task's instructions, for tasks several
               agents run alike; what the task page says after its template is
               added below it, as that agent's own. The shared page is plain
@@ -86,6 +94,8 @@ class Task:
     schedule: str = ''
     cap: float = None
     tools: str = 'look'
+    model: str = ''             # '' runs on the agent's model in its Mood
+    effort: str = ''            # '' runs at the agent's effort in its Mood
     blanks: list = field(default_factory=list)
     shared: str = ''            # the page whose text is read as these instructions' base, if any
     shared_revision: int = None  # the trusted revision of that page that was read
@@ -141,7 +151,8 @@ def parse(agent, name, revision, editor, wikitext, page_title=None):
     tools = 'full' if fields.get('tools', '').lower() == 'full' else 'look'
     blanks = list(dict.fromkeys(BLANK.findall(prompt)))
     return Task(agent, name, page_title or title(agent, name), revision, editor, prompt,
-                fields.get('mood', '').lstrip('#').strip().lower(), fields.get('schedule', ''), cap, tools, blanks,
+                fields.get('mood', '').lstrip('#').strip().lower(), fields.get('schedule', ''), cap, tools,
+                fields.get('model', '').strip(), fields.get('effort', '').strip().lower(), blanks,
                 fields.get('shared', '').strip())
 
 
@@ -312,20 +323,49 @@ def last_slot(schedule, now, block=None):
 # --- what it has cost --------------------------------------------------------------
 
 def spent_today(agent, mood, now, task=None):
-    """Dollars the agent's turns in this Mood cost over the past day (the runner's turn-result rows). With
-    `task`, only the turns that task's own lines woke (the row's `answers`): the cap is the task's, and the
-    Mood's conversation mustn't spend it (magent, #ops 1 Nov: a busy Mood refused every journal for days)."""
+    """(dollars counted toward a cap, of which list price on the Claude plan) for the agent's turns in this Mood
+    over the past day (the runner's turn-result rows). With `task`, only the turns that task's own lines woke (the
+    row's `answers`): the cap is the task's, and the Mood's conversation mustn't spend it (magent, #ops 1 Nov: a
+    busy Mood refused every journal for days).
+
+    A turn on Claude Code runs on the Claude plan. The cost_usd it reports is what the same work would cost through
+    the API, at list price: about $5 for one journal on Fable or Opus with a long record, so the daily journals were
+    refused against $1 caps for a week (Justin, #ops, 20 Dec 2026: "wildly inflated dollar costs"). Still counted,
+    so a task can't run away on the plan either ("I still want to track anthropic usage on tasks and guard against
+    over-use"), but at list price divided by the task_plan_divisor setting (5 to start: Justin's "divide anthropic
+    usage by 5 or something"). Pi's turns count at what their vendor billed. A turn with no rows of its own to say
+    which harness ran it counts in full, so a doubt never lets money through."""
     from conversations.models import Message
     since = now - timedelta(days=1)
     rows = Message.objects.filter(mood=mood, sender_id='system', content__type='turn-result',
                                   content__agent=agent, created_at__gte=since)
-    costs = [c for c in rows.values_list('content', flat=True) if isinstance(c, dict)]
+    costs = [(s, c) for s, c in rows.values_list('session_id', 'content') if isinstance(c, dict)]
     if task is not None:
         lines = {str(i) for i in Message.objects.filter(
             source_file=SOURCE, mood=mood, content__for=agent, content__task=task,
             created_at__gte=since - timedelta(hours=1)).values_list('id', flat=True)}
-        costs = [c for c in costs if lines & {str(a) for a in c.get('answers') or []}]
-    return sum(float(c.get('cost_usd') or 0) for c in costs)
+        costs = [(s, c) for s, c in costs if lines & {str(a) for a in c.get('answers') or []}]
+    # Which harness ran each turn, by its own rows (usage.harness_of's rule): Pi names itself ('pi 1.5.2 ·
+    # openrouter'); Claude Code gives its version, or nothing, as the transcript watcher writes it.
+    clients = {}
+    for session, client in (Message.objects.filter(session_id__in={s for s, _ in costs if s}, sender_id=agent)
+                            .values_list('session_id', 'client_version')):
+        if not clients.get(session, '').startswith('pi'):
+            clients[session] = client or ''
+    on_plan = lambda session: session in clients and not clients[session].startswith('pi')
+    paid = sum(float(c.get('cost_usd') or 0) for s, c in costs if not on_plan(s))
+    listed = sum(float(c.get('cost_usd') or 0) for s, c in costs if on_plan(s))
+    return paid + listed / plan_divisor(), listed
+
+
+def plan_divisor():
+    """What a turn on the Claude plan's list price is divided by, toward a task's cap: the task_plan_divisor
+    setting (services/settings.py), never less than 1."""
+    from . import settings as knobs
+    try:
+        return max(1.0, float(knobs.global_value('task_plan_divisor')))
+    except (TypeError, ValueError):
+        return float(knobs.default('task_plan_divisor'))
 
 
 # --- starting it --------------------------------------------------------------------
@@ -341,21 +381,40 @@ def start(task, by, params=None, mood=None, slot=None, now=None):
                       else f'{task.title} names no mood, and none was given')
     content = {'type': 'task', 'for': task.agent, 'task': task.name, 'page': task.title,
                'revision': task.revision, 'by': by, 'tools': task.tools, 'params': params or {},
+               **({'model': task.model} if task.model else {}), **({'effort': task.effort} if task.effort else {}),
                **({'slot': slot} if slot else {}),
                # Where the instructions themselves came from, when they are shared with other agents.
                **({'shared': {'page': task.shared, 'revision': task.shared_revision}} if task.shared else {})}
     try:
         content['text'] = fill(task, params)
+        _check_how(task)
         if task.cap is not None:
-            spent = spent_today(task.agent, where, now, task=task.name)
+            spent, listed = spent_today(task.agent, where, now, task=task.name)
+            if listed:  # on the record: what its plan turns listed at, and what they counted for
+                content.update(plan_list_usd=round(listed, 2), spent_usd=round(spent, 2))
             if spent >= task.cap:
-                raise Refused(f"{task.agent}'s {task.name} has spent ${spent:.2f} here in the past day; its cap is ${task.cap:.2f}")
+                plan = (f" (of it, ${listed:.2f} at list price on the Claude plan, counted at 1/{plan_divisor():g})"
+                        if listed else '')
+                raise Refused(f"{task.agent}'s {task.name} has spent ${spent:.2f} here in the past day{plan}; "
+                              f"its cap is ${task.cap:.2f}")
         content['state'] = 'asked'
     except Refused as e:
         content.update(state='refused', reason=str(e))
     system, _ = ConversationParticipant.objects.get_or_create(name='system', defaults={'participant_type': 'system'})
     return Message.objects.create(id=uuid.uuid4(), sender=system, mood=where, source_file=SOURCE,
                                   content=content, timestamp=int(time.time() * 1000))
+
+
+def _check_how(task):
+    """Refused when the page's model or effort isn't one a Mood's setting could take: checked when the task
+    starts, not when the page is read, so a model switched off since (settings: models offered) is caught too."""
+    from . import settings as knobs
+    for key, value in (('model', task.model), ('mention_effort', task.effort)):
+        if value:
+            try:
+                knobs.clean(key, value)
+            except knobs.Invalid as e:
+                raise Refused(f"its {key.replace('mention_', '')}, '{value}', won't do: {e}")
 
 
 NOT_YET = object()
@@ -415,12 +474,15 @@ def mention(msg, agent):
     shared = c.get('shared') or {}
     from_shared = (f", instructions from {shared['page']} revision {shared['revision']}"
                    if shared.get('page') else '')
+    on = ''.join(f"; {k} {c[k]}" for k in ('model', 'effort') if c.get(k))
     text = (f"@{agent}: your task {c.get('task')}, {how} ({c.get('page')}, revision {c.get('revision')}{from_shared}; "
-            f"{'full tools' if c.get('tools') == 'full' else 'look-only'}):\n\n{c.get('text', '')}")
+            f"{'full tools' if c.get('tools') == 'full' else 'look-only'}{on}):\n\n{c.get('text', '')}")
     # Not a person's words: the page decides its tools, not who called it (poller trusted()).
     return {'id': str(msg.id), 'sender': 'task', 'is_human': False, 'created_at': msg.created_at.isoformat(),
             'via': 'task', 'tier': None, 'text': text, 'mentions': [agent], 'reply': None,
-            'full_tools': c.get('tools') == 'full'}
+            'full_tools': c.get('tools') == 'full',
+            # The page's model and effort, over the Mood's (poller MoodPoller.task_how).
+            **{k: c[k] for k in ('model', 'effort') if c.get(k)}}
 
 
 def line(c):
@@ -429,6 +491,9 @@ def line(c):
     how = 'on its schedule' if c.get('by') == 'schedule' else f"by {c.get('by') or 'someone'}"
     if c.get('state') == 'refused':
         return f"✗ {who} didn't start ({how}): {c.get('reason', '')}"
+    if c.get('answered'):
+        # A red check's: what the emergent found is on /alarms/, beside the alarm (services/alarms.py).
+        return f"▶ {who}, started {how} · its answer is on /{'alarms' if c.get('by') == 'jenkins' else 'tasks'}/"
     return f"▶ {who}, started {how}"
 
 
@@ -459,7 +524,7 @@ def board(now=None, get=None, search=None):
                 try:
                     t = read(agent, name, get=get)
                     row.update(revision=t.revision, editor=t.editor, mood=t.mood, schedule=t.schedule, cap=t.cap,
-                               tools=t.tools, blanks=t.blanks, shared=t.shared)
+                               tools=t.tools, model=t.model, effort=t.effort, blanks=t.blanks, shared=t.shared)
                 except Refused as e:
                     row['error'] = str(e)
                 pages.append(row)
@@ -473,10 +538,30 @@ def board(now=None, get=None, search=None):
         c = m.content if isinstance(m.content, dict) else {}
         return {'at': m.created_at, 'agent': c.get('for', ''), 'task': c.get('task', ''), 'mood': m.mood_slug,
                 'state': c.get('state', ''), 'reason': c.get('reason', ''), 'by': c.get('by', ''),
-                'slot': c.get('slot', ''), 'id': str(m.id)}
+                'slot': c.get('slot', ''), 'id': str(m.id), 'answered': bool(c.get('answered')),
+                'page': c.get('page', ''), 'page_url': _wiki_url(c['page']) if c.get('page') else ''}
     rows = [dict(r, last=run(last[(r['agent'], r.get('name'))]) if (r['agent'], r.get('name')) in last else None)
             for r in pages]
-    return {'tasks': rows, 'recent': [run(m) for m in lines[:RECENT]], 'kept_for': BOARD_FOR}
+    from .task_answers import is_journal, said
+    journals = {(r['agent'], r.get('name')) for r in pages if is_journal(r.get('name'), r.get('shared'))}
+    recent = []
+    # A journal's run isn't shown: its entry is its own page, on /journals/ (Justin, #ramp, 21 Dec 2026).
+    for m in lines.select_related('mood')[:RECENT * 4]:
+        if len(recent) >= RECENT:
+            break
+        r = run(m)
+        if (r['agent'], r['task']) in journals or is_journal(r['task']):
+            continue
+        if r['answered']:
+            r['said'] = said(m)  # what it answered, here rather than in its Mood (services/task_answers.py)
+        recent.append(r)
+    return {'tasks': rows, 'recent': recent, 'kept_for': BOARD_FOR}
+
+
+def _wiki_url(title):
+    import urllib.parse
+    from .mood_view import pickipedia_url
+    return f"{pickipedia_url()}/wiki/{urllib.parse.quote(title.replace(' ', '_'), safe=':/(),-.')}"
 
 
 def forget_board():

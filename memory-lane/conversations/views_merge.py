@@ -7,7 +7,7 @@ import logging
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from .models import MergeOrder
 from .services import merge_orders
@@ -61,7 +61,7 @@ def api_merge_order(request, order_id):
     # ✓ and reloads the ramp behind a Mood; announce_merged would tell the ramp too, but only at githouse's next look
     # (5 s), and a reload before that drew the old board, the branch still open, until the ramp was left and
     # opened again (Justin, 10 Nov, #ramp: magent/mood-list-candidates, pressed in #interfaces).
-    if now.get('status') == 'merged':
+    if now.get('status') in ('merged', 'closed'):
         from django.core.cache import cache
         from .services import ramp
         if cache.add(f'ramp-told:{order.id}', 1, 3 * 3600):  # once, however often it's asked after
@@ -120,16 +120,17 @@ def api_merge_preview(request):
 
 def _promoting(seen):
     """A promotion's sheet (Justin, #ramp, 11 Nov): what it is, said plainly; no asks or 👍s, which are a branch's."""
+    into = seen['into']  # its primary: main, or pickipedia-mcp's master
     if seen['how'] == 'fast-forward':
-        about = (f"main moves up to production: {seen['behind']} commits, a fast-forward. main becomes exactly "
+        about = (f"{into} moves up to production: {seen['behind']} commits, a fast-forward. {into} becomes exactly "
                  f"production at {seen['commit'][:12]}.")
     else:
         own = f"{seen['own']} commit{'s' if seen['own'] != 1 else ''}"
-        about = (f"main has {own} of its own that production hasn't. production takes them into its history first, "
-                 f"with none of its files changed, so nothing deploys differently; then main fast-forwards to it "
-                 f"({seen['behind']} commits). From then on, main and production are the same commit, and the next "
+        about = (f"{into} has {own} of its own that production hasn't. production takes them into its history first, "
+                 f"with none of its files changed, so nothing deploys differently; then {into} fast-forwards to it "
+                 f"({seen['behind']} commits). From then on, {into} and production are the same commit, and the next "
                  f"promotion is a fast-forward.")
-    return {'asks': [], 'thumbs': [], 'title': f"Promote {seen['repo']}: main up to production", 'about': about}
+    return {'asks': [], 'thumbs': [], 'title': f"Promote {seen['repo']}: {into} up to production", 'about': about}
 
 
 def _who_wants(seen):
@@ -191,6 +192,44 @@ def api_merge_press(request):
         kept = merge_orders.press(person, repo, branch, commit, into, body.get('mood', ''))
     except (ValueError, KeyError, TypeError, AttributeError):
         return JsonResponse({'error': 'expected {"repo", "branch", "commit", "into"}'}, status=400)
+    except merge_orders.Invalid as e:
+        return JsonResponse({'error': str(e)}, status=400)
+    return JsonResponse({'id': str(kept.id), **merge_orders.status(kept)}, status=201)
+
+
+@require_POST
+def api_close_press(request):
+    """POST {"repo", "branch", "commit", "number"?, "reason", "mood"?}: close that work without merging it, as this
+    device's person, saying why (Justin, #ramp, 18 Dec 2026: "we don't really have a UI way to close things without
+    a merge"). memory-lane signs a close order with its own key, for them; githouse checks it by the same authority
+    as a merge, and that the branch is still the commit the sheet showed, then closes it."""
+    from .services import thumbs
+    from .views_admin import locked_response
+    from .views_auth import _under_limit
+    if locked_response():
+        return locked_response()
+    person, refused = _presser(request, 'close')
+    if refused:
+        return refused
+    if not _under_limit(f'merge-press:{person}', 10):
+        return JsonResponse({'error': 'ten presses a minute is plenty; wait a minute'}, status=429)
+    try:
+        body = json.loads(request.body)
+        repo, branch, commit, reason = (body[k] for k in ('repo', 'branch', 'commit', 'reason'))
+        if not all(isinstance(v, str) for v in (repo, branch, commit, reason)):
+            raise TypeError
+        number = int(body['number']) if body.get('number') else None
+        # The close is of what the sheet showed: the commit must still be the head githouse has.
+        head = thumbs.head_of(repo, branch, number)
+        if head != commit:
+            return JsonResponse({'error': f'{repo}:{branch} moved since you looked; look again'}, status=409)
+        if branch in merge_orders.PROMOTES or branch in ('main', 'master', 'production'):
+            return JsonResponse({'error': f"{branch} is a deploy branch; it doesn't close"}, status=400)
+        kept = merge_orders.press_close(person, repo, branch, commit, reason, body.get('mood', ''))
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        if isinstance(e, thumbs.Invalid):
+            return JsonResponse({'error': str(e)}, status=400)
+        return JsonResponse({'error': 'expected {"repo", "branch", "commit", "reason"}'}, status=400)
     except merge_orders.Invalid as e:
         return JsonResponse({'error': str(e)}, status=400)
     return JsonResponse({'id': str(kept.id), **merge_orders.status(kept)}, status=201)
@@ -295,3 +334,47 @@ def api_ramp_file(request):
     q = request.GET
     return _fragment(request, 'conversations/_work_file.html',
                      lambda: {'f': work.file_at(q.get('repo', ''), q.get('commit', ''), q.get('path', ''))})
+
+
+@require_http_methods(['GET', 'POST'])
+def api_deploy_watch(request):
+    """Tell me when it's deployed (services/deploy_watches.py; Justin, #interfaces, 20 Dec 2026).
+    GET ?repo=&branch=: {"watching", "servers", "done"?} for this person; GET alone: {"watching": [{repo, branch,
+    servers}]}, what they wait on. POST {"repo", "branch", "on", "mood"?}: watch it, told in that Mood, or stop;
+    answers as GET with repo and branch. Any signed-in person, at either tier: it tells only them, but everyone
+    sees who waits (deploy_watches.with_waiting)."""
+    from django.core.cache import cache
+    from .services import deploy_watches, mood_auth, tools_ask
+    from .views_admin import locked_response
+    from .views_auth import _under_limit
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in to be told'}, status=401)
+    if not device.entity.is_biological_human:
+        return JsonResponse({'error': 'a person is told, not an emergent'}, status=403)
+    person = device.entity_id
+    if request.method == 'GET':
+        repo, branch = request.GET.get('repo'), request.GET.get('branch')
+        if not repo and not branch:
+            return JsonResponse({'watching': deploy_watches.watching(person)})
+        return JsonResponse(deploy_watches.state(person, repo or '', branch or ''))
+    if locked_response():
+        return locked_response()
+    if not _under_limit(f'deploy-watch:{person}', 30):
+        return JsonResponse({'error': 'thirty a minute is plenty; wait a minute'}, status=429)
+    try:
+        body = json.loads(request.body)
+        repo, branch = body['repo'], body['branch']
+        mood = body.get('mood') or ''
+        if not isinstance(mood, str):
+            raise TypeError
+        if body.get('on', True):
+            deploy_watches.watch(person, repo, branch, mood=mood)
+        else:
+            deploy_watches.unwatch(person, repo, branch)
+        cache.delete_many([tools_ask.KEY, 'moods-live'])  # the pills say who waits: at the next poll, not in 15 s
+    except deploy_watches.Invalid as e:
+        return JsonResponse({'error': str(e)}, status=400)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return JsonResponse({'error': 'expected {"repo", "branch", "on"}'}, status=400)
+    return JsonResponse(deploy_watches.state(person, repo, branch))

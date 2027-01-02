@@ -1,9 +1,11 @@
-"""A video sent into a Mood: to delivery-kid, then onto PickiPedia as a ReleaseDraft, as its sender.
+"""A video sent into a Mood: to delivery-kid, then onto PickiPedia as a ReleaseDraft, with its sender as uploader.
 
 Pictures stay in magenta (services/media.py); a video is too big for that and
 belongs where the band's videos go: delivery-kid, which transcodes and pins
 them, with a ReleaseDraft: page on PickiPedia where it's titled, reviewed and
-finalized. This is the wiki's own Special:DeliverVideo, from a Mood:
+finalized. This is the wiki's own Special:DeliverVideo, from a Mood, and
+fire-and-forget (Justin, 1 Dec: "uploading a video at a show needs to be
+fire-and-forget"):
 
 1. **The bytes go from the browser straight to delivery-kid,** never through
    here. What this server does is mint the per-upload token the wiki mints
@@ -14,27 +16,43 @@ finalized. This is the wiki's own Special:DeliverVideo, from a Mood:
    signs upload tokens and nothing else, and delivery-kid lets them live a
    day. Finalizing is the wiki's finalize-release right, and magenta holds
    no authority that could exercise it (Justin, 10 Oct).
-2. **The ReleaseDraft page is made as them,** through PickiPedia's "may
-   magenta edit for you?" (the "magenta uploads" consumer that puts pictures
-   on PickiPedia: services/wiki_upload.py), and the permission is dropped
-   once the page is written. What the page says about the files comes from
-   delivery-kid itself, asked here, not from the browser.
-3. **A line in the Mood** (a 'release-draft' event) links the draft, and
-   shows how it's coming along: waiting to be finalized, encoding (with
-   delivery-kid's own words and percent), pinned, failed (progress()).
-   Anyone reading the Mood sees it; it's read-only, asked of delivery-kid
-   as the video's sender, and only for drafts sent from that Mood.
+2. **The ReleaseDraft page is made the moment the upload starts,** by
+   magenta's wiki bot (todo_ticks.Bot), from what the file itself says: its
+   name and size at first (status: awaiting_upload, as the wiki's own stub),
+   then delivery-kid's analysis of it once it's all up (length, picture,
+   codecs, when it was shot). No title box, and no "may magenta edit for
+   you?": both came between a person at a show and their pocket. Its title is
+   the file's until someone gives it a better one on the page. Until 1 Dec the
+   page was written as its sender, through PickiPedia's OAuth; Justin let
+   that go "as long as that chain is preserved". The chain, kept:
+     a person's device here -> their PickiPedia name (the names list, or
+     their own PickiPedia sign-in) -> that name on the upload token ->
+     delivery-kid's uploaded_by -> the page's `uploader:` and its edit
+     summary -> the Mood's 🎬 line.
+   Each link is checked against the one before: the page is written only for
+   a draft delivery-kid shows to that name (it shows a draft only to its
+   uploader), and only if PickiPedia says that name is a person (not in its
+   bot group, not blocked).
+3. **A line in the Mood** (a 'release-draft' event) links the draft from the
+   start, and shows how it's coming along: going up, waiting to be finalized,
+   encoding (with delivery-kid's own words and percent), pinned, failed
+   (progress()). Anyone reading the Mood sees it; it's read-only, asked of
+   delivery-kid as the video's sender, and only for drafts sent from that Mood.
+
+The bot only ever adds what the file says: once a page has its files, or
+someone has abandoned it, the bot leaves it be; what a person wrote on it
+(the title, the venue, who's playing) is kept through the bot's one update.
 
 Finalizing stays on the ReleaseDraft page, under the wiki's own
 finalize-release right; delivery-kid runs it as a job of its own
 (maybelle-config#175), so nobody has to keep a tab open.
 
-People only. An agent's device gets no token, and a PickiPedia account in
-the wiki's bot group gets no page (Justin, 10 Oct: human PickiPedians). What
-the band's videos are is decided by the people in it.
+People only. An agent's device gets no token and no page, and a PickiPedia
+account in the wiki's bot group gets no page (Justin, 10 Oct: human
+PickiPedians). What the band's videos are is decided by the people in it.
 
-Unset (no DELIVERY_KID_UPLOAD_KEY, or no "magenta uploads" consumer), videos
-can't be sent and the composer takes pictures only, as before.
+Unset (no DELIVERY_KID_UPLOAD_KEY, or no wiki bot), videos can't be sent and
+the composer takes pictures only, as before.
 """
 
 import hashlib
@@ -43,22 +61,22 @@ import json
 import re
 import time
 
+import yaml
 from django.conf import settings
 from django.core.cache import cache
 
-from .wiki_upload import PENDING_FOR, UploadError
+from .wiki_upload import UploadError
 
 SOURCE = 'release-draft'
-PENDING_PREFIX = 'video-draft:'
 _DRAFT_ID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 _SIGNED_IN_AS = re.compile(r'^PickiPedia sign-in \((.+), [^,]*\)$')
 TITLE_MAX = 200
 
 
 def enabled():
-    from . import wiki_upload
+    from . import todo_ticks
     return bool(getattr(settings, 'DELIVERY_KID_UPLOAD_KEY', '') and getattr(settings, 'DELIVERY_KID_URL', '')
-                and wiki_upload.enabled())
+                and todo_ticks.enabled())
 
 
 def base_url():
@@ -76,8 +94,9 @@ def wiki_name_for(device):
 
     Whoever has one in the names list (MOOD_WIKI_NAMES) has it from there;
     someone who signed in with PickiPedia has it in their device's label,
-    which said sign-in wrote (views_auth.wiki_signin_return). Either way it is
-    checked against PickiPedia itself before any page is written (finish()).
+    which said sign-in wrote (views_auth.wiki_signin_return). Either way
+    PickiPedia is asked whether it's a person before any page is written
+    (write_page()).
     """
     from . import wiki_auth
     known = wiki_auth.names().get(str(device.entity_id).lower())
@@ -139,25 +158,43 @@ def _q(value):
     return json.dumps('' if value is None else str(value), ensure_ascii=False)
 
 
-def draft_yaml(draft_id, draft, title, uploader, upload_blockheight=None):
-    """The ReleaseDraft page, laid out as Special:DeliverVideo writes it (buildVideoYaml)."""
-    lines = [f'draft_id: {draft_id}', 'type: video', 'source: magenta',
-             f'commit: {_q(draft.get("commit") or "unknown")}', f'uploader: {_q(uploader)}',
-             'blockheight: null', f'upload_blockheight: {int(upload_blockheight) if upload_blockheight else "null"}',
-             'content:', f'    title: {_q(title)}', '    description: ""', '    file_type: ""', '    venue: ""',
-             '    performers:', 'files:']
-    for f in draft.get('files') or []:
+def draft_yaml(draft_id, draft, title, uploader, upload_blockheight=None, status=None):
+    """The ReleaseDraft page, laid out as Special:DeliverVideo writes it (buildVideoYaml).
+    status: 'awaiting_upload' for the stub made before the bytes are up, as the wiki's own is."""
+    lines = [f'draft_id: {draft_id}', 'type: video', 'source: magenta']
+    if status:
+        lines.append(f'status: {_q(status)}')
+    lines += [f'commit: {_q(draft.get("commit") or "unknown")}', f'uploader: {_q(uploader)}',
+              'blockheight: null', f'upload_blockheight: {int(upload_blockheight) if upload_blockheight else "null"}',
+              'content:', f'    title: {_q(title)}', '    description: ""', '    file_type: ""', '    venue: ""',
+              '    performers:', 'files:']
+    for f in _files(draft):
         lines.append('    -')
-        lines.append(f'        original_filename: {_q(f.get("original_filename"))}')
-        lines.append(f'        media_type: {_q(f.get("media_type"))}')
-        lines.append(f'        format: {_q(f.get("format"))}')
-        for key in ('duration_seconds', 'width', 'height', 'size_bytes'):
-            if isinstance(f.get(key), (int, float)) and not isinstance(f.get(key), bool):
-                lines.append(f'        {key}: {f[key]}')
-        for key in ('video_codec', 'audio_codec', 'creation_time'):
-            if f.get(key):
-                lines.append(f'        {key}: {_q(f[key])}')
+        for key, value in f.items():
+            lines.append(f'        {key}: {value if isinstance(value, (int, float)) else _q(value)}')
     return '\n'.join(lines) + '\n'
+
+
+_FILE_WORDS = ('original_filename', 'media_type', 'format')
+_FILE_NUMBERS = ('duration_seconds', 'width', 'height', 'size_bytes')
+_FILE_SAID = ('video_codec', 'audio_codec', 'creation_time')
+# A page whose upload hasn't finished: the bot may bring it up to date. Anything else is left as it is.
+_ON_ITS_WAY = ('awaiting_upload', 'uploading', 'upload_failed')
+
+
+def _files(draft):
+    """Each of a draft's files as the page lists it: what delivery-kid (or, before it's up, the file) says."""
+    out = []
+    for f in draft.get('files') or []:
+        row = {key: str(f.get(key) or '') for key in _FILE_WORDS}
+        for key in _FILE_NUMBERS:
+            if isinstance(f.get(key), (int, float)) and not isinstance(f.get(key), bool):
+                row[key] = f[key]
+        for key in _FILE_SAID:
+            if f.get(key):
+                row[key] = str(f[key])
+        out.append(row)
+    return out
 
 
 def draft_page(draft_id):
@@ -166,12 +203,52 @@ def draft_page(draft_id):
     return f'{pickipedia_url()}/wiki/{quote("ReleaseDraft:" + draft_id, safe=":")}'
 
 
-def begin(draft_id, title, device, mood, redirect_uri, then_page=False):
-    """The first half, before PickiPedia's yes: {'go', 'state'}. then_page: once it's written, land
-    on the draft page rather than back in the Mood (what Send asks for; Sky, 15 Oct)."""
-    from urllib.parse import urlencode
-    from .mood_view import pickipedia_url
-    from .wiki_auth import new_state
+def _stem(name):
+    return re.sub(r'\.[A-Za-z0-9]{1,5}$', '', str(name or '')).strip()[:TITLE_MAX]
+
+
+def _as_sent(said):
+    """What the browser knows of the file before a byte is up: its name, size and kind. Shown as such
+    until delivery-kid has looked at the file itself."""
+    said = said if isinstance(said, dict) else {}
+    name = ' '.join(str(said.get('name') or 'video').split())[:255]
+    size = said.get('size')
+    ext = re.search(r'\.([A-Za-z0-9]{1,5})$', name)
+    row = {'original_filename': name, 'media_type': 'video', 'format': ext.group(1).upper() if ext else ''}
+    if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+        row['size_bytes'] = size
+    return {'files': [row]}
+
+
+def _a_person(bot, wiki_name):
+    """UploadError unless PickiPedia says the account is a person's: there, not blocked, not in its bot group."""
+    found = bot.http.get(bot.api, params={'action': 'query', 'list': 'users', 'ususers': wiki_name,
+                                          'usprop': 'groups|blockinfo', 'formatversion': 2, 'format': 'json'},
+                         timeout=10).json()
+    users = (found.get('query') or {}).get('users') or [{}]
+    user = users[0]
+    if user.get('missing') or user.get('invalid') or not user.get('name'):
+        raise UploadError(f"PickiPedia has no account {wiki_name}, which delivery-kid records your uploads under",
+                          status=403)
+    if user.get('blockid'):
+        raise UploadError(f'{wiki_name} is blocked on PickiPedia', status=403)
+    if 'bot' in (user.get('groups') or []):
+        # The wiki's own word for an account that isn't a person.
+        raise UploadError(f'{wiki_name} is a bot account on PickiPedia; videos are sent as a person', status=403)
+    return user['name']
+
+
+def write_page(draft_id, device, mood, said=None, http=None, bot=None):
+    """Make the draft's ReleaseDraft page, or bring it up to date: {'page', 'title', 'draft', 'as', 'did'}.
+
+    Asked twice by the browser that sends it: as the upload starts (the page made from the file's
+    name and size, awaiting its upload), and once it's all up (delivery-kid's analysis of it added).
+    Either call alone does it all, so a delivery-kid that can't make a draft before its bytes, or a
+    browser that only manages one of the two, still ends up with the whole page. 'did' is 'made',
+    'updated' or 'same'. Written by magenta's wiki bot, naming the sender as uploader (the docstring
+    at the top has the chain, and how each link is checked).
+    """
+    from . import todo_ticks
     if not enabled():
         raise UploadError("sending videos to delivery-kid isn't set up here", status=503)
     draft_id = str(draft_id or '').lower()
@@ -181,72 +258,80 @@ def begin(draft_id, title, device, mood, redirect_uri, then_page=False):
     wiki_name = wiki_name_for(device)
     if not wiki_name:
         raise UploadError("magenta doesn't know your PickiPedia name", status=403)
-    title = ' '.join(str(title or '').split())[:TITLE_MAX]
-    state = new_state()
-    cache.set(PENDING_PREFIX + state, {'draft': draft_id, 'title': title, 'by': device.entity_id,
-                                       'as': wiki_name, 'mood': mood.slug,
-                                       'then_page': bool(then_page)}, PENDING_FOR)
-    query = urlencode({'response_type': 'code', 'client_id': settings.PICKIPEDIA_UPLOAD_CLIENT_ID,
-                       'redirect_uri': redirect_uri, 'state': state})
-    return {'go': f'{pickipedia_url()}/rest.php/oauth2/authorize?{query}', 'state': state}
-
-
-def pending(state):
-    """The draft a PickiPedia round trip is for, if it is for one."""
-    return cache.get(PENDING_PREFIX + state) if state else None
-
-
-def place(state):
-    found = pending(state)
-    return f'/moods/{found["mood"]}/' if found else '/moods/'
-
-
-def finish(state, code, entity, redirect_uri, http=None):
-    """The second half, with PickiPedia's yes: write the ReleaseDraft page as them, then forget the permission."""
-    from conversations.models import Mood
-    from . import wiki_auth
-    from .wiki_upload import Wiki
-    if not enabled():
-        raise UploadError("sending videos to delivery-kid isn't set up here", status=503)
-    found = pending(state)
-    cache.delete(PENDING_PREFIX + state)  # once only
-    name_here = getattr(entity, 'pk', entity)
-    if not found or found['by'] != name_here:
-        raise UploadError('that went stale; send the video again')
+    bot = bot or todo_ticks.Bot(http, purpose='video drafts')
+    if not bot.login():
+        raise UploadError("magenta's wiki bot couldn't sign in to PickiPedia", status=502)
+    wiki_name = _a_person(bot, wiki_name)
     try:
-        token = wiki_auth.exchange(code, redirect_uri, settings.PICKIPEDIA_UPLOAD_CLIENT_ID,
-                                   settings.PICKIPEDIA_UPLOAD_CLIENT_SECRET, http=http or _requests())
-        profile = wiki_auth.profile_with(token, http=http or _requests())
-    except wiki_auth.SignInRefused as e:
-        raise UploadError(str(e), status=502)
-    if profile.get('blocked'):
-        raise UploadError('that PickiPedia account is blocked', status=403)
-    if 'bot' in (profile.get('groups') or []):
-        # The wiki's own word for an account that isn't a person.
-        raise UploadError(f'{profile["username"]} is a bot account on PickiPedia; videos are sent as a person',
-                          status=403)
-    if wiki_auth.local_name_for(profile['username']) != name_here:
-        raise UploadError(f"you're signed in to PickiPedia as {profile['username']}, which isn't {name_here}'s account "
-                          "here: sign in there as yourself (or ask an admin to map your account), then try again",
-                          status=403)
-    mood = Mood.by_slug(found['mood'])
-    if mood is None:
-        raise UploadError('that Mood is gone', status=404)
-    draft = fetch_draft(found['draft'], profile['username'], http=http)
-    title = found['title'] or _title_from(draft)
-    text = draft_yaml(found['draft'], draft, title, profile['username'], _block_now())
-    wiki = Wiki(http, token=token)
-    csrf = wiki.call(action='query', meta='tokens')['query']['tokens']['csrftoken']
-    wiki.call(post=True, action='edit', title=f'ReleaseDraft:{found["draft"]}', text=text, createonly=1,
-              summary='New video draft, sent from magenta', token=csrf)
-    details = {'title': title, 'page': draft_page(found['draft']), 'draft': found['draft'], 'as': profile['username']}
-    _record(mood, name_here, **details)
-    return {**details, 'back': details['page'] if found.get('then_page') else f'/moods/{mood.slug}/'}
+        draft = fetch_draft(draft_id, wiki_name, http=http)
+    except UploadError as e:
+        if e.status != 404:
+            raise
+        draft = None  # deleted on delivery-kid: cancelled while it went up
+    title = f'ReleaseDraft:{draft_id}'
+    details = {'page': draft_page(draft_id), 'draft': draft_id, 'as': wiki_name}
+    summary = f'Video draft for [[User:{wiki_name}]], sent from magenta (#{mood.slug})'
+    for _ in range(3):  # again, if someone edited it meanwhile
+        revision = bot.read(title)
+        if revision is None:
+            if draft is None:
+                raise UploadError('delivery-kid has no such draft', status=404)
+            up = bool(draft.get('files'))
+            shown = draft if up else {**_as_sent(said), 'commit': draft.get('commit')}
+            name = _title_from(shown)
+            text = draft_yaml(draft_id, shown, name, wiki_name, _block_now(),
+                              status=None if up else 'awaiting_upload')
+            done = bot.edit(title, text, summary + ('' if up else ': on its way up'))
+            if (done.get('edit') or {}).get('result') == 'Success':
+                details['title'] = name
+                _record(mood, device.entity_id, **details)
+                return {**details, 'did': 'made'}
+            if (done.get('error') or {}).get('code') != 'articleexists':
+                raise UploadError(f"PickiPedia didn't take the page: {(done.get('error') or {}).get('info') or done}",
+                                  status=502)
+            continue
+        try:
+            page = yaml.safe_load(revision['slots']['main']['content'])
+        except yaml.YAMLError:
+            page = None
+        if not isinstance(page, dict):
+            return {**details, 'title': '', 'did': 'same'}  # not a page the bot can read: a person's to mend
+        if str(page.get('uploader') or '').lower() != wiki_name.lower():
+            raise UploadError("that draft page names someone else as its uploader", status=403)
+        content = page.get('content') if isinstance(page.get('content'), dict) else {}
+        details['title'] = str(content.get('title') or '')
+        if page.get('abandoned') or page.get('status') not in _ON_ITS_WAY:
+            return {**details, 'did': 'same'}
+        if draft is None:
+            page.update(abandoned=True, abandoned_reason='stopped while it was being sent, from magenta; '
+                                                         'delivery-kid deleted what had arrived')
+            why = ': stopped, its files deleted'
+        elif draft.get('files') and draft.get('status') not in ('awaiting_upload', 'uploading'):
+            was = [f.get('original_filename') for f in page.get('files') or [] if isinstance(f, dict)]
+            page['files'] = _files(draft)
+            page.pop('status', None)
+            page['commit'] = draft.get('commit') or page.get('commit') or 'unknown'
+            # The file's name stands in as its title until someone gives it one; delivery-kid may have found a better one.
+            better = (draft['files'][0].get('detected_title') or '').strip()
+            if better and content.get('title') in [_stem(w) for w in was if w] + ['']:
+                content['title'] = details['title'] = better[:TITLE_MAX]
+                page['content'] = content
+            why = ': all of it is up'
+        else:
+            return {**details, 'did': 'same'}
+        text = yaml.safe_dump(page, sort_keys=False, allow_unicode=True, default_flow_style=False, width=1000)
+        done = bot.edit(title, text, summary + why, revision)
+        if (done.get('edit') or {}).get('result') == 'Success':
+            return {**details, 'did': 'updated'}
+        if (done.get('error') or {}).get('code') not in ('editconflict', 'missingtitle'):
+            raise UploadError(f"PickiPedia didn't take the page: {(done.get('error') or {}).get('info') or done}",
+                              status=502)
+    raise UploadError('the draft page kept changing under the bot; try again', status=409)
 
 
 def _title_from(draft):
     files = draft.get('files') or []
-    return (files[0].get('detected_title') or files[0].get('original_filename') or '') if files else ''
+    return _stem(files[0].get('detected_title') or files[0].get('original_filename') or '') if files else ''
 
 
 def _block_now():

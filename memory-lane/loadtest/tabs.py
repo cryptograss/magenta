@@ -13,7 +13,7 @@ ends the run: production is shared, and the point is the knee, not the cliff.
 
 Anonymous, so it reads only what a signed-out page reads; nothing is written.
 
-    python3 loadtest/tabs.py --base https://memory-lane.maybelle.cryptograss.live --steps 10,25,50,100 --hold 90
+    python3 loadtest/tabs.py --base https://memory-lane.maybelle.pickipedia.xyz --steps 10,25,50,100 --hold 90
 """
 
 import argparse

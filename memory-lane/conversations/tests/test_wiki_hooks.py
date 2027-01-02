@@ -27,9 +27,26 @@ class RegistryTest(TestCase):
                              ('Magenta:Current bloom', ['bloom']), ('User:Slvrbckt', ['card']),
                              ('User:Slvrbckt/sandbox', []), ('Cryptograss:Emergents/Magent/Instructions', ['emergent']),
                              ('Cryptograss:Moods/interfaces/Instructions', ['mood-doc']),
-                             ('Cryptograss:Moods/interfaces/todo', ['todo']), ('File:August-notification.flac', ['file']),
+                             ('Cryptograss:Moods/interfaces/todo', ['todo']), ('VersionControl:Todo/interfaces', ['todo']),
+                             ('VersionControl:Todo/interfaces.usage', ['todo']), ('VersionControl:Todo/ramp/notes', []),
+                             ('VersionControl:Contemplations/Whirly', []), ('File:August-notification.flac', ['file']),
                              ('Release:Some Record', ['release']), ('Shady Grove', [])):
             self.assertEqual([h.name for h in wiki_hooks.hooks_for(title)], names, title)
+
+
+class HomeOfTest(TestCase):
+    # A to-do list's Mood, from its title, before the move into VersionControl and after (Justin, #ramp, 18 Dec 2026).
+    def test_both_titles_name_the_mood(self):
+        from conversations.services import wiki_feed
+        Mood.objects.create(slug='ramp', title='ramp')
+        Mood.objects.create(slug='interfaces.usage', title='usage')
+        cache.clear()
+        self.assertEqual(wiki_feed.home_of('VersionControl:Todo/ramp'), 'ramp')
+        self.assertEqual(wiki_feed.home_of('VersionControl:Todo/interfaces.usage'), 'interfaces.usage')
+        self.assertEqual(wiki_feed.home_of('Cryptograss:Moods/ramp/todo'), 'ramp')
+        self.assertEqual(wiki_feed.home_of('VersionControl:Todo/nowhere'), '')
+        self.assertIsNone(wiki_feed.home_of('VersionControl:Contemplations/Whirly'))
+        self.assertIsNone(wiki_feed.home_of('VersionControl:Todo/ramp/notes'))
 
 
 class RunTest(TestCase):

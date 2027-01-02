@@ -84,7 +84,7 @@ class DirectionTest(TestCase):
         said = voice.plain('Read /moods/magenta-26-million/#m-b1623e2c-24ba-4f1c-bac1-237ee20110a2 and '
                            'session 7ba09e1d-b666-4416-bf15-c4fb9beddc1e; commit 85d0964, in '
                            'conversations/services/voice.py. Press ▶, or ■ to stop; key AAAAC3NzaC1lZDI1NTE5AAAAINKHaQ2Nt6I.')
-        self.assertEqual(said, 'Read a message in magenta-26-million and session an ID ; commit a hash , in '
+        self.assertEqual(said, 'Read a message in magenta-26-million and session an ID ; commit 8 5 d 0 9 , in '
                                'voice.py. Press play , or stop to stop; key a long string')
         self.assertEqual(voice.plain('a decade of bluegrass, 1975 to 1985'), 'a decade of bluegrass, 1975 to 1985')
 
@@ -111,7 +111,7 @@ class SpeakAndTranscribeTest(TestCase):
         url = voice.speak(message, 'justin', http=fake)
         self.assertTrue(url.split('#')[0].endswith('.mp3'))
         # How many words it says, and whose: the page plays it at the listener's words a minute (Justin, 22 Oct).
-        self.assertEqual(url.split('#')[1], 'words=3&who=agent')
+        self.assertEqual(url.split('#')[1], 'words=3.4&who=agent')
         _, where, sent = fake.asked[-1]
         self.assertTrue(where.endswith('/text-to-speech/v-george'))  # "george" matched "George - warm storyteller"
         self.assertEqual(sent['json'], {'text': '[warmly] Hello there.', 'model_id': 'eleven_v4',
@@ -122,6 +122,10 @@ class SpeakAndTranscribeTest(TestCase):
         self.assertEqual(len(fake.asked), asked)
         row = Message.objects.get(source_file='voice')
         self.assertEqual((row.content['type'], row.content['by'], row.content['chars']), ('spoken', 'justin', 21))
+        # At 64 kbps, half the size it was (Justin, #ramp, 12 Dec 2026: a thin signal on the road), and how long it
+        # runs read at that rate: 8,000 bytes a second.
+        self.assertEqual(sent['params'], {'output_format': 'mp3_44100_64'})
+        self.assertEqual(row.content['seconds'], round(len(MP3) / 8000, 2))
 
     def test_each_block_of_several_is_its_own_part(self):
         fake = FakeEleven()
@@ -306,9 +310,10 @@ class VoiceEndpointsTest(SignedInCase):
                 mock.patch('conversations.services.voice._in_background', lambda fn, *a: fn(*a)):
             self.assertEqual(self.post(client, '/api/moods/m26/memo/', b'not audio').status_code, 400)
             back = self.post(client, '/api/moods/m26/memo/', WEBM).json()
-        self.assertEqual(set(back), {'url'})
+        self.assertEqual(set(back), {'url', 'sha', 'mime'})  # its sha: the page asks for words by it (api_hear)
         self.assertTrue(back['url'].endswith('.webm'))
         sha = Media.objects.get(mime='audio/webm').sha256
+        self.assertEqual((back['sha'], back['mime']), (sha, 'audio/webm'))
         self.assertEqual(voice.heard(sha)['text'], 'Bring the capo to soundcheck.')
 
     def test_speak_reads_a_message_of_this_mood_only(self):

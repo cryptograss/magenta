@@ -205,6 +205,21 @@ def create_mcp_server():
                 }
             ),
             types.Tool(
+                name="voice_log",
+                description="Read voice's own rows, oldest first: what a person's reader did with each clip (heard: ended, paused, resumed, yielded, failed, blocked, with how long it waited), each line made aloud and how long ElevenLabs took (spoken), memos heard (transcribed), and failures voice mode reported (trouble). The last hour unless from/until say. For finding out what went wrong in someone's voice mode.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "who": {"type": "string", "description": "Whose: the person listening or recording (e.g. justin)"},
+                        "from": {"type": "string", "description": "From this ISO time (e.g. 2026-12-11T20:05:00Z)"},
+                        "until": {"type": "string", "description": "Until this ISO time"},
+                        "mood": {"type": "string", "description": "Only this Mood's rows"},
+                        "kinds": {"type": "string", "description": "Only these kinds, comma-separated: heard, spoken, transcribed, trouble"},
+                        "limit": {"type": "number", "description": "Rows at most (default 200, max 1000)", "default": 200}
+                    }
+                }
+            ),
+            types.Tool(
                 name="list_threads",
                 description="List distinct conversation threads, most recently active first, with message count, first/last activity, participants, working directory, and a title hint from the first substantive human message. Use this before get_recent_work to see what separate things were happening instead of one interleaved stream.",
                 inputSchema={

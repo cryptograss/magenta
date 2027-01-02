@@ -381,3 +381,109 @@ def every():
             found[name] = {'clip': clip or own, 'by': (saved.get(name) or {}).get('by', 'the clips page'),
                            **({'link': row['link']} if own else {})}
     return found
+
+
+# --- Clips by voice (Justin, #interfaces, 10 Dec 2026: "I'm gonna need a way to do the Tony Clifton clip. And all
+# the other clips. Via voice.") -- a day of voice mode with Skyler. Two ways: the 🧭, "clip huh" (or "the Tony
+# Clifton clip"), which posts it where they are; and in a voice memo, "slash clip huh", which puts the clip where
+# it was said. A clip is known by its name said as words ("did he tell you about goys teeth"), or by words only
+# its row's "what it's for" has ("Tony Clifton", "the Dude").
+
+import difflib  # noqa: E402
+
+SAID_CLOSE_ENOUGH = 0.8
+SAID_CLEAR_BY = 0.08
+
+
+def _said_plain(text, possessive=False):
+    """Words as said: lower case, apostrophes dropped ("goy's" -> "goys"), or with `possessive`, a 's too
+    ("Tony Clifton's" -> "tony clifton")."""
+    text = (text or '').lower()
+    if possessive:
+        text = re.sub(r"['’]s\b", '', text)
+    return ' '.join(re.sub(r"[^a-z0-9 ]+", ' ', re.sub(r"['’]", '', text).replace('-', ' ')).split())
+
+
+def _uses():
+    try:
+        return {name: _said_plain(row.get('for', ''), possessive=True) for name, row in page().items()}
+    except Exception:
+        return {}
+
+
+def heard_clip(said, playable=None, uses=None, fuzzy=True):
+    """The name of the clip `said` names, or None: its name in words, exactly; else words found in one clip's
+    "what it's for" and no other's (two words or more, or one of five letters or more); else, if `fuzzy`, a name
+    near enough to what was said, and clearly nearer than the next."""
+    words = _said_plain(said)
+    if not words:
+        return None
+    playable = every() if playable is None else playable
+    names = {name: name.replace('-', ' ').replace('_', ' ') for name in playable}
+    for name, spoken in names.items():
+        if spoken == words:
+            return name
+    if ' ' in words or len(words) >= 5:
+        uses = _uses() if uses is None else uses
+        for asked in dict.fromkeys((words, _said_plain(said, possessive=True))):
+            found = [name for name in names if re.search(rf'\b{re.escape(asked)}\b', uses.get(name, ''))]
+            if len(found) == 1:
+                return found[0]
+    if not fuzzy:
+        return None
+    scored = sorted(((difflib.SequenceMatcher(None, words, spoken).ratio(), name) for name, spoken in names.items()),
+                    reverse=True)
+    if not scored or scored[0][0] < SAID_CLOSE_ENOUGH:
+        return None
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < SAID_CLEAR_BY:
+        return None
+    return scored[0][1]
+
+
+def clip_line(name, playable=None):
+    """The line that plays clip `name`, as the composer posts it: '/clips <name> <link>'."""
+    playable = every() if playable is None else playable
+    return f'/clips {name} {link_of(playable[name])}'
+
+
+# "Slash clip huh", as a memo's words have it: "Slash clip, huh.", "/clip huh", "slash clips the dude".
+_SPOKEN_CLIP = re.compile(r'(?:\bslash|/)\s*clips?\b[\s,:;-]*', re.I)
+_SENTENCE_END = re.compile(r'[.!?\n]')
+
+
+def spoken_clips(words, playable=None, uses=None):
+    """A memo's `words` with each "slash clip <name>" in them turned into the clip, on a line of its own where
+    it was said; the words either side stay. A name not caught stays as words."""
+    if not words or not _SPOKEN_CLIP.search(words):
+        return words
+    playable = every() if playable is None else playable
+    uses = _uses() if uses is None else uses
+    out, at = [], 0
+    for m in _SPOKEN_CLIP.finditer(words):
+        if m.start() < at:
+            continue
+        after = words[m.end():]
+        end = _SENTENCE_END.search(after)
+        sentence = after[:end.start()] if end else after
+        tokens = sentence.split()
+        name, used = heard_clip(sentence, playable, uses), len(tokens)
+        for n in range(min(len(tokens), 8), 0, -1):  # "slash clip huh and then he said": its first words
+            if name:
+                break
+            name, used = heard_clip(' '.join(tokens[:n]), playable, uses, fuzzy=False), n
+        if not name:
+            continue
+        # How far the clip's words reach: the tokens used, and the sentence's end if they were all of it.
+        reach = m.end()
+        for token in tokens[:used]:
+            reach = words.index(token, reach) + len(token)
+        if used == len(tokens) and end:
+            reach = m.end() + end.end()
+        before = words[at:m.start()].rstrip(' ,;:-')
+        out += [before, f'\n\n{clip_line(name, playable)}\n\n']
+        at = reach
+    if not out:
+        return words
+    out.append(words[at:].lstrip(' ,;:.!?'))
+    text = ''.join(out)
+    return re.sub(r'\n{3,}', '\n\n', text).strip()

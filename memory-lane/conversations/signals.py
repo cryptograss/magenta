@@ -28,6 +28,12 @@ def handoffs_carried(sender, instance, created, **kwargs):
         emergent_settings.noticed(instance)
     except Exception:  # noqa: BLE001
         logger.exception('settings in %s could not be read', instance.id)
+    try:
+        # A ```verify block: an item on the Mood's to-do list for each page it names (services/verify_block.py).
+        from .services import verify_block
+        verify_block.from_message(instance)
+    except Exception:  # noqa: BLE001
+        logger.exception('verify items in %s could not be made', instance.id)
 
 
 @receiver(post_save, sender=Media)

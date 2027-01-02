@@ -86,6 +86,20 @@ class FrontPageTest(FrontBase):
         self.assertIn(f'/tidings/{made[1].id}/', html)
         self.assertIn('Link 2', html)
 
+    def test_a_post_shows_its_own_title_not_whose_page_it_is(self):
+        said = self.say(self.justin, self.jams, 'https://pickipedia.xyz/wiki/User:JMyles/How_to_Fight_Vagueposting')
+        tiding_links.promote(said, self.justin, title='User:JMyles/How to Fight Vagueposting')
+        self.assertEqual([t['title'] for t in front.top_tidings()], ['How to Fight Vagueposting'])
+        html = self.client.get('/').content.decode()
+        self.assertIn('>How to Fight Vagueposting</a>', html)
+        self.assertNotIn('>User:JMyles/', html)
+
+    def test_a_post_title_keeps_its_series_and_others_are_as_they_are(self):
+        self.assertEqual(front.post_title('User:JMyles/letters-to-emergents/3'), 'letters-to-emergents/3')
+        self.assertEqual(front.post_title('user: Skyler / A Tune'), 'A Tune')
+        for same in ('User:JMyles', 'Justin Holmes', 'Usership: a/b', 'Cutting Snowflakes and Prime Factorization', ''):
+            self.assertEqual(front.post_title(same), same)
+
     def test_who_spoke_lately_where_and_its_first_words(self):
         self.say(self.justin, self.jams, 'a secret-ish thing said in jams')
         self.say(self.poller, self.dev, '<mood-wake mood="magenta-interface">...</mood-wake>')  # the poller's wake

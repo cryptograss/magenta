@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 from django.core.cache import cache
 
+from .embeds import GATEWAY
 from .redaction import redact
 
 LISTED = 30          # links on Tidings
@@ -41,8 +42,8 @@ class Refused(Exception):
 
 def links_in(text):
     """The web links in what was said, in order, each once: any page, not a picture kept here or a
-    link back into magenta. A [[wikilink]] is its PickiPedia page's address (a [[File:...]] is a
-    picture shown, not a link)."""
+    link back into magenta. A [[wikilink]] is its PickiPedia page's address, a [[File:...]] its file
+    page's."""
     from .mood_view import OWN_HOSTS, _INLINE_CODE, _URL, _WIKILINK, _trim_url, pickipedia_url
     text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
     text = _INLINE_CODE.sub(' ', text)
@@ -53,7 +54,13 @@ def links_in(text):
             found.append((match.start(), url))
     for match in _WIKILINK.finditer(text):
         target = match.group(1).strip()
-        if target and target.partition(':')[0].lower() not in ('file', 'image', 'release'):
+        space = target.partition(':')[0].strip().lower()
+        if target and space != 'release':  # a Release is promoted as its release, by its CID (promote_release)
+            if space == 'image':
+                target = 'File:' + target.partition(':')[2].strip()
+            # A [[File:...]] shows its picture where it's said, and is promoted as its file page (Justin, 3 Dec:
+            # "it makes sense to allow any pickipedia page to be a tiding"); its |options aren't its title.
+            target = target.split('|')[0].strip() if space in ('file', 'image') else target
             found.append((match.start(), f"{pickipedia_url()}/wiki/{target.replace(' ', '_')}"))
     out = []
     for _, url in sorted(found):
@@ -62,13 +69,47 @@ def links_in(text):
     return out
 
 
+def links_of(message_id, text, pages=None):
+    """What a message can be promoted as: its links (links_in), then the PickiPedia file pages its pictures
+    were put up as (services/wiki_upload.py), so a picture said here can be a tiding, with its discussion,
+    by its page on the wiki (Justin, 3 Dec). `pages`: uploaded(), from a caller with many to ask about."""
+    found = links_in(text)
+    for page in (uploaded() if pages is None else pages).get(str(message_id), []):
+        if page not in found:
+            found.append(page)
+    return found
+
+
+_UPLOADED = 'tidings:uploaded'
+
+
+def uploaded():
+    """{message id: [file page, ...]}: where each message's pictures went on PickiPedia. Kept until one goes up."""
+    found = cache.get(_UPLOADED)
+    if found is None:
+        from conversations.models import Message
+        from .wiki_upload import SOURCE
+        found = {}
+        for content in Message.objects.filter(source_file=SOURCE).order_by('timestamp').values_list('content', flat=True):
+            if isinstance(content, dict) and content.get('message') and content.get('page'):
+                pages = found.setdefault(str(content['message']), [])
+                if content['page'] not in pages:
+                    pages.append(content['page'])
+        cache.set(_UPLOADED, found, 3600)
+    return found
+
+
+def forget_uploaded():
+    cache.delete(_UPLOADED)
+
+
 def host_of(url):
     host = (urlsplit(url).hostname or '').lower()
     return host[4:] if host.startswith('www.') else host
 
 
 RELEASE_LINE = 'release'   # a new release's line in a feed Mood (services/wiki_feed.refresh_releases)
-RELEASE_GATEWAY = 'https://ipfs.delivery-kid.cryptograss.live/ipfs'
+RELEASE_GATEWAY = f'{GATEWAY}/ipfs'
 
 
 def said_of(message):
@@ -107,9 +148,12 @@ def release_cid(url):
 
 def release_embed(cid):
     """A release's player, as delivery-kid pins it: its HLS ladder, the plain file if it isn't one, its still."""
+    from .embeds import warning
     cid = norm_cid(cid)
+    said = warning(cid)
     return {'kind': 'release', 'cid': cid, 'hls': f'{RELEASE_GATEWAY}/{cid}/master.m3u8',
-            'src': f'{RELEASE_GATEWAY}/{cid}', 'poster': f'{RELEASE_GATEWAY}/{cid}/poster.jpg'}
+            'src': f'{RELEASE_GATEWAY}/{cid}', 'warning': said,
+            'poster': '' if said else f'{RELEASE_GATEWAY}/{cid}/poster.jpg'}  # a warned video's picture isn't shown
 
 
 def release_tiding(cid):
@@ -193,14 +237,28 @@ def _clean_tags(tags):
     return out[:8]
 
 
+def wiki_named(url, http=None):
+    """What a PickiPedia page calls itself, as the wiki's card of it says: a post's headline, any other page's
+    name without its namespace ('User:JMyles/How to Fight…' -> 'How to Fight…', 'Song:August' -> 'August').
+    None if the wiki doesn't answer."""
+    from . import unfurl
+    try:
+        card = unfurl.card(url, http)
+    except Exception:  # noqa: BLE001 -- no answer: the page's name will do
+        card = None
+    return ' '.join(str((card or {}).get('title') or '').split())[:MAX_TITLE] or None
+
+
 def title_for(url, http=None):
     """The page's own title, as its preview card reads it; its address, shortened, if it gives none.
-    A PickiPedia page is titled as the wiki titles it."""
+    A PickiPedia page is titled as it titles itself, with no namespace before it (Justin, #interfaces, 15 Dec
+    2026: "I still see 'User:' in the listings ... only the headline"); by its name if the wiki doesn't answer."""
     from . import unfurl
     from .mood_view import pickipedia_page
     page = pickipedia_page(url)
     if page:
-        return (f'{page[0]} § {page[1]}' if page[1] else page[0])[:MAX_TITLE]
+        named = wiki_named(url, http) or page[0]
+        return (f'{named} § {page[1]}' if page[1] else named)[:MAX_TITLE]
     try:
         card = unfurl.card(url, http) if unfurl.public(urlsplit(url).hostname or '') else None
     except Exception:  # noqa: BLE001 -- a page that won't say: its address will do
@@ -297,6 +355,30 @@ def follow_move(old, new):
     return followed
 
 
+def headline_wiki_tidings(http=None):
+    """Tidings of PickiPedia pages, titled by the page's name before title_for asked the wiki what the page calls
+    itself ("User:JMyles/How to Fight Vagueposting…"): each takes the name the page gives itself now, its section
+    kept. A title someone gave it is left as it is. The front page's look calls it; each page's card is kept a
+    day (unfurl.card). How many were retitled."""
+    from conversations.models import Tiding
+    retitled = 0
+    for tiding in Tiding.objects.filter(url__contains='/wiki/', work__isnull=True):
+        page = page_of(tiding)
+        own = wiki_page(tiding.title or '') or ''
+        if not page or not (own == page or own.startswith(page + ' § ')):
+            continue
+        named = wiki_named(wiki_url(page), http)
+        if not named or named == page:
+            continue
+        title = (named + own[len(page):])[:MAX_TITLE]
+        if title != tiding.title:
+            Tiding.objects.filter(pk=tiding.pk).update(title=title)
+            retitled += 1
+    if retitled:
+        _changed()
+    return retitled
+
+
 def on_wiki(title):
     """The Tiding a PickiPedia page is, if it's on Tidings: the first promoted, its message not taken back."""
     from conversations.models import Tiding
@@ -343,7 +425,7 @@ def recent(tiding, most=5):
     from django.core.cache import cache
     from conversations.models import ThinkingEntity
     from .eth_blocks import BlockClock
-    from .front import agent_colour
+    from .front import agent_hex
     most = max(0, min(most, RECENT_MOST))
     key = f'tidings:recent:{tiding.id}:{most}'
     found = cache.get(key)
@@ -355,7 +437,7 @@ def recent(tiding, most=5):
     last = said[-most:] if most else []
     people = set(ThinkingEntity.objects.filter(name__in={n['sender'] for n in last}, is_biological_human=True)
                  .values_list('name', flat=True))
-    base = getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.cryptograss.live').rstrip('/')
+    base = getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.pickipedia.xyz').rstrip('/')
     clock = BlockClock()
     rows = []
     for node in last:
@@ -366,7 +448,8 @@ def recent(tiding, most=5):
                      'at': node['at'].astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                      'block': int(block) if block is not None else None,
                      'kind': 'emergent' if emergent else 'person',
-                     'colour': agent_colour(node['sender']) if emergent else ''})
+                     # One #rrggbb: the wiki drops anything else (pickipedia, Post.php), a light-dark() pair too.
+                     'colour': agent_hex(node['sender']) if emergent else ''})
     scored, _ = _tiding_scores([tiding])
     found = {'title': tiding.title or '', 'score': scored.get(str(tiding.id), 0), 'comments': count(tree),
              'recent': rows}
@@ -394,7 +477,7 @@ def promote(message, by, url=None, title=None, tags=None, http=None, with_news=F
     text = said_of(message) or ''
     if text == DELETED:
         raise Refused('that message was deleted', status=404)
-    found = links_in(text)
+    found = links_of(message.id, text)
     if not found:
         raise Refused('that message has no link to promote')
     url = url or found[0]
@@ -410,6 +493,9 @@ def promote(message, by, url=None, title=None, tags=None, http=None, with_news=F
                                    title=(title or '').strip()[:MAX_TITLE] or title_for(url, http),
                                    tags=_clean_tags(tags))
     _changed()
+    if not cid:
+        from .wiki_lead import poster
+        poster(tiding.address)  # a short post's poster is read now, behind this, so the list has it to draw
     return (tiding, True) if with_news else tiding
 
 
@@ -1125,6 +1211,7 @@ def listed(limit=LISTED, viewer=None, order='top'):
     from .links import current
     from .mood_view import prose, snippet_of
     from .retract import DELETED
+    from .wiki_lead import poster
     index = current()
     knob = knobs.global_values([knobs.TIDINGS_PINNED, 'tidings_age_hours', 'tidings_gravity', 'tidings_comment_weight'])
     pins = list(knob[knobs.TIDINGS_PINNED] or [])
@@ -1170,6 +1257,7 @@ def listed(limit=LISTED, viewer=None, order='top'):
             'snippet': snippet_of(text)[:200],
             'release': release_cid(tiding.url) or '',
             'poster': release_embed(release_cid(tiding.url))['poster'] if release_cid(tiding.url) else '',
+            'bands': None if release_cid(tiding.url) else poster(tiding.address),
             'comments': count(_tree(message.id, index)) + said.get(str(tiding.id), 0),
             'talk': people_said(_tree(message.id, index), agents) + people.get(str(tiding.id), 0),
             'tags': tiding.tags or [],

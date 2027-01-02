@@ -123,7 +123,7 @@ class OwnClipsTest(TestCase):
         self.assertEqual(YarnClip.objects.filter(made_by__isnull=False).count(), 1)
 
     def test_a_link_to_no_clip_of_ours_is_just_a_link(self):
-        html = render_html('https://magenta.cryptograss.live/clips/1ab70c93-fce1-460d-8575-3bac5a666e96')
+        html = render_html('https://magenta.pickipedia.xyz/clips/1ab70c93-fce1-460d-8575-3bac5a666e96')
         self.assertNotIn('data-own', html)
         self.assertEqual(self.client.get('/clips/1ab70c93-fce1-460d-8575-3bac5a666e96/').status_code, 404)
 

@@ -1613,7 +1613,8 @@ class Media(models.Model):
                   'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3',
                   'audio/wav': 'wav',
                   # A Yarn clip, kept here (services/yarn_kept.py).
-                  'video/mp4': 'mp4'}
+                  'video/mp4': 'mp4',
+                  'application/pdf': 'pdf'}
 
     @property
     def url(self):
@@ -2002,3 +2003,118 @@ class WorkTiding(models.Model):
 
 # Model types to track during imports (used by import commands and tests)
 TYPES_TO_TRACK = (Message, ContextHeap, ThinkingEntity, CompactingAction, ToolUse, ToolResult, Thought)
+
+
+class DeployNeed(models.Model):
+    """
+    One reason a server wants a deploy: the standing list, a server's rows the values of Justin's dict
+    (#ramp, 10 Dec 2026: "a standing dict, where the keys are server and the values are tuples of branch
+    names or other reasons why a deploy is needed. And then, when a deploy occurs, it systemically clears
+    that list."). services/deploy_needs.py writes and clears them; nothing else does.
+
+    kind is 'merged' (a merge landed on something the server runs), 'branch' (wanted once that branch
+    merges: not yet owed, so a deploy before the merge leaves it standing) or 'reason' (anything else,
+    in words). A row is cleared, never deleted: cleared_by says which deploy, or which person, did it.
+    """
+
+    KINDS = (('merged', 'merged'), ('branch', 'branch'), ('reason', 'reason'))
+
+    server = models.CharField(max_length=32, db_index=True)
+    kind = models.CharField(max_length=8, choices=KINDS)
+    key = models.CharField(max_length=255, help_text='What makes this need itself, with server: written twice, kept once')
+    repo = models.CharField(max_length=64, blank=True, default='')
+    branch = models.CharField(max_length=200, blank=True, default='')
+    commit = models.CharField(max_length=40, blank=True, default='', help_text='A merged need: the merge commit')
+    reason = models.TextField(blank=True, default='')
+    who = models.CharField(max_length=64, blank=True, default='', help_text='Who asked, or whose work merged')
+    mood = models.CharField(max_length=120, blank=True, default='', help_text='Where it was asked')
+    source = models.CharField(max_length=80, blank=True, default='',
+                              help_text="'githouse', 'ask:<message id>', 'todo:<mood>' or 'person'")
+    arose_at = models.DateTimeField(db_index=True, help_text='When the need arose: the merge, or the ask')
+    cleared_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    cleared_by = models.CharField(max_length=200, blank=True, default='')
+
+    class Meta:
+        db_table = 'deploy_needs'
+        ordering = ['server', 'arose_at']
+        # Once while it stands: the same words asked again after a deploy cleared them are a new need (re, #ramp,
+        # 10 Dec). What's read again on every pass (an ask, a to-do item, a merge) finds its own row in any state.
+        constraints = [models.UniqueConstraint(fields=['server', 'key'], condition=models.Q(cleared_at__isnull=True),
+                                               name='deploy_need_once')]
+
+    def __str__(self):
+        what = f'{self.repo}:{self.branch}' if self.branch else (self.reason[:60] or self.commit[:12])
+        return f"{self.server} needs a deploy: {what}{' (cleared)' if self.cleared_at else ''}"
+
+
+class WakePin(models.Model):
+    """
+    One press of an emergent's pill in voice mode: from now, everything `person` posts in `mood` wakes
+    `emergent`, as an @mention of it would (with its tools, if their mention would give them), until pressed
+    again or `until` (Justin, #ramp, 11 Dec 2026, driving: memos heard as "at magenta" woke nobody with tools;
+    "leave it on for a whole session"). Rows are only added: the newest for a (person, mood, emergent) is in
+    force, and the rest say when each was on (services/wake_pins.py), so a post is judged by its own moment.
+    """
+
+    person = models.CharField(max_length=64)
+    mood = models.CharField(max_length=120)
+    emergent = models.CharField(max_length=64)
+    on = models.BooleanField()
+    until = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'wake_pins'
+        indexes = [models.Index(fields=['emergent', 'created_at'])]
+
+
+class WakeLoan(models.Model):
+    """
+    Waking lent to a person who signs in with PickiPedia: from `created_at` until `until`, what they post from a
+    PickiPedia sign-in wakes an @emergent as an SSH-key sign-in's mention would -- look-only, or with its full tools
+    if `tools` (services/wake_loans.py; Justin, #ops, 14 Dec 2026: a day at most, and tools too). `lent_by` signed
+    in with an SSH key. Rows are only added: the newest for a person is in force; `on` False takes a loan back.
+    """
+
+    person = models.CharField(max_length=64)
+    lent_by = models.CharField(max_length=64)
+    on = models.BooleanField()
+    tools = models.BooleanField(default=False)
+    until = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'wake_loans'
+        indexes = [models.Index(fields=['person', 'created_at'])]
+
+
+
+class DeployWatch(models.Model):
+    """
+    Someone waiting to be told when a candidate branch has merged and every server it goes to has deployed it
+    (Justin, #interfaces, 20 Dec 2026: "sometimes somebody is working on something, and then they hit a point
+    where they're waiting for someone else to merge-and-redeploy"). services/deploy_watches.py keeps them.
+
+    servers are the boxes the branch goes to, read when the watch is made; none (a repository no box runs) means
+    merged is the end of it. done_at is when it was told, and outcome what: 'deployed', 'merged' or 'closed'. A
+    watch let go of unfinished is deleted: there's nothing to keep.
+    """
+
+    person = models.CharField(max_length=64)
+    repo = models.CharField(max_length=64)
+    branch = models.CharField(max_length=200)
+    mood = models.CharField(max_length=120, blank=True, default='', help_text='Where they asked: where it is said')
+    servers = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    done_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    outcome = models.CharField(max_length=16, blank=True, default='')
+    said = models.UUIDField(null=True, blank=True, help_text='The message in the Mood that told them')
+
+    class Meta:
+        db_table = 'deploy_watches'
+        indexes = [models.Index(fields=['repo', 'branch']), models.Index(fields=['person', 'done_at'])]
+        constraints = [models.UniqueConstraint(fields=['person', 'repo', 'branch'], condition=models.Q(done_at__isnull=True),
+                                               name='deploy_watch_once')]
+
+    def __str__(self):
+        return f"{self.person} waits on {self.repo}:{self.branch}{f' ({self.outcome})' if self.outcome else ''}"

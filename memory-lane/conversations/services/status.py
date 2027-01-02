@@ -44,7 +44,7 @@ MCP_CACHE_SECONDS = 300   # read from githouse's copy: cheap
 # ours is rebased onto a newer release, these two change with it. Upstream had v0.21.0 out by 11 Nov.
 UPSTREAM_TAG = 'v0.19.0'
 UPSTREAM_TAG_SHA = '0b5e84db9df5d149b30c45f08c2592705e303174'
-MCP_BRANCH = 'master'
+MCP_BRANCHES = ('production', 'master')  # what it's merged into, as every repository since 13 Nov; master before that
 
 
 def local_uptime_seconds(proc_path='/proc/uptime'):
@@ -88,7 +88,7 @@ def servers_with_uptime():
         elif name == 'hunter' and uptime is None and faces_url:
             uptime = _remote_health_uptime(f'{faces_url}/health', 'status:uptime:hunter')
         elif name == 'delivery-kid' and uptime is None:
-            dk_url = getattr(settings, 'DELIVERY_KID_URL', 'https://delivery-kid.cryptograss.live').rstrip('/')
+            dk_url = getattr(settings, 'DELIVERY_KID_URL', 'https://delivery-kid.pickipedia.xyz').rstrip('/')
             uptime = _remote_health_uptime(f'{dk_url}/health', 'status:uptime:delivery-kid')
         entry['uptime_seconds'] = uptime
     return out
@@ -260,17 +260,18 @@ def _read_pickipedia_mcp():
     held = githouse.repository('pickipedia-mcp')
     if held is None:
         raise LookupError('githouse holds no pickipedia-mcp here')
-    sha, at, message = (githouse._git(held, 'log', '-1', '--format=%H%x00%cI%x00%s', MCP_BRANCH).strip().split('\0')
+    branch = next((b for b in MCP_BRANCHES if githouse._sha(held, f'refs/heads/{b}')), MCP_BRANCHES[-1])
+    sha, at, message = (githouse._git(held, 'log', '-1', '--format=%H%x00%cI%x00%s', branch).strip().split('\0')
                         + ['', '', ''])[:3]
     if not sha:
-        raise LookupError(f'githouse has no pickipedia-mcp {MCP_BRANCH}')
+        raise LookupError(f'githouse has no pickipedia-mcp {branch}')
     count = lambda revs: int(githouse._git(held, 'rev-list', '--count', revs).strip() or 0)
     has_tag = bool(githouse._sha(held, UPSTREAM_TAG_SHA))
     return {
         'fork_repo': FORK_REPO,
         'upstream_repo': UPSTREAM_REPO,
         'head_sha': sha[:7],
-        'head_url': f'https://code.maybelle.cryptograss.live/pickipedia-mcp/commit/?id={sha}',
+        'head_url': f'https://code.maybelle.pickipedia.xyz/pickipedia-mcp/commit/?id={sha}',
         'head_at': at or None,
         'head_message': message or None,
         'upstream_tag': UPSTREAM_TAG,

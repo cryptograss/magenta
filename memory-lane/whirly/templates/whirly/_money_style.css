@@ -1,0 +1,12 @@
+  .cash { display: flex; gap: 10px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  .cash .k { flex: 1; min-width: 9em; }
+  .amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cash details[open] { flex-basis: 100%; }
+  .cash summary { cursor: pointer; color: var(--muted); list-style: none; }
+  .cash details form { display: flex; gap: 6px; margin: 4px 0; }
+  .cash details input[type=text] { width: 10em; }
+  .cash-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .cash-add select, .cash-add input[type=text] { width: auto; flex: 1 1 8em; }
+  .cash-add input.times { flex: 0 0 4em; min-width: 4em; }
+  .left { font-weight: 700; }
+  .left.short { color: var(--err); }

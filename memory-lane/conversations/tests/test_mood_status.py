@@ -262,4 +262,11 @@ class PickipediaMcpForgeTest(TestCase):
         self.assertEqual(got['head_message'], 'Merge #30')
         self.assertEqual((got['ahead_of_tag'], got['behind_tag'], got['changed_files']), (3, 0, 3))
         self.assertEqual((got['upstream_tag'], got['upstream_tag_sha'], got['upstream_since_tag']), ('v0.19.0', release[:7], None))
-        self.assertIn('code.maybelle.cryptograss.live/pickipedia-mcp/commit/?id=', got['head_url'])
+        self.assertIn('code.maybelle.pickipedia.xyz/pickipedia-mcp/commit/?id=', got['head_url'])
+        # Once githouse makes its production, that is where work merges: read there, not from a master left behind.
+        (work / 'next.txt').write_text('next')
+        git('add', '.', cwd=work)
+        git('commit', '--quiet', '-m', 'on production', cwd=work)
+        git('push', '--quiet', 'origin', 'HEAD:production', cwd=work)
+        with override_settings(GITHOUSE_DIR=str(mount)), mock.patch.object(status, 'UPSTREAM_TAG_SHA', release):
+            self.assertEqual(status._read_pickipedia_mcp()['head_message'], 'on production')

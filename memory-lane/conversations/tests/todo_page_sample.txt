@@ -1,4 +1,4 @@
-What the people in [https://magenta.cryptograss.live/moods/magenta-interface/ #magenta-interface] have to do. magenta shows this list beside the Mood (memory-lane <code>services/todo.py</code>). Edit the YAML below: <code>- task: ...</code>, with <code>who</code>, <code>kind</code>, <code>link</code>, <code>note</code> and <code>done</code> as useful. Agents add what they leave someone to do, and mark what's done. Put a task in quotes if it has ": " or " #" in it (YAML reads those as a key and a comment); `backticks` make code.
+What the people in [https://magenta.pickipedia.xyz/moods/magenta-interface/ #magenta-interface] have to do. magenta shows this list beside the Mood (memory-lane <code>services/todo.py</code>). Edit the YAML below: <code>- task: ...</code>, with <code>who</code>, <code>kind</code>, <code>link</code>, <code>note</code> and <code>done</code> as useful. Agents add what they leave someone to do, and mark what's done. Put a task in quotes if it has ": " or " #" in it (YAML reads those as a key and a comment); `backticks` make code.
 
 <todo>
 - task: "Merge memory-lane#138 (the webhook reads GitHub's form deliveries too, says what it last heard, and tells the Mood)"
@@ -79,7 +79,7 @@ What the people in [https://magenta.cryptograss.live/moods/magenta-interface/ #m
   who: justin
   kind: deploy
   done: true
-- task: "Add the webhook on GitHub: pull requests, to `https://magenta.cryptograss.live/api/github/hook/`"
+- task: "Add the webhook on GitHub: pull requests, to `https://magenta.pickipedia.xyz/api/github/hook/`"
   who: justin
   kind: edit
   done: true

@@ -1,0 +1,5 @@
+{% extends "whirly/tour.html" %}
+{% block title %}Calendar, on a map{% endblock %}
+{% block top %}<h1>Calendar {% include "whirly/_calendar_views.html" with view="map" %}</h1>
+<p class="lede">Every show to come, on a tour or not. The path joins shows that fall near each other, and stops wherever two weeks or more are clear.</p>{% endblock %}
+{% block foot %}{% endblock %}

@@ -434,11 +434,14 @@ def api_running(request, slug):
         return JsonResponse({'error': 'unauthorized'}, status=401)
     Mood.by_slug_or_404(slug)
     try:
-        since = json.loads(request.body).get('since')
+        body = json.loads(request.body)
+        since = body.get('since')
         since = None if since is None else float(since)
+        # A task's turn: the task lines it answers (services/task_answers.py).
+        tasks = [str(t) for t in body.get('tasks') or [] if isinstance(t, str)]
     except (ValueError, AttributeError, TypeError):
         return JsonResponse({'error': 'expected {"since": <epoch seconds> or null}'}, status=400)
-    return JsonResponse({'running': set_running(slug, agent, since).get(agent)})
+    return JsonResponse({'running': set_running(slug, agent, since, tasks=tasks).get(agent)})
 
 
 @csrf_exempt  # authenticated by the runner's key
@@ -502,7 +505,8 @@ def api_alarms(request):
     """A Jenkins job on maybelle says one of its checks turned red, or green again.
 
     Body: {"job": "cron-health", "stage": "maybelle disk", "state": "red"|"green",
-           "url": "<the build>", "note": "..."}. Said in #ops (services/alarms.py).
+           "url": "<the build>", "note": "<why, in a few words>", "urgent": true}.
+    `urgent`, with red: it can't wait. {"job": ..., "state": "beat"}: the job is there. What #ops hears of it, and when: services/alarms.py.
     """
     from .services import alarms
 
@@ -513,18 +517,57 @@ def api_alarms(request):
         return JsonResponse({'error': 'unauthorized'}, status=401)
     try:
         body = json.loads(request.body)
-        job, stage, state = str(body['job']).strip(), str(body['stage']).strip(), str(body['state'])
+        job, stage, state = str(body['job']).strip(), str(body.get('stage') or '').strip(), str(body['state'])
     except (ValueError, KeyError, TypeError):
         return JsonResponse({'error': 'expected {"job": ..., "stage": ..., "state": ...}'}, status=400)
+    if state == 'beat':
+        return JsonResponse({'job': job, 'state': state, 'watched': alarms.beat(job)}, status=201)
     if not job or not stage or state not in alarms.STATES:
         return JsonResponse({'error': f'job and stage: words; state: one of {alarms.STATES}'}, status=400)
     url = str(body.get('url') or '')
     if url and not url.startswith('https://'):
         return JsonResponse({'error': 'url: https:// only'}, status=400)
-    row = alarms.record(job, stage, state, url=url, note=str(body.get('note') or ''))
+    row = alarms.record(job, stage, state, url=url, note=str(body.get('note') or ''), urgent=body.get('urgent') is True)
     if row is None:
         return JsonResponse({'error': 'no #ops to say it in'}, status=503)
     return JsonResponse({'job': job, 'stage': stage, 'state': state}, status=201)
+
+
+@csrf_exempt  # authenticated by the dig key, not a browser session
+@require_POST
+def api_dig_say(request):
+    """Rabbithole's relay says what somebody said in a dig; it is kept in the dig's thread (services/digs.py).
+
+    Body: {"id": "<a UUID, the same if it is sent again>", "dig": "<the relay's name for it>", "name": "<the PickiPedia
+    account the wiki says it is>", "text": "...", "song": "<what was on>", "crossing": ["<another dig that heard it>"]}.
+    Answers 201 {"id", "thread": "<its slug>", "url": "<it, there>"}.
+    """
+    from .services import digs
+    from .views_admin import locked_response
+
+    key = getattr(settings, 'DIG_KEY', '')
+    if not key:
+        return JsonResponse({'error': 'no dig key is configured'}, status=503)
+    if not hmac.compare_digest(request.headers.get('Authorization', '').encode(), f'Bearer {key}'.encode()):
+        return JsonResponse({'error': 'unauthorized'}, status=401)
+    if locked_response():
+        return locked_response()
+    expected = 'expected {"id": <a UUID>, "dig", "name", "text"; "song", "crossing": [digs]}'
+    try:
+        body = json.loads(request.body)
+        id, crossing = uuid.UUID(body['id']), body.get('crossing') or []
+        said = [body['dig'], body['name'], body['text'], body.get('song') or '']
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return JsonResponse({'error': expected}, status=400)
+    if (not isinstance(crossing, list) or not all(isinstance(w, str) for w in said + crossing) or len(crossing) > 100
+            or not all(digs.DIG.match(d) for d in [said[0], *crossing])):
+        return JsonResponse({'error': expected}, status=400)
+    try:
+        message, mood = digs.keep(id, *said, crossing=crossing)
+    except digs.Refused as e:
+        return JsonResponse({'error': str(e)}, status=e.status)
+    return JsonResponse({'id': str(message.id), 'thread': mood.slug,
+                         'url': f"{settings.MAGENTA_PUBLIC_URL.rstrip('/')}/moods/{mood.slug}/#m-{message.id}"}, status=201)
 
 
 _SSH_NAME = re.compile(r'^[a-z0-9][a-z0-9_-]{0,39}$')

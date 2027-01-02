@@ -38,7 +38,7 @@ class ConflictWakeTest(TestCase):
         self.assertEqual((ref, line.mood_slug, line.content['for'], line.content['state']),
                          ('magenta#7', 'interfaces', 're', 'asked'))
         self.assertEqual(line.content['text'], 'magenta#7 (re/foo) conflicts: with main in todo.py; with other '
-                                               'candidates: none. See https://magenta.cryptograss.live/ramp/magenta/re/foo/.')
+                                               'candidates: none. See https://magenta.pickipedia.xyz/ramp/magenta/re/foo/.')
         self.assertEqual(self.run_with(item()), [])                       # the same commit: told already
         [(_, again)] = self.run_with(item(head='b' * 40))                 # a new commit, still conflicting
         self.assertEqual(again.content['state'], 'asked')

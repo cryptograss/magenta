@@ -1,0 +1,123 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Whirly{% endblock %}
+{% block style %}
+  main { max-width: 1500px; }
+  .magic textarea { min-height: 7.5em; font-size: 14px; }
+  .magic .foot { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 8px; }
+  .magic .says { font-size: 12.5px; color: var(--muted); flex: 1; min-width: 16em; }
+  @media (max-width: 560px) { .magic .says { flex-basis: 100%; } }
+  /* The rocker: private on the left, where it rests; public on the right. */
+  .rocker { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--bg); }
+  .rocker input { position: absolute; opacity: 0; pointer-events: none; }
+  .rocker label { margin: 0; padding: 4px 14px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .rocker input:checked + label { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .rocker input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* At magenta, on a phone: the way to Whirly's own address, the only one it installs from. */
+  .getapp { display: none; margin: 0 0 12px; }
+  @media (pointer: coarse) { .getapp { display: block; } }
+  .getapp a { display: block; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 8px;
+              background: var(--accent-soft); color: var(--accent); font-weight: 600; text-decoration: none; }
+  .getapp small { display: block; font-weight: 400; color: var(--muted); }
+  .err { color: var(--err); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 6px 20px; margin-top: 6px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  h2 a.more { font-weight: 400; font-size: 12.5px; margin-left: 6px; }
+  {% include "whirly/_calendar_style.css" %}
+  {% include "whirly/_lately_style.css" %}
+  .item { border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
+  .item:last-child { border-bottom: 0; }
+  .item.new a { font-weight: 700; }
+  .item .gist { color: var(--muted); }
+  .item .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .counts { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12.5px; }
+  .counts a { padding: 1px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+  .next .place { font-weight: 600; }
+{% endblock %}
+{% block main %}
+{% if in_app %}{% include "whirly/_app.html" %}{% elif app_url %}<p class="getapp"><a href="{{ app_url }}">📲 Install Whirly
+  <small>It installs from its own address. Here, your phone says it's already installed: that's magenta.</small></a></p>{% endif %}
+<form class="box magic" method="post" enctype="multipart/form-data">{% csrf_token %}
+  <label for="pasted" style="margin-top:0; font-size:13px; color:var(--ink); font-weight:600">Paste anything: a signature, notes from a call, a festival's page, a venue's website</label>
+  <textarea id="pasted" name="pasted" placeholder="Jo Sample, talent buyer at the Sample Room · jo@example.org&#10;or  https://samplefest.example/apply">{{ pasted }}</textarea>
+  {% if error %}<p class="err">{{ error }}</p>{% endif %}
+  <div class="foot">
+    <span class="rocker" role="radiogroup" aria-label="Who reads it">
+      <input type="radio" name="how" id="how-private" value="private"{% if not public %} checked{% endif %}><label for="how-private">private</label>
+      <input type="radio" name="how" id="how-public" value="public"{% if public %} checked{% endif %}><label for="how-public">public</label>
+    </span>
+    <button type="submit">Read it</button>
+    {% if can_read %}{% include "whirly/_scan.html" %}{% endif %}
+    <span class="says" id="says-private"{% if public %} hidden{% endif %}>{% if can_read %}Private: a small model reads it from Whirly's own server. It stays out of the Moods and the record, and it can't open a link: paste the words themselves. A festival or a venue named in it is looked up on the web, by its name and its year or town, and nothing else.{% else %}Private, and no model key yet: only the plain parts are read (an email, a phone number, a website, Instagram, the first line as a name).{% endif %}</span>
+    <span class="says" id="says-public"{% if not public %} hidden{% endif %}>Public: {{ reader_name }} reads it in #{{ reader_mood }}, on the record, and can open the websites it names. For what anyone may know: a venue's site, a festival's lineup. Not for what someone told us privately.</span>
+  </div>
+  <p class="muted" style="font-size:12px; margin:8px 0 0">Either way nothing is saved from it until you look each thing over and save it: contacts, gigs worth wanting, and other days for the calendar.{% if app_url and not in_app %} <a href="{{ app_url }}">📲 Whirly is an app too</a>: its own icon on your phone, and in Android's share sheet.{% endif %}</p>
+</form>
+<script>
+(function () {
+  const says = { private: document.getElementById('says-private'), public: document.getElementById('says-public') };
+  const form = document.querySelector('form.magic');
+  // With nothing typed there is nothing to read; a photo goes by itself (_scan.html).
+  form.addEventListener('submit', e => {
+    if (!form.pasted.value.trim()) { e.preventDefault(); form.pasted.focus(); }
+  });
+  document.querySelectorAll('.rocker input').forEach(input => input.addEventListener('change', () => {
+    says.private.hidden = input.value !== 'private';
+    says.public.hidden = input.value !== 'public';
+  }));
+})();
+</script>
+
+{% if waiting %}
+<h2>Waiting for you</h2>
+<div class="box">
+  {% for i in waiting %}<div class="item"><a href="{% url 'whirly:intake' i.pk %}">{{ i.first_line|truncatechars:90 }}</a>
+    <span class="gist">· {% if i.state == 'asked' %}{{ i.how }} is reading it{% else %}{{ i.open_proposals }} to look over{% endif %}</span>
+    <span class="when">· {{ i.created_at|date:"j M, H:i" }}{% if i.public %} · public{% endif %}</span></div>{% endfor %}
+</div>
+{% endif %}
+
+{% include "whirly/_calendar.html" %}
+
+<div class="grid">
+  <section>
+    <h2>Our next shows <a class="more" href="{% url 'whirly:board' %}">all of them →</a></h2>
+    <div class="box next">
+      {% for s in coming %}<div class="item"><a class="place" href="{% url 'whirly:show' s.pk %}">{{ s.place }}</a>
+        <span class="pill {{ s.status }}">{{ s.get_status_display|lower }}</span>{% if s.show_type %} <span class="pill">{{ s.get_show_type_display|lower }}</span>{% endif %}{% if s.new_mail %}<a class="new-mail" href="{% url 'whirly:show' s.pk %}#mail" title="{{ s.new_mail }} new email{{ s.new_mail|pluralize }} from its people">✉ {{ s.new_mail }}</a>{% endif %}
+        <br><span class="gist">{{ s.date|date:"l j F Y" }}{% if s.show_time %}, {{ s.show_time|time:"g:i A" }}{% endif %}{% if s.venue.where %} · {{ s.venue.where }}{% endif %}{% if s.merch %} · {{ s.merch|join:", " }}{% endif %}</span></div>
+      {% empty %}<p class="muted" style="margin:4px 0">Nothing confirmed or held with a date yet.</p>{% endfor %}
+    </div>
+    <div class="counts" style="margin-top:10px">
+      {% for label, n in counts %}<a href="{% url 'whirly:board' %}">{{ label|lower }} <strong>{{ n }}</strong></a>{% endfor %}
+      {% if pitched_media %}<a href="{% url 'whirly:media' %}">media pitched <strong>{{ pitched_media }}</strong></a>{% endif %}
+    </div>
+  </section>
+
+  <section>
+    <h2>Mail in{% if unseen %} <span class="pill confirmed">{{ unseen }} new</span>{% endif %} <a class="more" href="{% url 'whirly:mail' %}">all mail →</a></h2>
+    <div class="box">
+      {% for m in mail_in %}<div class="item{% if not m.seen %} new{% endif %}">{% if m.why %}<span title="Priority: {{ m.why }}">⭐</span> {% endif %}<a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)"|truncatechars:60 }}</a>
+        <span class="when">· {{ m.received_at|date:"j M, H:i" }}</span><br>
+        <span class="gist">{% if m.contact %}{{ m.contact.name }}{% else %}{{ m.sender|truncatechars:44 }}{% endif %} → {{ m.ours }}</span></div>
+      {% empty %}<p class="muted" style="margin:4px 0">{% if mail_on %}Nothing has come in yet.{% else %}Mail is off here: no Fastmail token.{% endif %}</p>{% endfor %}
+    </div>
+    {% if texts_on or text_talks %}<h2>Texts{% if unseen_texts %} <span class="pill confirmed">{{ unseen_texts }} new</span>{% endif %} <a class="more" href="{% url 'whirly:texts' %}">all texts →</a></h2>
+    <div class="box">
+      {% for t in text_talks %}<div class="item{% if t.new %} new{% endif %}"><a href="{% url 'whirly:text_thread' t.theirs %}">{% if t.contact %}{{ t.contact.name }}{% else %}{{ t.number }}{% endif %}</a>
+        <span class="when">· {{ t.at|date:"j M, H:i" }}</span><br>
+        <span class="gist">{% if t.direction == 'out' %}us: {% endif %}{{ t.text|default:"(a picture)"|truncatechars:70 }}</span></div>
+      {% empty %}<p class="muted" style="margin:4px 0">None yet.</p>{% endfor %}
+    </div>{% endif %}
+    <h2>Mail out</h2>
+    <div class="box">
+      {% for m in mail_out %}<div class="item"><a href="{% url 'whirly:mail_item' m.pk %}">{{ m.subject|default:"(no subject)"|truncatechars:60 }}</a>
+        <span class="when">· {{ m.received_at|date:"j M, H:i" }}</span><br>
+        <span class="gist">to {% if m.contact %}{{ m.contact.name }}{% else %}{{ m.to|truncatechars:44 }}{% endif %}{% if m.sent_by %}, by {{ m.sent_by }}{% endif %}</span></div>
+      {% empty %}<p class="muted" style="margin:4px 0">Nothing sent yet.</p>{% endfor %}
+    </div>
+  </section>
+</div>
+
+<h2 id="lately">Lately <a class="more" href="{% url 'whirly:lately' %}">everything →</a></h2>
+{% include "whirly/_lately.html" %}
+{% endblock %}

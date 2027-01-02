@@ -81,6 +81,9 @@ def with_types(items):
         typed['said_url'] = said_url(item.get('said'))
         typed['long'] = len(' '.join(str(item.get('task') or '').split())) > TASK_MAX
         typed['rank'] = list(rank(typed))
+        problem = verify_problem(typed)
+        if problem:
+            typed['verify_problem'] = problem
         out.append(typed)
     return out
 
@@ -107,6 +110,7 @@ HEADLINE_MIN = 14    # a cut leaves at least this much ("BETA: the pane's displa
 LEADS = {'merge': ('merge',), 'deploy': ('redeploy', 'deploy'), 'verify': ('verify',), 'decide': ('decide',),
          'review': ('review',)}
 _WIKILINK = re.compile(r'\[\[([^\[\]|]+?)(?:\|([^\[\]]+?))?\]\]')
+_BRANCH_FIRST = re.compile(r'^[\w.-]+:[\w.-]+/\S*[^\s:,;]:\s+(\S.{7,})$')
 _CUT = re.compile(r': | \(|; |\. | — | – | - ')
 # What holds someone else up comes first; an emergent's own job, last.
 NEED_ORDER = ('merge', 'deploy', 'review', 'decide', 'verify', 'hands', 'make', 'work')
@@ -122,6 +126,10 @@ def headline(item, limit=HEADLINE_MAX):
     first, _, rest = text.partition(' ')
     if first.lower().rstrip(':') in LEADS.get(item.get('type') or type_of(item), ()) and len(rest) >= 3:
         text = rest
+    # "magenta:re/foo: what it does": a merge's row says what it does, not only what its branch is called.
+    named = _BRANCH_FIRST.match(text)
+    if named and (item.get('type') or type_of(item)) == 'merge':
+        text = named.group(1)
     if len(text) <= HEADLINE_WHOLE:
         return text
     for cut in _CUT.finditer(text):
@@ -132,6 +140,21 @@ def headline(item, limit=HEADLINE_MAX):
     if len(text) <= limit:
         return text
     return text[:limit - 1].rsplit(' ', 1)[0].rstrip(' ,;:(') + '…'
+
+
+def own(item, emergents):
+    """Whether an item is the emergents' own: their type of job ('work'), or it names emergents only. The rest wait
+    on a person."""
+    from .glance import person_key
+    who = [person_key(w) for w in item.get('who') or []]
+    return item.get('type') == 'work' or bool(who and all(w in emergents for w in who))
+
+
+def with_own(items):
+    """Each item with 'own': the emergents' own job, which the list puts after what waits on people."""
+    from conversations.models import ThinkingEntity
+    emergents = set(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
+    return [{**item, 'own': own(item, emergents)} for item in items]
 
 
 def said_url(said):
@@ -283,6 +306,23 @@ def wiki_title(link):
         return None
     title = urllib.parse.unquote(title).replace('_', ' ').strip()
     return title or None
+
+
+def verify_problem(item):
+    """What's wrong with an open verify item, if it can't tick itself for every page it asks for: it links no
+    page ('links no page'; Special:VerifyBotEdits counts as none), or its task names a page besides the one it
+    links ('names more than one page'). '' if nothing. Written with a ```verify block, it's neither
+    (services/verify_block.py; Justin, 20 Dec 2026: "one page per todo item, and we need links")."""
+    if item.get('type') != 'verify' or item.get('done'):
+        return ''
+    title = wiki_title(item.get('link'))
+    if not title or title.lower().startswith('special:'):
+        return 'links no page'
+    named = {' '.join(m.group(1).replace('_', ' ').split()) for m in _WIKILINK.finditer(str(item.get('task') or ''))}
+    named = {n[0].upper() + n[1:] for n in named if n}
+    if named - {title[0].upper() + title[1:]}:
+        return 'names more than one page'
+    return ''
 
 
 def _key(title):

@@ -13,7 +13,7 @@ If you change a tool, change this file in the same pull request.
 | | |
 |---|---|
 | Server | `python manage.py run_mcp_server_v2 --port 8000`, in the memory-lane container on **maybelle** (maybelle-config `maybelle/ansible/maybelle.yml`) |
-| Address | `https://mcp.maybelle.cryptograss.live` (HTTP transport). Inside the private network, `10.0.0.2:8000` |
+| Address | `https://mcp.maybelle.pickipedia.xyz` (HTTP transport). Inside the private network, `10.0.0.2:8000` |
 | How a container gets it | `hunter/container_startup.py` runs `claude mcp add --scope user --transport http magenta-memory-v2 <url>`; `MCP_MEMORY_URL` overrides the address |
 | Database | the same Postgres as the web app (`magenta_memory` on maybelle) |
 | Code | tool schemas: `conversations/mcp/server.py` · handlers: `conversations/mcp/tools.py` · queries: `conversations/services/memory.py`, `conversations/services/bootstrap.py` |

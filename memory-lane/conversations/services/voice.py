@@ -53,10 +53,13 @@ import hashlib
 import json
 import logging
 import re
+import statistics
 import time
 
 import requests
 from django.conf import settings as django_settings
+
+from . import syllables
 
 logger = logging.getLogger(__name__)
 
@@ -66,10 +69,15 @@ STT_MODEL = 'scribe_v2'
 TTS_USD_PER_KCHAR = 0.08   # Eleven v4, list price
 STT_USD_PER_HOUR = 0.22    # Scribe v2
 MAX_SCRIPT_CHARS = 10_000  # one generation's limit
-FIRST_PIECE_MIN = 150      # the first piece read aloud: long enough to cover the making of the next,
-FIRST_PIECE_CHARS = 400    # short enough to start at once
-SECOND_PIECE_CHARS = 800   # the second: made while the first plays
-PIECE_CHARS = 1500         # every piece after them, at most
+# A reading waits on ElevenLabs making its first piece: about 0.6 s and 2 s more each 100 characters (Justin's
+# voice_log, 11 Dec 2026: 7.69 s for 325, 8.14 s for 380, 0.95 s for 26), so a 400-character first piece was 8 s of
+# ticks. Now the first is a sentence or two, about 2 s to make; each after it about twice the one before, made while
+# that one plays: heard at his fastest, 2x, a character plays in about 0.043 s and is made in about 0.02 (the same
+# log: 28.06 s of audio for 325 characters), so each is ready before the one before it ends.
+FIRST_PIECE_MIN = 60       # the first piece read aloud: whole sentences, at least this long,
+FIRST_PIECE_CHARS = 160    # and no longer, unless its one sentence is (never cut inside it)
+NEXT_PIECE_MIN = 130       # every piece after it: twice the one before, at least this,
+PIECE_CHARS = 1500         # and at most this
 STITCH_WITHIN = 7000       # seconds a piece's request id may condition the next (ElevenLabs: two hours)
 SOURCE = 'voice'           # source_file of the system rows that keep the record
 VOICES_FOR = 3600          # seconds the voice list is cached
@@ -154,6 +162,9 @@ _MOOD_LINK = re.compile(r'(?:https?://\S+?)?/moods/([\w.-]+)/#m-[0-9a-f-]{36}', 
 _UUID = re.compile(r'(?:#m-)?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', re.I)
 _HASH = re.compile(r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b', re.I)  # commits, digests
 _LONG_TOKEN = re.compile(r'(?<!\S)[^\s]{33,}(?!\S)')  # keys, base64, anything nobody would read out
+# A branch named as repo:who/topic (magenta:magent/voice-drive) is read whole, however long: "A branch name is never
+# too long to read" (Justin, #ramp, 11 Dec 2026, driving).
+_BRANCH = re.compile(r'\b([a-z][\w.-]*):([a-z][\w.-]*)/([\w.-]+(?:/[\w.-]+)*)', re.I)
 _PATH = re.compile(r'(?<![\w/.:])(?:~|\.{1,2})?(?:/?[\w.-]+/){1,}([\w.-]+)')  # a path: its last part
 
 
@@ -187,9 +198,12 @@ def plain(text, asides=False):
     text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', text)             # links: their words
     text = _MOOD_LINK.sub(lambda m: named(f'a message in {m.group(1)}'), text)
     text = re.sub(r'https?://[^\s)>\]]+', _spoken_link, text)
+    text = _BRANCH.sub(lambda m: f"{m.group(1)}: {m.group(2)} slash {m.group(3).replace('/', ' slash ').replace('-', ' ')}", text)
     text = _UUID.sub(lambda m: named('a message link' if m.group(0).startswith('#m-') else 'an ID'), text)
     text = re.sub(r'`([^`]*)`', lambda m: re.sub(r'(?<!\[)\[([^\[\]\n]+)\](?!\])', r'\1', m.group(1)), text)
-    text = _HASH.sub(named('a hash'), text)
+    # A hash: its first five characters, spaced, said quickly ("8 5 d 0 9"): enough to tell one from another
+    # (Justin, 11 Dec: "really quickly say the first five characters, put like some spaces between them").
+    text = _HASH.sub(lambda m: named(' '.join(m.group(0)[:5].lower())), text)
     text = _PATH.sub(lambda m: m.group(1), text)
     text = _LONG_TOKEN.sub(named('a long string'), text)
     text = re.sub(r'(?<![\w&])#(\d+)\b', r'number \1', text)             # #69: "number 69", not "hashtag"
@@ -425,25 +439,27 @@ def intro(message, by, where=False, http=requests):
                    http, intro=message.sender_id)
 
 
-def narrate_thinking(mood, agent, by, where=False, still=None, waiting='', waiting_to='', http=requests):
+def narrate_thinking(mood, agent, by, where=False, still=None, waiting='', waiting_to='', http=requests, tools=''):
     """The URL of the narrator saying `agent` has started work ("Magent is
     thinking." -- with `where`, the Mood first: "Pound magenta interface. ..."). With `still`, (blocks, steps):
     that it's still at it, a minute or more on, and how far (Justin, 22 Oct: "are they still thinking?"), in
     blocks since it began (Justin, 17 Nov).
     Made once per wording, and kept."""
+    # With its tools, or only looking (`tools`: 'full' or 'look', as its wake said; Justin, #ramp, 11 Dec 2026).
+    kit = {'full': ', with tools', 'look': ', look-only'}.get(tools, '')
     if still:
         blocks, steps = still
         how = [f"{blocks} block{'s' if blocks != 1 else ''} in"]
         if steps:
             how.append(f"{steps} step{'s' if steps != 1 else ''} so far")
-        script = (_where(mood) if where else '') + f"{spoken_name(agent)} is still thinking: {', '.join(how)}."
+        script = (_where(mood) if where else '') + f"{spoken_name(agent)} is still thinking{kit}: {', '.join(how)}."
     elif waiting:  # waiting for another agent asked too: said as thinking is (Justin, 24 Oct)
         names = [spoken_name(n.strip()) for n in waiting.split(',') if n.strip()]
         who = names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
         script = (_where(mood) if where else '') + f'{spoken_name(agent)} is waiting for {who}' + (
             f' to {waiting_to.rstrip(".")}.' if waiting_to else '.')
     else:
-        script = (_where(mood) if where else '') + f'{spoken_name(agent)} is thinking.'
+        script = (_where(mood) if where else '') + f'{spoken_name(agent)} is thinking{kit}.'
     return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
                    http, narrated='thinking', agent=agent)
 
@@ -463,6 +479,58 @@ def narrate_switch(mood, by, found=True, already=False, listeners=(), http=reque
                    http, narrated='switch')
 
 
+def narrate_read(mood, by, back, only, found=True, http=requests, blocks=None, quiet=False):
+    """The URL of the narrator saying where reading aloud starts, asked by voice ("Reading from two messages
+    back in pound general, then every Mood."; "Reading every Mood from 300 blocks back."), or that the Mood
+    wasn't caught. `quiet`: nothing's been said there since. Made once per wording, and kept."""
+    where = said_mood(mood.slug)
+    if not found:
+        script = f"I didn't catch which Mood to read. Still in {where}."
+    elif blocks:
+        script = (f"Reading {where} from {blocks:,} blocks back, only there." if only
+                  else f"Reading every Mood from {blocks:,} blocks back.")
+        if quiet:
+            script += " Nothing said since; reading as it comes."
+    else:
+        words = {1: 'the last message', 2: 'two messages back', 3: 'three messages back'}
+        start = words.get(back, f'{back} messages back')
+        script = f"Reading from {start} in {where}" + (', only there.' if only else ', then every Mood.')
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='read')
+
+
+def narrate_status(mood, by, http=requests):
+    """The URL of the narrator saying who's at work in every Mood, or that no emergents are awake
+    (services/voice_status.py; voice mode's status pill). Made once per wording, and kept."""
+    from .voice_status import script as status_script
+    script = status_script()
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='status'), script
+
+
+def narrate_from(mood, by, sender, where_slug=None, blocks=None, http=requests):
+    """The URL of the narrator saying whose last message comes next, where, and how long ago ("The last from
+    Skyler, in pound ramp, 40 blocks back."), or that it wasn't caught (sender None) or there's none
+    (where_slug None). Made once per wording, and kept."""
+    if not sender:
+        script = "I didn't catch whose."
+    elif not where_slug:
+        script = f"Nothing from {spoken_name(sender)} yet."
+    else:
+        ago = '' if blocks is None else f", {blocks:,} block{'s' if blocks != 1 else ''} back"
+        script = f"The last from {spoken_name(sender)}, in {said_mood(where_slug)}{ago}."
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='from')
+
+
+def narrate_clip(mood, by, name, http=requests):
+    """The narrator saying a clip was posted ("Posted huh.") -- for when its sound can't be played -- or that
+    no clip was caught. Made once per wording, and kept."""
+    script = f"Posted {name.replace('-', ' ')}." if name else "I didn't catch which clip."
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='clip')
+
+
 DEPLOY_SAID = {'finished': '{server} redeployed{who}.', 'failed': "{server}'s redeploy failed{who}."}
 
 
@@ -478,6 +546,38 @@ def narrate_deploy(row, mood, by, http=requests):
     script = DEPLOY_SAID[c['state']].format(server=spoken_name(c.get('server') or 'a server'), who=who)
     return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
                    http, narrated='deploy', server=c.get('server'))
+
+
+def merge_words(order):
+    """What the narrator says of a merge githouse carried out (a MergeOrder): who pressed it, whose branch and its
+    name, read whole, and the repository -- "Merged by Justin: magent's road chimes, in magenta." No Mood: "I guess
+    that might be TMI" (Justin, #ramp, 12 Dec 2026, 02:19Z, asking for merges said aloud in voice mode). A close
+    is said the same way, with its reason: "Closed by Justin: magent's road chimes, in magenta: superseded."."""
+    from conversations.services.wiki_auth import local_name_for
+    from . import merge_orders
+    raw = order.pressed or order.by or ''
+    who = f' by {spoken_name(local_name_for(raw))}' if raw else ''
+    try:
+        fields = merge_orders.parse(order.order)
+    except merge_orders.Invalid:
+        fields = {'kind': 'merge', 'into': merge_orders.DEPLOYS_FROM.get(order.repo, 'main')}
+    if fields['kind'] == 'merge' and fields['into'] in merge_orders.PROMOTES.get(order.branch, ()):
+        return f'Promoted{who}: {order.repo}, {fields["into"]} up to production.'
+    owner, _, topic = order.branch.partition('/')
+    named = (f"{spoken_name(owner)}'s {topic.replace('/', ' slash ').replace('-', ' ')}" if topic
+             else order.branch.replace('-', ' '))
+    if fields['kind'] == 'close':  # the merge sheet's Close (Justin, #ramp, 18 Dec 2026): who, whose, and why
+        reason = fields['reason'].strip().rstrip('.')
+        return f'Closed{who}: {named}, in {order.repo}: {reason}.'
+    return f'Merged{who}: {named}, in {order.repo}.'
+
+
+def narrate_merge(order, mood, by, http=requests):
+    """The URL of the narrator saying a merge is done (merge_words), for reading aloud as a redeploy's is. Made
+    once per wording, and kept."""
+    script = merge_words(order)
+    return _spoken(mood, by, voice_of(NARRATOR, http), {'text': script, 'model_id': TTS_MODEL}, script,
+                   http, narrated='merge', repo=order.repo)
 
 
 # --- reading a message aloud --------------------------------------------------------
@@ -501,7 +601,31 @@ def script_for(text, part=0):
     for ask in asks:
         reason = re.sub(r'(\w)#(\d+)', r'\1 number \2', ask['reason'])  # magenta#455: "magenta number 455"
         said += f"\n\n{ASIDE_OPEN}{plain(reason)}{ASIDE_CLOSE}"
-    return plain(said, asides=True)[:MAX_SCRIPT_CHARS], '', {}
+    # A clip played in it ('/clips huh <link>' on a line of its own) is heard, not read as "slash clips huh, a link
+    # to yarn.co": a piece of its own that is the clip's sound (speak_piece; Justin, 10 Dec 2026, clips by voice).
+    out = []
+    for i, chunk in enumerate(_CLIP_LINE.split(said)):
+        if i % 3 == 0:
+            out.append(plain(chunk, asides=True))
+        elif i % 3 == 1:
+            name = chunk
+        else:
+            out.append(f'{CLIP_OPEN}{name} {chunk}{CLIP_CLOSE}')
+    return '\n\n'.join(p for p in out if p)[:MAX_SCRIPT_CHARS], '', {}
+
+
+CLIP_OPEN, CLIP_CLOSE = '⟪clip ', '⟫'
+_CLIP_LINE = re.compile(r'^[ \t]*(?:/clips|/yarn|🎬) ([a-z0-9][a-z0-9_-]{0,79}) '
+                        r'(https://www\.yarn\.co/yarn-clip/[0-9a-f-]{36}|https?://[a-z0-9.-]+(?::\d+)?/clips/[0-9a-f-]{36}/?)[ \t]*$',
+                        re.M)
+
+
+def clip_piece(piece):
+    """(name, link) if `piece` is a clip to be heard (script_for), else None."""
+    if piece.startswith(CLIP_OPEN) and piece.endswith(CLIP_CLOSE):
+        name, _, link = piece[len(CLIP_OPEN):-len(CLIP_CLOSE)].partition(' ')
+        return name, link
+    return None
 
 
 def _cut(text, limit):
@@ -517,26 +641,53 @@ def _cut(text, limit):
     return text[:at].strip(), text[at:].strip()
 
 
+def _first_sentences(text, least, most):
+    """(the fewest whole sentences of `text` at least `least` characters long, even past `most` if one sentence
+    is; the rest). With no sentence ending there, as _cut would."""
+    for m in re.finditer(r'[.!?…][\'")\]]*(?=\s|$)', text):
+        if m.end() >= max(least, 1):
+            return text[:m.end()].strip(), text[m.end():].strip()
+    return _cut(text, most)
+
+
 def pieces(script):
     """`script` in the pieces it's read in, paragraphs kept together where they fit:
-    a short first one, to start at once (FIRST_PIECE_MIN to FIRST_PIECE_CHARS);
-    a second made while it plays (SECOND_PIECE_CHARS); then up to PIECE_CHARS.
+    a short first one of whole sentences, to start at once (FIRST_PIECE_MIN to FIRST_PIECE_CHARS); then each
+    twice the one before (NEXT_PIECE_MIN at least), up to PIECE_CHARS, made while the one before it plays.
     A paragraph too long for its piece is cut where a sentence ends."""
     paragraphs = [p.strip() for p in re.split(r'\n\s*\n', script or '') if p.strip()]
     out, current = [], ''
 
     def limit():
-        return (FIRST_PIECE_CHARS, SECOND_PIECE_CHARS)[len(out)] if len(out) < 2 else PIECE_CHARS
+        if not out:
+            return FIRST_PIECE_CHARS
+        return min(PIECE_CHARS, max(NEXT_PIECE_MIN, 2 * len(out[-1])))
     while paragraphs:
         paragraph = paragraphs.pop(0)
+        if clip_piece(paragraph):  # a clip: heard as itself, between what's read either side
+            if current:
+                out.append(current)
+                current = ''
+            out.append(paragraph)
+            continue
+        if not out:
+            # The first piece: the fewest whole sentences that make it FIRST_PIECE_MIN long, gathered across short
+            # paragraphs ("Shipped." alone is too short to cover the making of the next), never a sentence cut.
+            head, rest = _first_sentences(paragraph, FIRST_PIECE_MIN - (len(current) + 2 if current else 0), FIRST_PIECE_CHARS)
+            joined = f'{current}\n\n{head}' if current else head
+            if len(joined) >= FIRST_PIECE_MIN or rest:
+                out.append(joined)
+                current = ''
+                if rest:
+                    paragraphs.insert(0, rest)
+            else:
+                current = joined
+            continue
         joined = f'{current}\n\n{paragraph}' if current else paragraph
         if len(joined) <= limit():
             current = joined
-            if not out and len(current) >= FIRST_PIECE_MIN:
-                out.append(current)  # the first is out as soon as it's enough
-                current = ''
             continue
-        if current and (out or len(current) >= FIRST_PIECE_MIN):
+        if current:
             out.append(current)  # what's gathered is a piece; this paragraph starts the next
             current = ''
             paragraphs.insert(0, paragraph)
@@ -556,6 +707,8 @@ def pieces(script):
 def _with_asides(piece):
     """A piece, its asides each a piece of their own (the narrator's: aside()); what's between them that has no
     words to say -- a comma, a full stop -- goes. Asides side by side are one."""
+    if clip_piece(piece):
+        return [piece]
     out = []
     for i, chunk in enumerate(_ASIDE.split(piece)):
         if i % 2:
@@ -577,6 +730,22 @@ def speak(message, by, http=requests, part=0, piece=0):
     """The URL of `message` (its `part`th voice block) read aloud -- its `piece`th
     piece (speak_piece). VoiceError if it can't be."""
     return speak_piece(message, by, http=http, part=part, piece=piece)['url']
+
+
+def _clip_sound(link):
+    """The URL here of a clip's video (its sound is what's heard), fetched from Yarn now if it isn't kept yet;
+    None if it can't be had."""
+    from .mood_view import own_clip, yarn_clip
+    from . import yarn_kept
+    yarn, own = yarn_clip(link), own_clip(link)
+    try:
+        if yarn:
+            return yarn_kept.kept(yarn) or yarn_kept.keep(yarn)
+        if own:
+            return yarn_kept.kept(own)
+    except Exception:
+        return None
+    return None
 
 
 def _whose(name):
@@ -611,6 +780,15 @@ def speak_piece(message, by, http=requests, part=0, piece=0):
     if not any(AUDIO_TAG.sub('', p).strip() for p in parts):
         raise VoiceError(NOTHING_TO_SAY, status=400)
     piece = min(max(piece, 0), len(parts) - 1)
+    clip = clip_piece(parts[piece])
+    if clip:  # a clip played in it: its own sound, kept here (services/yarn_kept), or else the narrator naming it
+        url = _clip_sound(clip[1])
+        if url:
+            return {'url': url, 'pieces': len(parts)}
+        words = f'a clip: {clip[0].replace("-", " ")}'
+        return {'url': _spoken(message.mood, by, voice_of(NARRATOR, http), {'text': words, 'model_id': TTS_MODEL},
+                               words, http, message=str(message.id), piece=piece, narrated='aside'),
+                'pieces': len(parts)}
     # A voice its writer named; else the writer's own.
     voice_id = voice_id_for(voice_name, http) if voice_name else voice_of(message.sender_id, http)
 
@@ -625,7 +803,7 @@ def speak_piece(message, by, http=requests, part=0, piece=0):
         url = _spoken(message.mood, by, voice_of(NARRATOR, http), {'text': words, 'model_id': TTS_MODEL}, words,
                       http, message=str(message.id), piece=piece, narrated='aside')
         return {'url': url, 'pieces': len(parts)}
-    theirs = [text for text in parts[:piece] if not aside(text)][-3:]  # stitched onto their own voice's pieces
+    theirs = [text for text in parts[:piece] if not aside(text) and not clip_piece(text)][-3:]  # stitched onto their own voice's pieces
     before = [_request_id(_key(voice_id, _said(body_for(text)))) for text in theirs]
     stitch = {'previous_request_ids': [r for r in before if r]} if any(before) else {}
     url = _spoken(message.mood, by, voice_id, body_for(parts[piece]), parts[piece], http, extra=stitch,
@@ -658,11 +836,41 @@ def _said(body):
 def _spoken(mood, by, voice_id, body, script, http, extra=None, who='agent', **details):
     """The URL of `body` spoken in `voice_id`: the kept one if it's been made, else made now (sent with
     `extra` too: what it's stitched onto, not part of what it is). Its fragment says how many words it
-    says, and whose they are (`who`: 'agent', the narrator's too, or 'person'): the page plays each clip
-    at the listener's own words a minute for one or the other, whatever the voice's own pace (Justin,
-    22 Oct). A fragment never reaches the server, so the file and its caching are the same."""
-    return _spoken_file(mood, by, voice_id, _said(body), script, http, extra, **details) + \
-        f"#words={len((script or '').split())}&who={'person' if who == 'person' else 'agent'}"
+    says, counted by syllables (syllables.words), whose they are (`who`: 'agent', the narrator's too, or
+    'person'), and the voice's own pace, once known (`own`): the page plays each clip at the listener's own
+    words a minute for one or the other, whatever the voice's own pace (Justin, 22 Oct). A fragment never
+    reaches the server, so the file and its caching are the same."""
+    said = _said(body)
+    url = _spoken_file(mood, by, voice_id, said, script, http, extra, **details)
+    own = own_pace(voice_id)
+    return (f"{url}#words={syllables.words(said.get('text')):g}&who={'person' if who == 'person' else 'agent'}"
+            + (f'&own={own}' if own else ''))
+
+
+OWN_FROM, OWN_LEAST, OWN_WORDS = 30, 4, 12   # its newest clips, the fewest that say, and a clip long enough to
+
+
+def own_pace(voice_id):
+    """How fast a voice reads, in words a minute: the middle one of its latest clips; None till a few are made.
+
+    One pace for the voice, not one for each clip: measured in syllables and pauses, a voice keeps within 5 to 7%
+    of itself from clip to clip, about what the count itself is out by. Each piece of a message brought to
+    the listener's pace by its own word count went from 0.81 to 1.35 times in one message, and that was the
+    variation heard (Justin, #interfaces, 24 Dec 2026)."""
+    from django.core.cache import cache
+    from conversations.models import Message
+    kept = cache.get(f'voice:own:{voice_id}')
+    if kept:
+        return kept
+    rows = (Message.objects.filter(source_file=SOURCE, content__type='spoken', content__voice=voice_id,
+                                   content__words__gte=OWN_WORDS)
+            .order_by('-created_at').values_list('content', flat=True)[:OWN_FROM])
+    paces = [row['words'] * 60 / (row['seconds'] - 0.35) for row in rows if (row.get('seconds') or 0) > 2]  # its ends' quiet
+    if len(paces) < OWN_LEAST:
+        return None
+    own = round(min(260, max(90, statistics.median(paces))))
+    cache.set(f'voice:own:{voice_id}', own, 3600)
+    return own
 
 
 def _spoken_file(mood, by, voice_id, body, script, http, extra=None, **details):
@@ -694,13 +902,22 @@ def _spoken_file(mood, by, voice_id, body, script, http, extra=None, **details):
         cache.delete(f'voice:making:{key}')
 
 
+# Speech is made at 64 kbps, half what it was (mp3_44100_128 until 12 Dec 2026): a listener at 1.3x on the road
+# needed about 170 kbps just to keep up, and the first piece of a reading waited on its download (Justin, #ramp,
+# 12 Dec 2026). Half what each spoken word adds to the database too. Kept files stay as they were made; a clip's
+# key doesn't name its format, so a line once made at 128 is still that file.
+OUTPUT_FORMAT = 'mp3_44100_64'
+BYTES_A_SECOND = 64000 // 8
+
+
 def _make(mood, by, key, voice_id, body, script, http, details):
     from conversations.services import media as media_store
     usd = round(len(script) / 1000 * TTS_USD_PER_KCHAR, 4)
     check_budget(usd)
     def ask(body):
-        return http.post(f'{API}/text-to-speech/{voice_id}', params={'output_format': 'mp3_44100_128'},
+        return http.post(f'{API}/text-to-speech/{voice_id}', params={'output_format': OUTPUT_FORMAT},
                          headers=_headers(), json=body, timeout=110)
+    asked_at = time.monotonic()
     response = ask(body)
     speed = (body.get('voice_settings') or {}).get('speed')
     if response.status_code in (400, 422) and speed is not None:
@@ -716,11 +933,13 @@ def _make(mood, by, key, voice_id, body, script, http, details):
     if stored is None:
         raise VoiceError('ElevenLabs sent back something that is not audio')
     request_id = (getattr(response, 'headers', None) or {}).get('request-id')
-    # How long it runs (128 kbps: 16,000 bytes a second) and any speed it was asked at: a voice's pace, read
+    # How long it runs (OUTPUT_FORMAT's bytes a second) and any speed it was asked at: a voice's pace, read
     # from the record. (Eleven v4 takes a speed and ignores it -- 23 Oct, the same words at 0.8, 1.0 and 1.2
     # ran within 1% -- so a Mood's speed is gone; each listener's words a minute, in the browser, is the pace.)
+    # took: how long ElevenLabs was making it, in seconds -- what a listener waits for, the first time a line's said.
     record(mood, 'spoken', by, **details, key=key, media=stored.sha256, voice=voice_id, chars=len(script), usd=usd,
-           seconds=round(len(response.content) / 16000, 2), **({'speed': speed} if speed is not None else {}),
+           words=syllables.words(body.get('text')),
+           seconds=round(len(response.content) / BYTES_A_SECOND, 2), took=round(time.monotonic() - asked_at, 2), **({'speed': speed} if speed is not None else {}),
            **({'request_id': request_id} if request_id else {}))
     return stored.url
 
@@ -778,7 +997,8 @@ def hear(data, mime, mood, by, http=requests, sha='', budget_minutes=10):
 HEARD_FOR = 86400       # seconds a memo's words are kept, waiting for it to be sent
 HEARING_FOR = 300       # seconds one transcription may take before another may try
 WAIT_TO_POST = 240      # seconds a sent memo waits for its words before going without
-_MEMO = re.compile(r'🎙 \[voice memo[^\]]*\]\(/(?:moods|motions)/media/([0-9a-f]{64})\.[a-z0-9]+\)')
+# 🎙 [voice memo · 0:12](...) as recorded here, or 🎙 [audio · take-3.mp3](...) as uploaded and asked to be heard.
+_MEMO = re.compile(r'🎙 \[(?:voice memo|audio)[^\]]*\]\(/(?:moods|motions)/media/([0-9a-f]{64})\.[a-z0-9]+\)')
 
 
 def _in_background(fn, *args):
@@ -844,6 +1064,13 @@ def with_transcript(text, heard_as):
     """`text` with the memo's words after its link (or why there are none)."""
     match = _MEMO.search(text)
     words = (heard_as or {}).get('text') or f"(not transcribed: {(heard_as or {}).get('error') or 'no words heard'})"
+    if (heard_as or {}).get('text'):
+        # "Slash clip huh": the clip, where it was said (services/clips.spoken_clips; Justin, 10 Dec 2026).
+        try:
+            from .clips import spoken_clips
+            words = spoken_clips(words)
+        except Exception:
+            pass
     rest = text[match.end():].lstrip('\n')
     return text[:match.end()] + '\n\n' + words + ('\n\n' + rest if rest else '')
 
@@ -876,17 +1103,39 @@ def not_heard(text):
     return match.group(1) if match and _NOT_HEARD.match(text, match.end()) else None
 
 
+def untranscribed(text):
+    """The sha of audio in `text` that has no words under it, or None (Justin, #interfaces, 28 Nov
+    2026: "put it on all audio that hasn't yet been transcribed"). Two kinds have none: a memo whose
+    words were asked for and refused ("(not transcribed: ...)"), and audio posted as it was, which is
+    what an uploaded file is (api_memo?hear=no) unless its sender asked for words before sending.
+
+    Audio posted with words beside it is left alone: a transcript is prose under the link, and so is
+    anything its sender typed there, and nothing in the text tells one from the other. One link to a
+    message, too -- the words go under the link they are of, and with two there is no saying which.
+    """
+    text = text or ''
+    sha = not_heard(text)
+    if sha:
+        return sha
+    found = _MEMO.findall(text)
+    return found[0] if len(found) == 1 and not _MEMO.sub('', text).strip() else None
+
+
 def hear_again(message, by, mentionable, aliases=None):
-    """A memo posted without its words (ElevenLabs out of credit, say: Justin, 20 Oct), heard again in
-    the background; when its words come, they take the place of the "(not transcribed: ...)", as an
-    edit by its author (services/retract.edit). An edit wakes nobody: a name said in it is an @mention
-    on the page, but an agent it names isn't woken by it."""
+    """Audio posted without its words, transcribed in the background; when its words come they go
+    under the link, in the place of the "(not transcribed: ...)" where there is one, as an edit by its
+    author (services/retract.edit). An edit wakes nobody: a name said in it is an @mention on the
+    page, but an agent it names isn't woken by it.
+
+    For a memo whose words were refused (ElevenLabs out of credit: Justin, 20 Oct) and, since 28 Nov
+    2026, for a file posted as it was (untranscribed): "I uploaded audio ... I don't see Write in its
+    words" -- that button is under the box, and goes with the send."""
     from django.core.cache import cache
     from conversations.models import Media
     from .mood_view import prose
-    sha = not_heard(prose(message.content))
+    sha = untranscribed(prose(message.content))
     if sha is None:
-        raise VoiceError('this has no memo waiting for its words', status=400)
+        raise VoiceError('this has no audio waiting for its words', status=400)
     if not Media.objects.filter(sha256=sha).exists():
         raise VoiceError('the recording itself is gone', status=404)
     if not cache.add(f'memo:again:{message.id}', 1, HEARING_FOR):
@@ -907,9 +1156,14 @@ def _hear_again(message_id, sha, by, mentionable, aliases):
         if not words:
             raise VoiceError('no words heard')
         text = prose(message.content)
-        if not_heard(text) != sha:
+        if untranscribed(text) != sha:
             raise VoiceError('the message changed meanwhile')
-        retract.edit(message, _NOT_HEARD.sub(lambda _: '\n\n' + words, text, count=1), by)
+        if _NOT_HEARD.search(text):
+            said_now = _NOT_HEARD.sub(lambda _: '\n\n' + words, text, count=1)
+        else:                                   # posted as it was: the words go under its link
+            at = _MEMO.search(text).end()
+            said_now = text[:at] + '\n\n' + words + text[at:]
+        retract.edit(message, said_now, by)
         said = {'done': True}
     except (VoiceError, retract.Refused) as e:
         said = {'error': str(e)}

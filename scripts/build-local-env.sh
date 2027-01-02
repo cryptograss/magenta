@@ -66,7 +66,7 @@ cat > "$ENV_FILE" << EOF
 # Run: scripts/build-local-env.sh to regenerate
 
 # Database connection (via SSH tunnel to maybelle)
-# 1. Start tunnel: ssh -L 15432:localhost:5432 root@maybelle.cryptograss.live
+# 1. Start tunnel: ssh -L 15432:localhost:5432 root@maybelle.pickipedia.xyz
 # 2. Container connects through tunnel
 POSTGRES_HOST=host.docker.internal
 POSTGRES_PORT=15432
@@ -96,5 +96,5 @@ EOF
 echo "✓ Generated $ENV_FILE"
 echo ""
 echo "Next steps:"
-echo "1. Start SSH tunnel: ssh -L 15432:localhost:5432 root@maybelle.cryptograss.live"
+echo "1. Start SSH tunnel: ssh -L 15432:localhost:5432 root@maybelle.pickipedia.xyz"
 echo "2. Start your local container"

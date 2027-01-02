@@ -44,7 +44,8 @@ from collections import defaultdict
 from datetime import timedelta
 
 from conversations.models import FaceLook, FaceName, Media, Message, Mood, ThinkingEntity
-from conversations.services.mood_view import (addressed_in, from_wiki_tier, how_payload, pickipedia_url, prose,
+from conversations.services.embeds import GATEWAY
+from conversations.services.mood_view import (addressed_in, wakes_nobody, how_payload, pickipedia_url, prose,
                                                snippet_of)
 
 PICTURES = 20
@@ -194,7 +195,7 @@ def prompt_scan(per_human=PROMPTS_PER_HUMAN):
                     answers[(answering, message.sender_id)].append(message)
                 continue
             answering = None  # a person's post ends every turn, as on the page
-            if from_wiki_tier(message):
+            if wakes_nobody(message):
                 # From a PickiPedia device, an @agent is just text: no agent
                 # is waking for it, so it is not a prompt (mood_view.activities).
                 last[message.sender_id] = message
@@ -342,7 +343,7 @@ def picture_scan(limit=PICTURES):
 RELEASES = 12
 RELEASES_KEPT = 3600  # seconds: a net; releases_changed rebuilds at once
 RELEASES_MISS = 60
-RELEASE_GATEWAY = 'https://ipfs.delivery-kid.cryptograss.live/ipfs'
+RELEASE_GATEWAY = f'{GATEWAY}/ipfs'
 NOT_NEWS = {'track'}
 
 
@@ -371,6 +372,11 @@ def release_tidings(limit=RELEASES, http=None):
 def _cid(title):
     cid = title.partition(':')[2].strip().replace(' ', '_')
     return cid.lower() if cid[:4] == 'Bafy' else cid  # base32 CIDv1: MediaWiki capitalised it
+
+
+def _warns(data):
+    said = data.get('content_warning')
+    return said.strip() if isinstance(said, str) else ''
 
 
 def release_scan(limit=RELEASES, http=None):
@@ -417,7 +423,9 @@ def release_scan(limit=RELEASES, http=None):
             'at': parse_datetime(event.get('timestamp') or ''),
             'page': f"{pickipedia_url()}/wiki/{title.replace(' ', '_')}",
             # Pinned beside the stream since delivery-kid made posters; older ones have none, and say so by hiding it.
-            'poster': f'{RELEASE_GATEWAY}/{cid}/poster.jpg' if video else '',
+            # A video with a content warning shows none: its picture is the thing warned of.
+            'poster': f'{RELEASE_GATEWAY}/{cid}/poster.jpg' if video and not _warns(data) else '',
+            'warning': _warns(data),
         })
         if len(out) >= limit:
             break
@@ -475,6 +483,19 @@ def torrent_of(data, name=''):
     return {'infohash': infohash, 'magnet': magnet, 'file': file if file.startswith('https://') else ''}
 
 
+def rabbithole_of(cid, video=False):
+    """A release in Rabbithole, on the wiki's own origin, where delivery-kid's front end has lived since 15 Dec
+    2026: its own page there (?v=), with its bacon graph and what's said of it here beside it. A video is the
+    track too, playing as it opens (track=, play=1), so a press on a tiding ends in the state a press on that
+    video inside Rabbithole does (Justin, #rabbithole, 15 Dec 2026: "what if you play a video from a tiding?
+    Do we want to arrive at the same ultimate state?")."""
+    from urllib.parse import urlencode
+    asks = {'v': cid}
+    if video:
+        asks.update(track=cid, play=1)
+    return f'{pickipedia_url()}/rabbithole/?{urlencode(asks)}'
+
+
 def _release_info(cid, http=None):
     import requests
     import yaml
@@ -518,6 +539,8 @@ def _release_info(cid, http=None):
         'captions_page': f"{pickipedia_url()}/wiki/{page}/captions",
         'portrait': bool(width and height and int(height) > int(width)),
         'page': f'{pickipedia_url()}/wiki/{page}',
+        # Only what delivery-kid transcoded is a video, and only a video plays as a track of its own there.
+        'rabbithole': rabbithole_of(cid, video=bool(transcode)),
         # BitTorrent first (Justin, 8 Nov: "make the BitTorrent louder and prouder"): it's what more people
         # know and can open at once. None until the Release has its torrent.
         'torrent': torrent_of(data, str(data.get('title') or '').strip() or cid),

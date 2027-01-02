@@ -21,23 +21,23 @@ PAGE = """<todo>
 - task: "Merge magenta:re/merged-one"
   who: justin
   kind: merge
-  link: https://magenta.cryptograss.live/ramp/magenta/re/merged-one/
+  link: https://magenta.pickipedia.xyz/ramp/magenta/re/merged-one/
 - task: "Merge magenta:re/closed-one"
   who: justin
   kind: merge
-  link: https://magenta.cryptograss.live/ramp/magenta/re/closed-one/
+  link: https://magenta.pickipedia.xyz/ramp/magenta/re/closed-one/
 - task: "Merge magenta:re/live-one"
   who: justin
   kind: merge
-  link: https://magenta.cryptograss.live/ramp/magenta/re/live-one/
+  link: https://magenta.pickipedia.xyz/ramp/magenta/re/live-one/
 - task: "Merge arthel:re/elsewhere"
   who: justin
   kind: merge
-  link: https://magenta.cryptograss.live/ramp/arthel/re/elsewhere/
+  link: https://magenta.pickipedia.xyz/ramp/arthel/re/elsewhere/
 - task: "Redeploy hunter: magenta:re/merged-one changes the poller"
   who: justin
   kind: deploy
-  link: https://magenta.cryptograss.live/ramp/
+  link: https://magenta.pickipedia.xyz/ramp/
 </todo>"""
 
 
@@ -118,8 +118,8 @@ class TodoTicksByBranchTest(GithouseRefsTest):
 
     def test_both_are_ticked_on_the_wiki_too(self):
         self.items()
-        self.assertEqual(sorted(self.ticks), ['https://magenta.cryptograss.live/ramp/magenta/re/closed-one/',
-                                              'https://magenta.cryptograss.live/ramp/magenta/re/merged-one/'])
+        self.assertEqual(sorted(self.ticks), ['https://magenta.pickipedia.xyz/ramp/magenta/re/closed-one/',
+                                              'https://magenta.pickipedia.xyz/ramp/magenta/re/merged-one/'])
 
     def test_a_githouse_merge_announced_drops_the_kept_lists(self):
         from conversations.services import merge_orders

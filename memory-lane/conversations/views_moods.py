@@ -29,7 +29,7 @@ from .services import emergent_commands, merge_orders, mood_auth
 from .services.mood_view import agent_names, bundle_marks, turn_tools, turn_wakes  # which tools and instructions a turn had
 from .services.tiding_links import said_html  # a comment on a work's page, as the Mood shows it
 from .services.mood_view import (
-    from_wiki_tier,
+    TurnLookups, wakes_nobody,
     MACHINERY_SENDERS, how_payload, activity, activities, background_tasks, is_summary, is_wrapper, known_names, mentions_in, addressed_in, mood_payload,
     prose, render_html, step_detail, step_images, step_payload, timeline, turn_payload, turns, wiki_title,
 )
@@ -76,6 +76,8 @@ def moods_page(request, slug=None, section='', card=None):
         'voice_enabled': bool(getattr(settings, 'ELEVENLABS_API_KEY', '')),
         # 'key' or 'wiki' (services/wiki_auth.py): a wiki sign-in chats and mentions people only.
         'viewer_tier': device.tier if device else '',
+        # A wiki sign-in with waking lent to them (services/wake_loans.py): their @emergent wakes.
+        'viewer_lent': bool(device and device.tier == 'wiki' and _lent_now(device.entity_id)),
         'wiki_signin': wiki_auth.enabled(),
         # "→ PickiPedia" on a picture sent here, if uploading as its sharer is set up (services/wiki_upload.py).
         'wiki_upload': wiki_upload.enabled(),
@@ -282,6 +284,14 @@ def api_tokens(request):
     return JsonResponse({'blue_railroad': tokens.blue_railroads()})
 
 
+def api_avatars(request):
+    """Each person's picture, for the faces beside their words: {"pictures": {name: url}} (services/avatars.py).
+    Its own request, as tokens are, so a slow wiki never holds up the page; no picture, and the page draws initials."""
+    from .services import avatars
+    people = ThinkingEntity.objects.filter(is_biological_human=True).values_list('name', flat=True)
+    return JsonResponse({'pictures': avatars.pictures(set(people))})
+
+
 def _watchers(request, mood):
     from .services import watchers
     device = mood_auth.device_for(request)
@@ -373,13 +383,14 @@ def api_mood_turns(request, slug):
         limit = max(1, min(int(request.GET['limit']), PAGE))
 
     names = clock('names', known_names)
+    lookups = TurnLookups()
     turns_out, step_msgs, quiet_out, thoughts_out, compactions_out, events_out = [], [], [], [], [], []
     agents_said = []  # agents' messages: which tools each turn had (👀 or 🔨 by its name)
     for kind, msg, text in timeline(mood, after=after, before=before, limit=limit, start=start):
         if kind in ('turn', 'thought', 'quiet', 'step'):
             agents_said.append(msg)
         if kind == 'turn':
-            turns_out.append(turn_payload(msg, text, names))
+            turns_out.append(turn_payload(msg, text, names, lookups))
         elif kind == 'thought':
             thoughts_out.append({**how_payload(msg), 'id': str(msg.id), 'sender': msg.sender_id,
                                  'created_at': msg.created_at.isoformat(), 'text': text})
@@ -405,6 +416,9 @@ def api_mood_turns(request, slug):
                                **({'html': render_html(text.get('context') or '')} if text.get('type') == 'handoff' else {}),
                                # A task's prompt, filled in, as it was sent (services/tasks.py).
                                **({'html': render_html(text.get('text') or '')} if text.get('type') == 'task' else {}),
+                               # An alarm's line, in words, with its links (services/alarms.py).
+                               **({'html': render_html(text['words'])}
+                                  if text.get('type') == 'alarm' and text.get('words') else {}),
                                # A comment on a work's page, whole (services/tiding_links._notice; Justin, 9 Nov).
                                **({'html': said_html(text['text'])}
                                   if text.get('type') == 'tiding-comment' and text.get('text') else {})})
@@ -452,7 +466,7 @@ def api_mood_turns(request, slug):
         for c in retract.changes_since(mood, since):
             msg = Message.objects.filter(id=c['id']).select_related('sender').first()
             text = prose(msg.content) if msg else ''
-            changes.append({**c, 'turn': retract.mark(turn_payload(msg, text, names), retract.change_of(msg))
+            changes.append({**c, 'turn': retract.mark(turn_payload(msg, text, names, lookups), retract.change_of(msg))
                             if msg and text else None})
     clock.lap('changes')
     from .services import announce, pins, polls, reactions
@@ -472,6 +486,8 @@ def api_mood_turns(request, slug):
         'now': timezone.now().isoformat(),
         # Changes when a to-do list may have (a merge GitHub told of, a wiki edit): ask for it again.
         'todo_stamp': clock('todo', todo_stamp),
+        # Whether its to-do list has moved on from its summary: the runner says so in a wake (services/todo.py).
+        'todo_brief': clock('todo brief', todo_brief, mood.slug),
         # Prose only: the poller reads an agent turn here as an answer, so a
         # tool call must never appear in this list.
         'turns': turns_out,
@@ -510,6 +526,11 @@ def api_mood_turns(request, slug):
 
 
 PAGE = 400
+
+
+def todo_brief(slug):
+    from .services import todo
+    return todo.brief_behind(slug)
 
 
 def todo_stamp():
@@ -651,7 +672,12 @@ def media_file(request, sha256, ext):
         response['Accept-Ranges'] = 'bytes'
     response['Cache-Control'] = 'public, max-age=31536000, immutable'
     response['X-Content-Type-Options'] = 'nosniff'
-    response['Content-Security-Policy'] = "default-src 'none'; sandbox"
+    if item.mime == 'application/pdf':
+        # No sandbox here: Chrome won't open a PDF in one. Its type is fixed and never sniffed, and a
+        # browser's PDF viewer runs apart from the page's origin.
+        response['Content-Disposition'] = f'inline; filename="{sha256[:12]}.pdf"'
+    else:
+        response['Content-Security-Policy'] = "default-src 'none'; sandbox"
     if item.mime == 'image/heic':  # an original kept whole: most browsers can't show it, so it's a download
         response['Content-Disposition'] = f'attachment; filename="{sha256[:12]}.heic"'
     return response
@@ -1171,7 +1197,7 @@ def api_recent(request):
     instead, oldest first -- for reading a stretch through from its start,
     a page at a time (moods.html, reading aloud from a message on).
     ?progress=1: an agent's words mid-turn too, as they're said -- read aloud as they come, not all at
-    once when its turn ends (Justin, 22 Oct) -- never its thinking or its tool calls.
+    once when its turn ends (Justin, 22 Oct) -- never its thinking or its tool calls. Each says "working": true.
     """
     from datetime import timedelta
     from django.utils import timezone
@@ -1206,10 +1232,15 @@ def api_recent(request):
         text = prose(msg.content)
         if not text or is_wrapper(text) or is_summary(msg) or quiet_reason(text) is not None:
             continue
-        if msg.sender_id in agents and msg.stop_reason != 'end_turn' and not progress:
+        working = msg.sender_id in agents and msg.stop_reason != 'end_turn'
+        if working and not progress:
             continue
+        # working: a line an emergent wrote while its turn went on, not its answer. Reading aloud passes these over
+        # outside the listener's own Mood: thirteen working lines from #ops were read to Justin, each its own chime
+        # (#ramp, 12 Dec 2026, 01:45Z: "I don't know what mood that was in").
         events.append({'kind': 'answered' if msg.sender_id in agents else 'said', 'at': msg.created_at.isoformat(),
-                       'mood': msg.mood_slug, 'who': msg.sender_id, 'id': str(msg.id), 'text': text[:140]})
+                       'mood': msg.mood_slug, 'who': msg.sender_id, 'id': str(msg.id), 'text': text[:140],
+                       **({'working': True} if working else {})})
         if len(events) >= limit:
             break
 
@@ -1240,6 +1271,15 @@ def api_recent(request):
                        'id': f"deploy-{c.get('server')}-{c.get('state')}-{row['timestamp']}", 'row': str(row['id']),
                        'state': c.get('state', ''),
                        'text': f"{c.get('server')} {verb}" + (f" · {c['commit'][:8]}" if c.get('commit') else '')})
+
+    # A merge githouse carried out, once (announced_at: merge_orders.announce_merged), as a redeploy is: news to
+    # whoever is reading aloud (Justin, #ramp, 12 Dec 2026, 02:19Z). One per press: a combined branch that brings in
+    # a dozen others is one order, and the branches githouse closes with it are none.
+    from .models import MergeOrder
+    for row in MergeOrder.objects.filter(announced_at__gt=since).order_by(order.replace('created_at', 'announced_at'))[:limit]:
+        events.append({'kind': 'deploy', 'state': 'merged', 'merge': str(row.id), 'id': f'merge-{row.id}',
+                       'at': row.announced_at.isoformat(), 'mood': None, 'who': row.pressed or row.by,
+                       'text': f"{row.repo}:{row.branch} {'closed' if merge_orders.is_close(row) else 'merged'}"})
 
     for mood in Mood.objects.filter(created_at__gt=since).order_by(order)[:limit]:
         events.append({'kind': 'opened', 'at': mood.created_at.isoformat(), 'mood': mood.slug, 'who': '',
@@ -1345,7 +1385,9 @@ def notices_for(name, since, limit=NOTICES_MAX, everything=False):
         kept = [n for n in found if n['kind'] == 'mention'] + mentions
         rest = [n for n in found if n['kind'] != 'mention']
         found = kept + rest[:max(0, limit - len(kept))]
-    found += talk_page_notices(name, since) + helper_cut_notices(name, since)
+    from .services import alarms, deploy_watches
+    found += (talk_page_notices(name, since) + helper_cut_notices(name, since) + deploy_watches.notices(name, since)
+              + alarms.notices(name, since))
     found.sort(key=lambda n: n['turn']['created_at'], reverse=True)
     return found if len(found) <= limit else _mentions_first(found, limit)
 
@@ -1366,7 +1408,7 @@ def helper_cut_notices(name, since):
 
 def _mentions_first(found, limit):
     """At most `limit`, newest first, keeping every mention and talk-page note there's room for."""
-    told = [n for n in found if n['kind'] in ('mention', 'talk')][:limit]
+    told = [n for n in found if n['kind'] in ('mention', 'talk', 'deployed')][:limit]
     keep = {id(n) for n in told}
     keep |= {id(n) for n in [n for n in found if id(n) not in keep][:limit - len(told)]}
     return [n for n in found if id(n) in keep]
@@ -1438,7 +1480,7 @@ def api_wiki_tiding(request):
     from django.conf import settings
     from .services import interface_words, tiding_links
     found = tiding_links.on_wiki(request.GET.get('title', '')[:300])
-    base = getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.cryptograss.live').rstrip('/')
+    base = getattr(settings, 'MAGENTA_PUBLIC_URL', 'https://magenta.pickipedia.xyz').rstrip('/')
     said = {'tiding': f'{base}/tidings/{found}/', 'id': found,
             'words': interface_words.words()['wiki-tiding-banner']} if found else {'tiding': None}
     most = request.GET.get('recent', '')
@@ -1568,7 +1610,8 @@ def api_mentions(request, name):
         limit = 50
 
     from django.db.models import Q
-    from .services import handoff, tasks, tiding_links
+    from .services import handoff, tasks, tiding_links, voice_trouble
+    from .services.voice import SOURCE as voice_source
 
     names = known_names()
     is_agent = not ThinkingEntity.objects.get(name=name).is_biological_human
@@ -1579,12 +1622,19 @@ def api_mentions(request, name):
         # a task started for it (services/tasks.py).
         .filter(~Q(sender_id__in=MACHINERY_SENDERS) | Q(source_file__in=(handoff.SOURCE, tasks.SOURCE))
                 # So is a comment on Tidings that asks an agent by name: its line in the link's Mood wakes it.
-                | Q(source_file=tiding_links.COMMENT_SOURCE))
+                | Q(source_file=tiding_links.COMMENT_SOURCE)
+                # And a failure voice mode told the server of: it wakes magent where it happened (voice_trouble).
+                | Q(source_file=voice_source, content__type='trouble'))
         .select_related('sender')
         .order_by('-created_at')
     )
     if since:
         messages = messages.filter(created_at__gt=since)
+
+    # Pinned in voice mode (services/wake_pins.py): every voice memo its presser posts in that Mood, as a mention.
+    from .services import wake_pins
+    pins = wake_pins.Pins(name, since) if is_agent else None
+    people = set(ThinkingEntity.objects.filter(is_biological_human=True).values_list('name', flat=True)) if pins else set()
 
     found = []
     for msg in messages.iterator():
@@ -1602,6 +1652,13 @@ def api_mentions(request, name):
                 if len(found) >= limit:
                     break
             continue
+        if msg.source_file == voice_source:
+            turn = voice_trouble.mention(msg, name) if is_agent else None
+            if turn:
+                found.append({'mood': msg.mood_slug, 'turn': turn})
+                if len(found) >= limit:
+                    break
+            continue
         if msg.source_file == tiding_links.COMMENT_SOURCE:
             turn = tiding_links.mention_of(msg, name) if is_agent else None
             if turn:
@@ -1611,22 +1668,34 @@ def api_mentions(request, name):
             continue
         if msg.sender_id not in names:
             continue
-        if is_agent and from_wiki_tier(msg):
-            continue  # signed in with PickiPedia: an @agent is just text, it wakes nobody
+        if is_agent and wakes_nobody(msg):
+            continue  # signed in with PickiPedia, nothing lent: an @agent is just text, it wakes nobody
         text = prose(msg.content)
         if not text or is_wrapper(text) or is_summary(msg):
             continue
-        if name in addressed_in(text, names, by=msg.sender_id):
-            turn = turn_payload(msg, text, names)
-            if not turn['is_human']:
-                # Whether the agent that wrote it was itself woken with full
-                # tools: if so, it may wake this one with them (mood_poller.trusted).
-                turn['full_tools'] = wake_tools(msg)
-            found.append({'mood': msg.mood_slug, 'turn': turn})
-            if len(found) >= limit:
-                break
+        summoned = False
+        if name not in addressed_in(text, names, by=msg.sender_id):
+            summoned = bool(pins) and msg.sender_id in people and wake_pins.spoken(text) \
+                and pins.at(msg.sender_id, msg.mood_slug, msg.created_at)
+            if not summoned:
+                continue
+        turn = turn_payload(msg, text, names)
+        if summoned:
+            turn['summoned'] = True  # no @ said: its pill is pressed (the wake says so)
+        if not turn['is_human']:
+            # Whether the agent that wrote it was itself woken with full
+            # tools: if so, it may wake this one with them (mood_poller.trusted).
+            turn['full_tools'] = wake_tools(msg)
+        found.append({'mood': msg.mood_slug, 'turn': turn})
+        if len(found) >= limit:
+            break
 
     return JsonResponse({'name': name, 'mentions': found})
+
+
+def _lent_now(person):
+    from .services import wake_loans
+    return wake_loans.lent(person) is not None
 
 
 def wake_tools(message):
@@ -1641,33 +1710,24 @@ def wake_tools(message):
     return MoodSession.objects.filter(session_id=message.session_id, full_tools=True).exists()
 
 
-# An agent waking itself in another Mood by handoff (`wake: yes`): soft loop
-# protection. Past this many in an hour, its handoffs to itself still arrive,
-# to ride along in its next wake there, but wake nothing.
-SELF_WAKES_PER_HOUR = 6
-
-
 def handoff_mention(msg, name, names):
     """A handoff brought into this Mood for `name`, as the mention that wakes
     it here, or None. Its writer is the sender, and it carries full tools only
     if the writer's own wake had them. One for another agent always wakes it;
-    one the writer sent itself only with `wake: yes`, and only the first
-    SELF_WAKES_PER_HOUR in any hour."""
-    from datetime import timedelta
-    from .services import handoff
+    one the writer sent itself only with `wake: yes`, and then every time.
 
+    No count of them here (Justin, #ramp, 11 Dec 2026: "Handoffs can happen as often as they need to").
+    Six an hour was the rule until then, and past it a handoff arrived and woke nobody, with nothing said:
+    that day magent sent itself thirteen from #ramp, one for each thing Justin asked by voice, and told him
+    for 45 minutes that work was under way which no turn had been woken for. What stops a loop is the
+    runner's own limit on wakes by emergents in one Mood in an hour (mood_poller.agent_wake_allowed), which
+    holds a wake where the Mood shows it and gives it when the hour ends."""
     c = msg.content if isinstance(msg.content, dict) else {}
     by = c.get('by')
     if c.get('type') != 'handoff' or c.get('for') != name or c.get('pulled') or by not in names:
         return None
-    if by == name:
-        if not c.get('wake'):
-            return None
-        earlier = Message.objects.filter(
-            source_file=handoff.SOURCE, content__type='handoff', content__by=name, content__for=name,
-            content__wake=True, created_at__gt=msg.created_at - timedelta(hours=1), created_at__lt=msg.created_at)
-        if earlier.count() >= SELF_WAKES_PER_HOUR:
-            return None
+    if by == name and not c.get('wake'):
+        return None
     origin = Message.objects.filter(id=c.get('message')).first()
     whose = 'you' if by == name else by
     text = (f"@{name}: {whose} handed this over from #{c.get('from_mood', '')}: {c.get('about', '')}\n\n"
@@ -1704,7 +1764,7 @@ def app_manifest(request):
         'share_target': {
             'action': SHARE_ACTION, 'method': 'POST', 'enctype': 'multipart/form-data',
             'params': {'title': 'title', 'text': 'text', 'url': 'url',
-                       'files': [{'name': 'files', 'accept': ['image/*', 'video/*', 'audio/*']}]},
+                       'files': [{'name': 'files', 'accept': ['image/*', 'video/*', 'audio/*', 'application/pdf']}]},
         },
     }, content_type='application/manifest+json')
 
@@ -1748,6 +1808,17 @@ def app_icon(request, size, kind='icon'):
         raise Http404(f'no {kind} that size')
     response = HttpResponse(body, content_type='image/png')
     response['Cache-Control'] = 'public, max-age=86400'
+    return response
+
+
+@require_safe
+def poster_font(request):
+    """The type a short post is drawn in on Tidings (_bands.html): Caprasimo, under the SIL Open Font License."""
+    from pathlib import Path
+    from django.http import HttpResponse
+    font = Path(__file__).parent / 'assets' / 'fonts' / 'caprasimo.woff2'
+    response = HttpResponse(font.read_bytes(), content_type='font/woff2')
+    response['Cache-Control'] = 'public, max-age=31536000, immutable'
     return response
 
 

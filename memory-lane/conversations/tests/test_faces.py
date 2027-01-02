@@ -149,12 +149,12 @@ class FacesTest(TestCase):
         mood = Mood.objects.create(slug='general', title='general')
         message = Message.objects.create(id=uuid.uuid4(), sender=self.justin, mood=mood, timestamp=1,
                                          content=f'![image]({self.picture.url})', source_file='mood-web')
-        from conversations.tests.test_wiki_upload import BACK, CONSUMER, FakePickiPedia
+        from conversations.tests.test_wiki_upload import CONSUMER, FakePickiPedia
         wiki = FakePickiPedia()
+        device, _ = mood_auth.enrol_device(self.justin, 'phone')
         with override_settings(**CONSUMER), \
                 mock.patch('conversations.services.wiki_auth.names', return_value={'justin': 'JMyles'}):
-            started = wiki_upload.begin(self.picture, 'IBMA', '', 'cc-by-sa-4.0', 'justin', mood, message.id, BACK, http=wiki)
-            wiki_upload.finish(started['state'], 'code-1', 'justin', BACK, http=wiki)
+            wiki_upload.send(self.picture, 'IBMA', '', 'cc-by-sa-4.0', device, mood, message.id, http=wiki)
         self.assertIn('{{Depicts|Cory Walker|Justin Myles Holmes}}', wiki.uploads[0]['data']['text'])
 
     def test_nobody_named_no_depicts(self):

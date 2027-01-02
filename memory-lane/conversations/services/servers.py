@@ -17,13 +17,13 @@ import uuid
 from django.core.cache import cache
 
 SERVERS = [
-    {'name': 'hunter', 'check': ('tcp', 'hunter.cryptograss.live', 443), 'moods': '*',
+    {'name': 'hunter', 'check': ('tcp', 'hunter.pickipedia.xyz', 443), 'moods': '*',
      'about': 'the containers: people, Moods, the runners', 'page': 'Cryptograss:Hunter'},
     {'name': 'maybelle', 'check': ('self',), 'moods': '*',
      'about': 'the record (memory-lane), the memory server, the wiki builds', 'page': 'Cryptograss:Maybelle'},
     # Every server's redeploys are told in every Mood (Justin, 2026-10-05): a
     # list of slugs here would tell only those Moods, by any name they've had.
-    {'name': 'delivery-kid', 'check': ('http', 'https://delivery-kid.cryptograss.live/health'),
+    {'name': 'delivery-kid', 'check': ('http', 'https://delivery-kid.pickipedia.xyz/health'),
      'moods': '*', 'about': 'pinning and delivery', 'page': 'Cryptograss:Delivery-kid'},
     {'name': 'pickipedia', 'check': ('http', 'https://pickipedia.xyz/api.php?action=query&meta=siteinfo&format=json'),
      'moods': '*', 'about': 'the wiki', 'page': ''},  # it is the wiki: its front page
@@ -240,7 +240,12 @@ def record_deploy(name, state, commit='', by='', note='', commits=None):
     cache.delete(f'server-check:{name}')  # look again: it may be back, or gone
     cache.delete_many([_deploy_key(name), f'server-finished:{name}'])
     if state == 'finished':
-        from . import ramp, todo
+        from . import deploy_needs, ramp, todo
         ramp.changed()  # the ramp's "live on" column, now: not at the next rebuild
         todo.forget_all()  # and a to-do item waiting on this deploy ticks at its next look (todo_types)
+        # The standing list: every need this deploy carried is cleared, by it, now (Justin, #ramp, 10 Dec).
+        deploy_needs.clear_for_deploy(name)
+        # And whoever asked to be told when their work went out, told now (services/deploy_watches.py).
+        from . import deploy_watches
+        deploy_watches.settle_quietly()
     return len(moods)

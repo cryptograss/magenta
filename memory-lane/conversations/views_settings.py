@@ -6,13 +6,14 @@ so the page also shows who changed what, when, and why.
 """
 
 import json
+from datetime import date as Date
 import re
 
 from django.http import JsonResponse
 from django.conf import settings
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_GET, require_http_methods, require_safe
+from django.views.decorators.http import require_GET, require_http_methods, require_POST, require_safe
 
 from .models import Mood, Setting, ThinkingEntity
 from .services import mood_auth
@@ -67,7 +68,7 @@ def makers_offered():
 
 RECENT_BUNDLES = 8  # the newest bundles made, shown atop the instructions bundles section
 
-SECTIONS = ('tidings', 'polls', 'prompts', 'status', 'todo', 'deploys', 'ramp', 'tasks', 'journals', 'verify',
+SECTIONS = ('tidings', 'polls', 'prompts', 'status', 'todo', 'deploys', 'ramp', 'alarms', 'tasks', 'journals', 'verify',
             'hooks', 'traffic', 'settings')
 
 
@@ -141,7 +142,10 @@ def deploys_page(request):
     Justin, #ramp, 25 Nov: "deploys separated, and at-most one for each box? Show which PRs are already merged
     and awaiting deploy?\""""
     from .services import deploys
-    return render(request, 'conversations/mood_deploys.html', {'queue': deploys.queue(), 'embed': True})
+    device = mood_auth.device_for(request)
+    can_change = bool(device) and device.entity.is_biological_human   # the standing list is a person's to edit
+    return render(request, 'conversations/mood_deploys.html', {'queue': deploys.queue(), 'embed': True,
+                                                               'can_change': can_change})
 
 
 @require_GET
@@ -149,6 +153,48 @@ def api_deploy_queue(request):
     """The deploy queue: {"boxes", "owed", "ready", "asks"} (services/deploys.py)."""
     from .services import deploys
     return JsonResponse(deploys.queue())
+
+
+@require_http_methods(['GET', 'POST'])
+def api_deploy_needs(request):
+    """The standing list (services/deploy_needs.py; Justin, #ramp, 10 Dec: "a standing dict, where the keys are
+    server and the values are tuples of branch names or other reasons"). GET: {"standing": {server: [need]},
+    "cleared": {server: [need]}}. POST {"server", "reason"} adds a need in words (a branch named in it, as
+    repo:branch, becomes a need for that branch), or {"clear": id} clears one by hand: a signed-in person's."""
+    from .services import deploy_needs, deploys, servers as srv
+    if request.method == 'GET':
+        return JsonResponse({'standing': deploy_needs.standing(),
+                             'cleared': {name: deploy_needs.cleared(name) for name in srv.NAMES}})
+    from .views_admin import locked_response
+    if locked_response():
+        return locked_response()
+    device = mood_auth.device_for(request)
+    if device is None:
+        return JsonResponse({'error': 'sign in to change the standing list'}, status=401)
+    if not device.entity.is_biological_human:
+        return JsonResponse({'error': 'an emergent asks with <deploy to="…"/> in a Mood'}, status=403)
+    try:
+        body = json.loads(request.body)
+    except ValueError:
+        return JsonResponse({'error': 'expected JSON'}, status=400)
+    person = device.entity_id
+    if body.get('clear') is not None:
+        try:
+            need = deploy_needs.clear_by_hand(int(body['clear']), person)
+        except (TypeError, ValueError):
+            need = None
+        if need is None:
+            return JsonResponse({'error': 'no standing need by that id'}, status=404)
+        deploys.forget()
+        return JsonResponse({'cleared': need.id, 'by': need.cleared_by})
+    server, reason = str(body.get('server') or ''), str(body.get('reason') or '').strip()
+    if server not in srv.NAMES or not reason:
+        return JsonResponse({'error': f'expected {{"server": one of {", ".join(srv.NAMES)}, "reason"}}'},
+                            status=400)
+    made = deploy_needs.from_words(reason, who=person, source='person', key=f'person:{person}:{reason[:120]}',
+                                   servers=[server])
+    deploys.forget()
+    return JsonResponse({'made': [n.id for n in made]}, status=201)
 
 
 @require_GET
@@ -206,8 +252,49 @@ def api_tour(request):
 def journals_page(request):
     """The emergents' journals (services/journals.py), newest entries first. Justin, 8 Nov: "add journals to the
     chevron menu"."""
-    from .services import journals
-    return render(request, 'conversations/mood_journals.html', {'board': journals.board(), 'embed': True})
+    from .services import chain_head, journals
+    board = journals.board()
+    # Each entry's block with commas, and how long ago it was (Justin, #ramp, 21 Dec 2026).
+    height = chain_head.height_at()
+    entries = [{**e, 'shown': f"{e['block']:,}", **({'ago': f"{height - e['block']:,}"} if height else {})}
+               for e in board.get('entries') or []]
+    return render(request, 'conversations/mood_journals.html', {'board': {**board, 'entries': entries}, 'embed': True})
+
+
+@section('alarms')
+def alarms_page(request):
+    """The checks that went red (services/alarms.py): each with its build, where the check is written, what woke
+    whom, and what was found. Justin, #ramp, 20 Dec 2026: "Somewhere urgent, but with very clear context and links
+    to docs reminding us what caused the wake"."""
+    from .services import alarms
+    return render(request, 'conversations/mood_alarms.html', {'board': alarms.board(), 'embed': True})
+
+
+@require_POST
+def api_alarm_known(request):
+    """A person says a red check is expected for now (services/alarms.py: known). Body: {"id": the episode's,
+    "until": "YYYY-MM-DD", "note": "..."}; until "" takes it back."""
+    from datetime import date, datetime, timedelta, timezone
+    from .services import alarms
+    device, refused = mood_auth.key_device(request, 'mark an alarm known')
+    if refused:
+        return refused
+    if not device.entity.is_biological_human:
+        return JsonResponse({'error': 'what is known is for a person to say'}, status=403)
+    now = datetime.now(timezone.utc)
+    try:
+        body = json.loads(request.body)
+        episode, until = str(body['id']), str(body.get('until') or '')
+        # To the end of that day, UTC.
+        ends = datetime.combine(date.fromisoformat(until), datetime.max.time(), timezone.utc) if until else now
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return JsonResponse({'error': 'expected {"id": ..., "until": "YYYY-MM-DD", "note": ...}'}, status=400)
+    if until and not now < ends <= now + timedelta(days=alarms.KNOWN_DAYS + 1):
+        return JsonResponse({'error': f'until: today, or a day in the next {alarms.KNOWN_DAYS}'}, status=400)
+    row = alarms.mark_known(episode, ends, device.entity_id, str(body.get('note') or '').strip())
+    if row is None:
+        return JsonResponse({'error': 'that check is not red'}, status=404)
+    return JsonResponse({'id': episode, 'until': ends.isoformat() if until else ''}, status=201)
 
 
 @section('tasks')
@@ -224,7 +311,7 @@ def ramp_page(request):
     githouse branch across our repositories, the last few merged, the names used, githouse's log.
     Justin, 7 Nov: "Does githouse have a UI that I can see?" -- "build the ramp view"."""
     from django.core.cache import cache
-    from .services import merge_orders, mood_auth, ramp, thumbs, work_pages as work
+    from .services import deploy_watches, merge_orders, mood_auth, ramp, thumbs, work_pages as work
     # Serve the last board at once and rebuild behind the scenes when it only aged past BOARD_FOR (11.1 s on
     # maybelle, 15 Nov); build fresh only on first boot or right after ramp.changed() marked a merge ('built': 0).
     board = ramp.board(stale_ok=bool((cache.get(ramp.KEY) or {}).get('built')))
@@ -234,6 +321,7 @@ def ramp_page(request):
     can_merge = bool(device) and device.tier == 'key' and merge_orders.can_press(device.entity_id)
     open_ = ramp.with_people(work.with_pages(thumbs.with_thumbs(ramp.with_tests(ramp.ordered(board['open'], ''), fast=True))))
     ramp.with_blocks(open_)
+    deploy_watches.with_waiting(open_)  # 🔔 who waits to be told it's deployed
     return render(request, 'conversations/mood_pulls.html',
                   {'board': board, 'open': open_,
                    # Who's on each, for the buttons that show or hide them (Justin, 9 Nov, #ramp).
@@ -351,12 +439,13 @@ def tidings_page(request):
 def _work_context(tiding_id, device):
     """{'work', 'can_merge', 'can_thumb', 'me'} for a piece of work's page; {} for any other tiding."""
     from .models import WorkTiding
-    from .services import merge_orders, ramp, thumbs, tiding_links, work_pages as work
+    from .services import deploy_watches, merge_orders, ramp, thumbs, tiding_links, work_pages as work
     page = WorkTiding.objects.filter(tiding_id=tiding_id).first()
     if page is None:
         return {}
     panel = work.panel(page)
     if panel['item']:
+        deploy_watches.with_waiting([panel['item']])
         thumbs.with_thumbs([panel['item']])  # its 👍s; its open merge asks came with it (ramp.asks)
     panel['tests'] = ramp.test_runs_fast().get((panel['repo'], panel['head'])) if panel['head'] else None
     panel['description_html'] = tiding_links.said_html(panel['description']) if panel['description'] else ''
@@ -529,6 +618,28 @@ def api_usage(request):
 
 
 @require_GET
+def api_day(request, day):
+    """A day on magenta in numbers (services/day_report.py): who spoke and how much, voice memos, wakes and who
+    prompted them, tokens by model, each Mood's messages and most active. `day` is YYYY-MM-DD in America/New_York,
+    or "yesterday". With "charts" and "wikitext": the numbers as the day page's charts and tables. A finished day is kept an hour."""
+    from django.core.cache import cache
+    from .services import day_report
+    try:
+        when = day_report.yesterday() if day == 'yesterday' else Date.fromisoformat(day)
+    except ValueError:
+        return JsonResponse({'error': 'a day as YYYY-MM-DD, or yesterday'}, status=400)
+    key = f'day-report:{when.isoformat()}'
+    found = cache.get(key)
+    if found is None:
+        found = day_report.numbers(when)
+        found['wikitext'] = day_report.wikitext(found)
+        found['charts'] = day_report.charts(found)
+        if when <= day_report.yesterday():
+            cache.set(key, found, 3600)
+    return JsonResponse(found)
+
+
+@require_GET
 def api_usage_kinds(request):
     """Spend by kind of turn (services/spend_kinds.py): ?hours= (24 unless 1 to 168), ?mood= a slug or nothing."""
     from .services import spend_kinds
@@ -564,7 +675,20 @@ def api_tidings_badges(request):
     except ValueError:
         return JsonResponse({'error': 'expected ?since= as an ISO time'}, status=400)
     device = mood_auth.device_for(request)
-    return JsonResponse(tiding_links.badges(since, viewer=device.entity_id if device else None))
+    got = tiding_links.badges(since, viewer=device.entity_id if device else None)
+    # And the tasks' answers since ?tasks_since= (epoch seconds): the ▾ menu's badge, for what the stream no longer
+    # shows (services/task_answers.py; Justin, #ramp, 20 Dec 2026: "badges and counts to remind us to look").
+    try:
+        tasks_since = float(request.GET.get('tasks_since') or 0)
+    except ValueError:
+        tasks_since = 0
+    if tasks_since:
+        from .services.task_answers import latest
+        got = {**got, 'tasks': sum(1 for t in latest()['times'] if t > tasks_since)}
+        # And the checks red now: the bar's red badge, until each is green (services/alarms.py).
+        from .services.alarms import red_count
+        got['alarms'] = red_count()
+    return JsonResponse(got)
 
 
 @require_http_methods(['GET', 'POST'])

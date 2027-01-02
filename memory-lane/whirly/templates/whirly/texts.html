@@ -1,0 +1,35 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Texts{% endblock %}
+{% block style %}
+  .err { color: var(--err); font-weight: 600; }
+  details.write { margin: 12px 0 18px; max-width: 560px; }
+  details.write summary { cursor: pointer; font-weight: 600; }
+  .talk { display: flex; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 14px; }
+  .talk:last-child { border-bottom: 0; }
+  .talk:hover { text-decoration: none; background: var(--accent-soft); }
+  .talk .what { flex: 1; min-width: 0; }
+  .talk .gist { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .talk .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .talk.new .who { font-weight: 700; }
+{% endblock %}
+{% block main %}
+<h1>Texts</h1>
+{% if on %}<p class="private">To and from Whirly's own number, {{ ours }}. Your own texts aren't here.
+  {% if state.error %}<span class="err">The last look for missed texts failed: {{ state.error }}</span>{% endif %}</p>
+{% else %}<p class="private">Texts are off: Whirly has no phone number yet (three Telnyx settings, from the vault on maybelle's deploy).</p>{% endif %}
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
+<details class="write"{% if open %} open{% endif %}><summary>Text someone</summary>
+  <form class="box" method="post">{% csrf_token %}
+    <label for="t-to">To</label><input type="text" id="t-to" name="to" list="contact-phones" value="{{ form.to }}" inputmode="tel" autocomplete="off" required placeholder="(615) 555-0100">
+    <datalist id="contact-phones">{% for c in contacts %}<option value="{{ c.phone }}">{{ c.name }}</option>{% endfor %}</datalist>
+    {% include "whirly/_text_box.html" with words=form.text %}
+    <p class="muted" style="font-size:12px; margin:8px 0 0">Only someone who gave us their number for this. Say who it is, and leave the STOP line in the first one.</p>
+  </form>
+</details>
+{% if talks %}<div class="box" style="padding:2px 10px">
+  {% for t in talks %}<a class="talk{% if t.new %} new{% endif %}" href="{% url 'whirly:text_thread' t.theirs %}">
+    <span class="what"><span class="who">{% if t.contact %}{{ t.contact.name }}{% else %}{{ t.number }}{% endif %}</span>{% if t.new %} <span class="pill confirmed">{{ t.new }} new</span>{% endif %}{% if t.show %} <span class="muted">· {{ t.show.place }}</span>{% endif %}
+      <div class="gist">{% if t.direction == 'out' %}us: {% endif %}{{ t.text|default:"(a picture)"|truncatechars:140 }}</div></span>
+    <span class="when">{{ t.at|date:"j M, H:i" }}</span></a>{% endfor %}
+</div>{% else %}<p class="muted">Nothing yet.</p>{% endif %}
+{% endblock %}

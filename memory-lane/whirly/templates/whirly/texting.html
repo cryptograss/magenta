@@ -1,0 +1,38 @@
+{% extends "whirly/_base.html" %}
+{% block fulltitle %}{% if which == 'privacy' %}Texting privacy{% else %}Texting terms{% endif %} · {{ artists }}{% endblock %}
+{% block robots %}{% endblock %}
+{% block header %}
+  <span class="brand">{{ artists }}</span>
+  <nav><a href="{% url 'whirly:texting' %}"{% if which == 'terms' %} aria-current="page"{% endif %}>Texting terms</a>
+    <a href="{% url 'whirly:texting_privacy' %}"{% if which == 'privacy' %} aria-current="page"{% endif %}>Texting privacy</a></nav>
+{% endblock %}
+{% block style %}
+  main { max-width: 680px; padding-top: 28px; font-size: 16px; line-height: 1.6; }
+  h1 { font-size: 24px; } h2 { font-size: 18px; margin-top: 24px; }
+{% endblock %}
+{% block main %}
+{% if which == 'privacy' %}
+<h1>Texting privacy: {{ artists }} booking</h1>
+<p>This is about phone numbers and texts exchanged with {{ artists }}'s booking{% if ours %}, at {{ ours }}{% endif %}.</p>
+<h2>What we keep</h2>
+<p>Your name, your number, and the texts between us, in our own booking records, where only the people who work on our booking can read them.</p>
+<h2>What we do with it</h2>
+<p>We use it to talk with you about shows. We do not sell or share your mobile number, your consent to be texted, or your texts with third parties for marketing or promotion. The phone companies that carry the texts handle them on the way.</p>
+<h2>Having it removed</h2>
+<p>Write to <a href="mailto:booking@justinholmes.com">booking@justinholmes.com</a> and we'll delete it. Reply STOP to any text and we won't text you again.</p>
+{% else %}
+<h1>Texting terms: {{ artists }} booking</h1>
+<p>{{ artists }}'s booking texts{% if ours %}, from {{ ours }},{% endif %} with venues, festivals, promoters and musicians about playing shows: dates, terms, load-in, lodging and the like. A person writes every one.</p>
+<h2>Who gets them</h2>
+<p>People who gave us their number to be reached by text about booking, in person, on the phone or in writing, and people who texted us first. Agreeing to texts is never a condition of anything.</p>
+<h2>What to expect</h2>
+<ul>
+  <li>Message frequency varies with the conversation.</li>
+  <li>Message and data rates may apply.</li>
+  <li>Reply <strong>STOP</strong> to stop them. Reply <strong>START</strong> to start again.</li>
+  <li>Reply <strong>HELP</strong> for help, or write to <a href="mailto:booking@justinholmes.com">booking@justinholmes.com</a>.</li>
+  <li>Carriers aren't liable for delayed or undelivered messages.</li>
+</ul>
+<p>What becomes of your number: <a href="{% url 'whirly:texting_privacy' %}">texting privacy</a>.</p>
+{% endif %}
+{% endblock %}

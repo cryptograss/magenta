@@ -1,0 +1,116 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Shows{% endblock %}
+{% block style %}
+  .cols { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 12px; align-items: start; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 560px) { .cols { grid-template-columns: 1fr; } }
+  .col h2 { margin: 0 0 8px; display: flex; justify-content: space-between; }
+  .col h2 .n { color: var(--muted); font-weight: 400; }
+  .card { display: block; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 10px;
+          margin-bottom: 8px; color: var(--ink); }
+  .card:hover { border-color: var(--accent); text-decoration: none; }
+  .card .where { font-weight: 600; }
+  .card .meta { font-size: 12px; color: var(--muted); }
+  .empty { font-size: 12.5px; color: var(--muted); font-style: italic; }
+  .split { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-top: 18px; }
+  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .scenes { list-style: none; margin: 0; padding: 0; }
+  .scenes li { padding: 3px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+  details.closed { margin-top: 14px; }
+  .tours { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: baseline; margin: 0 0 16px; font-size: 13px; }
+  .tours a.tour { padding: 2px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); }
+  .tours a.tour:hover { border-color: var(--accent); text-decoration: none; }
+  .tours summary { cursor: pointer; color: var(--accent); }
+  .tours details[open] { flex-basis: 100%; }
+  .tours form { max-width: 560px; margin-top: 8px; }
+  .tours textarea { min-height: 8.5em; }
+  .err { color: var(--err); font-weight: 600; }
+{% endblock %}
+{% block main %}
+<h1>Shows</h1>
+<p class="private">Private: the dates here are the band's until a show is confirmed, and deal terms and lodging stay here always.</p>
+
+<div class="tours" id="tours">
+  <strong>Tours</strong>
+  {% for t, n, when in tours %}<a class="tour" href="{% url 'whirly:tour' t.pk %}">🗺️ {{ t.name }} <span class="muted">{{ n }} show{{ n|pluralize }}{% if when %} · {{ when }}{% endif %}</span></a>{% endfor %}
+  <details{% if tour_error %} open{% endif %}><summary>+ A new tour</summary>
+<form class="box" method="post" action="{% url 'whirly:tours' %}">{% csrf_token %}
+  {% if tour_error %}<p class="err" role="alert">{{ tour_error }}</p>{% endif %}
+  <label for="t-name">Its name</label>
+  <input type="text" id="t-name" name="name" required maxlength="200" value="{{ typed.name }}" placeholder="Summer 2027, up the coast">
+  <label for="t-lines">Its first shows, one a line: a place, and when. Loose is fine; no days at all is fine too</label>
+  <textarea id="t-lines" name="lines" placeholder="Asheville, July 5&#10;New York sometime between July 15th and July 27th&#10;Floyd, Virginia, July 8-10&#10;Burlington, VT, early August">{{ typed.lines }}</textarea>
+  <p style="margin-bottom:0"><button type="submit">Put it on the map</button></p>
+</form>
+  </details>
+</div>
+
+<div class="cols">
+{% for status, label, shows in columns %}
+  <section class="col">
+    <h2><span class="pill {{ status }}">{{ label }}</span><span class="n">{{ shows|length }}</span></h2>
+    {% for s in shows %}
+    <a class="card" href="{% url 'whirly:show' s.pk %}">
+      <div class="where">{% if s.venue %}{{ s.venue.name }}{% else %}{{ s.scene.name }}{% endif %}{% if s.show_type %} <span class="muted">· {{ s.get_show_type_display|lower }}</span>{% endif %}{% if s.new_mail %}<span class="new-mail" title="{{ s.new_mail }} new email{{ s.new_mail|pluralize }} from its people">✉ {{ s.new_mail }}</span>{% endif %}</div>
+      <div class="meta">
+        {% if s.venue and s.scene %}{{ s.scene.name }} · {% elif s.venue.where %}{{ s.venue.where }} · {% endif %}
+        {% if s.date %}{{ s.date|date:"D j M Y" }}{% elif s.maybe_dates %}maybe {{ s.maybe_text }}{% elif s.date_note %}{{ s.date_note }}{% else %}no date yet{% endif %}
+        {% if s.contact %}<br>with {{ s.contact.name }}{% endif %}
+        {% if s.tour %}<br>🗺️ {{ s.tour.name }}{% endif %}
+      </div>
+    </a>
+    {% empty %}
+    <p class="empty">none</p>
+    {% endfor %}
+  </section>
+{% endfor %}
+</div>
+
+{% if closed %}
+<details class="closed box">
+  <summary>Played, declined and cancelled ({{ closed|length }})</summary>
+  {% for s in closed %}
+  <div><a href="{% url 'whirly:show' s.pk %}">{% if s.venue %}{{ s.venue.name }}{% else %}{{ s.scene.name }}{% endif %}</a>
+    <span class="pill {{ s.status }}">{{ s.get_status_display }}</span>
+    <span class="muted">{% if s.date %}{{ s.date|date:"j M Y" }}{% endif %}</span></div>
+  {% endfor %}
+</details>
+{% endif %}
+
+<div class="split">
+  <form class="box" method="post" action="{% url 'whirly:show_add' %}">
+    {% csrf_token %}
+    <h2 style="margin-top:0">Add a show</h2>
+    <div class="row">
+      <div><label for="scene">Scene</label><input type="text" id="scene" name="scene" list="scene-names" placeholder="St. Pete"></div>
+      <div><label for="venue">Venue (if we know it)</label><input type="text" id="venue" name="venue" list="venue-pages" placeholder="Dee's Country Cocktail Lounge"></div>
+      <div><label for="contact">With</label>
+        <select id="contact" name="contact"><option value="">nobody yet</option>
+          {% for c in contacts %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}</select></div>
+      <div><label for="status">Where it stands</label>
+        <select id="status" name="status">{% for value, label in statuses %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+      <div><label for="date">Date, if settled</label><input type="date" id="date" name="date"></div>
+    </div>
+    {% include "whirly/_show_kind.html" with p="b-" %}
+    <label for="maybe_dates">or possible dates: a range or several</label><input type="text" id="maybe_dates" name="maybe_dates" placeholder="March 12 to 14, 3/20/2027">
+    <label for="date_note">or a window, in words</label><input type="text" id="date_note" name="date_note" placeholder="a weekend in March">
+    <label for="notes">Notes</label><textarea id="notes" name="notes"></textarea>
+    <p class="muted">A venue's town, website and the like go on its PickiPedia page, not here: a venue named as a page is titled is linked to it.</p>
+    <datalist id="venue-pages">{% for t in wiki_venues %}<option value="{{ t }}">{% endfor %}</datalist>
+    <p><button type="submit">Add it</button></p>
+    <datalist id="scene-names">{% for sc in scenes %}<option value="{{ sc.name }}">{% endfor %}</datalist>
+  </form>
+
+  <section class="box">
+    <h2 style="margin-top:0">Scenes</h2>
+    {% if scenes %}
+    <ul class="scenes">
+      {% for sc in scenes %}<li><span>{{ sc.name }}{% if not sc.wanted %} <span class="muted">(not now)</span>{% endif %}</span>
+        <span class="muted">{{ sc.n_shows }} show{{ sc.n_shows|pluralize }}</span></li>{% endfor %}
+    </ul>
+    {% else %}<p class="empty">None yet: add a show, or import the contact list.</p>{% endif %}
+    <p class="muted" style="font-size:12px">{{ counts.contacts }} contacts, {{ counts.venues }} venues. <a href="{% url 'whirly:import' %}">Import a sheet</a>.</p>
+  </section>
+</div>
+{% endblock %}

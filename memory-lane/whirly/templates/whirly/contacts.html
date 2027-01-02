@@ -1,0 +1,78 @@
+{% extends "whirly/_base.html" %}
+{% block title %}Contacts{% endblock %}
+{% block style %}
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.notes { white-space: pre-wrap; color: var(--muted); font-size: 12px; max-width: 28em; }
+  .table { overflow-x: auto; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; font-size: 12.5px; }
+  .chips a { padding: 1px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+  .chips a[aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .t { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin: 1px 2px 1px 0; }
+  .adds { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; margin: 10px 0 16px; }
+  @media (max-width: 900px) { .adds { grid-template-columns: 1fr; } }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  label.tag { display: inline-flex; gap: 4px; align-items: center; margin: 0; color: var(--ink); font-size: 13px; }
+  .read-note { font-size: 12px; color: var(--muted); }
+  .err { color: var(--err); font-weight: 600; }
+  textarea.paste { min-height: 9em; }
+{% endblock %}
+{% block main %}
+<h1>Contacts <span class="muted" style="font-weight:400">{{ contacts|length }}</span></h1>
+<p class="private">Private: given to us privately. Never on PickiPedia, never in a Mood.</p>
+
+<div class="adds">
+  <div class="box">
+    <h2 style="margin-top:0">Got their card?</h2>
+    {% if can_read %}<form method="post" action="{% url 'whirly:front' %}" enctype="multipart/form-data" style="display:flex; flex-wrap:wrap; gap:8px">{% csrf_token %}{% include "whirly/_scan.html" %}</form>
+    <p class="read-note">You look over what it read, and then save the contact. The photo isn't kept.</p>
+    {% else %}<p class="read-note">Whirly can't scan a card yet: it has no model key.</p>{% endif %}
+    <p style="margin:10px 0 0"><strong>Have something to paste?</strong> A signature, a bio, notes from a call, a venue's website:
+      paste it on <a href="{% url 'whirly:front' %}">Whirly's front page</a>. It reads out the contacts, and the gigs worth wanting, and
+      nothing is saved until you save it.</p>
+  </div>
+  <form class="box" method="post" id="add">{% csrf_token %}<input type="hidden" name="form" value="add">
+    <h2 style="margin-top:0">Add someone</h2>
+    {% if error %}<p class="err">{{ error }}</p>{% endif %}
+    {% include "whirly/_contact_fields.html" with c=read chosen=read.tags p="n-" %}
+    <p style="margin-bottom:0"><button type="submit">Save the contact</button></p>
+  </form>
+</div>
+
+{% include "whirly/_places.html" %}
+
+<div class="chips"><a href="?"{% if not tag %} aria-current="page"{% endif %}>everyone</a>
+  {% for t in tags %}<a href="?tag={{ t.name }}"{% if tag == t.name %} aria-current="page"{% endif %}>{{ t.name }} <span class="muted">{{ t.n }}</span></a>{% endfor %}</div>
+<p><input type="search" id="find" placeholder="Find a name, a station, a venue, a scene, a town…"></p>
+<div class="table box"><table>
+  <thead><tr><th>Name</th><th>Tags</th><th>Email</th><th>Phone</th><th>Instagram</th><th>Works at</th><th>Scenes</th><th>Notes</th></tr></thead>
+  <tbody>
+  {% for c in contacts %}
+    <tr>
+      <td><a href="{% url 'whirly:contact' c.pk %}">{{ c.name }}</a></td>
+      <td>{% for t in c.tags.all %}<span class="t">{{ t.name }}</span>{% endfor %}</td>
+      <td>{% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% endif %}</td>
+      <td>{% if c.phone %}<a href="tel:{{ c.phone }}">{{ c.phone }}</a>{% endif %}</td>
+      <td>{% if c.instagram %}<a href="{{ c.instagram_url }}" rel="noopener noreferrer">@{{ c.instagram }}</a>{% endif %}</td>
+      <td>{% for v in c.venues.all %}{% if v.wiki_url %}<a href="{{ v.wiki_url }}">{{ v }}</a>{% else %}{{ v }}{% endif %}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td>
+      <td>{% for s in c.scenes.all %}{{ s.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
+      <td class="notes">{{ c.notes|truncatechars:240 }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="8" class="muted">None{% if tag %} tagged {{ tag }}{% endif %} yet. <a href="{% url 'whirly:import' %}">Import a sheet</a>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<script>
+  const find = document.getElementById('find');
+  find.addEventListener('input', () => {
+    const q = find.value.trim().toLowerCase();
+    for (const row of document.querySelectorAll('tbody tr')) {
+      row.hidden = q && !row.textContent.toLowerCase().includes(q);
+    }
+  });
+  {% if read %}document.getElementById('add').scrollIntoView({block: 'center'});{% endif %}
+</script>
+{% endblock %}

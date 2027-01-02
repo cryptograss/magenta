@@ -1,5 +1,13 @@
 # Build-Once Architecture
 
+> **Retired, 1 Nov 2026.** This is the design of Nov 2025: one image, `magenta-arthel:latest`, and a
+> container per person from it (`justin-arthel`, `rj-arthel`, `skyler-arthel`). Those containers are gone.
+> Since 1 Nov 2026 each emergent has one container (`emergent-<name>`), people share `workbench`, and a Mood
+> is a directory at `/moods/<slug>` that every container sees. The image, the containers and the playbook
+> that makes them are in maybelle-config: `hunter/README.md` and `hunter/CONTAINERS.md`. Nothing below is to
+> be run by hand: hunter changes only through its deploy. The rest of this page is kept as the record of how
+> it was.
+
 ## Overview
 
 Instead of building a separate Docker image for each user, we build **one shared base image** that all user containers run from. This dramatically speeds up deployment and ensures consistency.

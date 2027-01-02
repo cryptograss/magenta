@@ -458,11 +458,12 @@ def test_runs():
     base = (getattr(settings, 'JENKINS_URL', '') or '').rstrip('/')
     found = {}
     if base:
-        tree = 'builds[number,result,building,url,actions[parameters[name,value]]]{0,300}'
+        # allBuilds: Jenkins' 'builds' stops at the newest 100, whatever range is asked for.
+        tree = 'allBuilds[number,result,building,url,actions[parameters[name,value]]]{0,300}'
         try:
             answer = requests.get(f'{base}/job/branch-tests/api/json', params={'tree': tree}, timeout=5)
             answer.raise_for_status()
-            for run in answer.json().get('builds') or []:  # newest first
+            for run in answer.json().get('allBuilds') or []:  # newest first
                 said = {p.get('name'): p.get('value') for a in run.get('actions') or [] if isinstance(a, dict)
                         for p in a.get('parameters') or []}
                 key = (said.get('REPO'), said.get('COMMIT'))
@@ -876,14 +877,17 @@ def branch_of(repo, number):
 
 def candidates():
     """Every open candidate branch, most active first: [{'ref', 'repo', 'branch', 'number', 'title', 'about',
-    'who', 'moods', 'state'}]. 'ref' is repo#N for one with a pull request, else repo:branch."""
-    out = []
+    'who', 'moods', 'state', 'failed'}]. 'ref' is repo#N for one with a pull request, else repo:branch. 'failed' is the
+    address of its head commit's branch-tests run if that failed, else ''."""
+    out, runs = [], test_runs_fast()
     for i in ordered([i for i in board(stale_ok=True).get('open', []) if i.get('state') != 'merged'], ''):
+        run = runs.get((i['repo'], i.get('head'))) or {}
         out.append({'ref': f"{i['repo']}#{i['number']}" if i.get('number') else f"{i['repo']}:{i.get('branch', '')}",
                     'repo': i['repo'], 'branch': i.get('branch', ''), 'number': i.get('number'),
                     'title': i.get('title', ''), 'about': short_description(i.get('description', '')),
                     'who': i.get('worked_on_by') or i.get('author', ''), 'moods': i.get('moods', []),
-                    'state': i.get('state', 'open')})
+                    'state': i.get('state', 'open'),
+                    'failed': run.get('url', '') if run.get('state') == 'failed' else ''})
     return out
 
 

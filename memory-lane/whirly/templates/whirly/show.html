@@ -1,0 +1,136 @@
+{% extends "whirly/_base.html" %}
+{% block title %}{% if show.venue %}{{ show.venue.name }}{% else %}{{ show.scene.name }}{% endif %}{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .moves { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .note { border-bottom: 1px solid var(--line); padding: 6px 0; }
+  .note .meta { font-size: 12px; color: var(--muted); }
+  .note .body { white-space: pre-wrap; }
+  .note.status .body { color: var(--muted); font-style: italic; }
+  .note.new .meta a { font-weight: 700; }
+  {% include "whirly/_money_style.css" %}
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+{% endblock %}
+{% block main %}
+<p class="muted"><a href="{% url 'whirly:front' %}#calendar">← Calendar</a> · <a href="{% url 'whirly:board' %}">Shows</a></p>
+<h1>{% if show.venue %}{{ show.venue.name }}{% else %}{{ show.scene.name }}{% endif %}
+  <span class="pill {{ show.status }}">{{ show.get_status_display }}</span>{% if show.show_type %} <span class="pill">{{ show.get_show_type_display|lower }}</span>{% endif %}{% if show.production %} <span class="pill">{{ show.production }}</span>{% endif %}{% for m in show.merch %} <span class="pill">{{ m }}</span>{% endfor %}</h1>
+<p class="lede">
+  {% if show.scene %}{{ show.scene.name }}{% if show.scene.wiki_title %} (<a href="https://pickipedia.xyz/wiki/{{ show.scene.wiki_title|urlencode }}">PickiPedia</a>){% endif %}{% endif %}
+  {% if show.venue.where %} · {{ show.venue.where }}{% endif %}
+  {% if show.venue.wiki_title %} · <a href="{{ show.venue.wiki_url }}">the venue on PickiPedia</a>{% elif show.venue %} · no PickiPedia page for the venue yet: <a href="{{ show.venue.new_page_url }}">make one</a>{% endif %}
+  {% if show.venue %} · <a href="{% url 'whirly:venue' show.venue_id %}">its people, shows and mail</a>{% endif %}
+  · {% if show.date %}{{ show.date|date:"l j F Y" }}{% elif show.maybe_text %}maybe {{ show.maybe_text }}{% elif show.date_note %}{{ show.date_note }}{% else %}no date yet{% endif %}
+  {% if show.tour %} · on the tour <a href="{% url 'whirly:tour' show.tour_id %}">{{ show.tour.name }}</a>{% endif %}
+  {% if show.wiki_show_title %} · <a href="https://pickipedia.xyz/wiki/{{ show.wiki_show_title|urlencode }}">its Show page</a>{% endif %}
+</p>
+
+{% if error %}<p style="color:var(--err); font-weight:600">{{ error }}</p>{% endif %}
+{% if show.confirmed %}
+<form class="box moves" method="post" style="margin-bottom:10px">
+  {% csrf_token %}<input type="hidden" name="form" value="wiki_page">
+  <span class="muted">Its Show page on PickiPedia:</span>
+  {% if show.wiki_show_title %}<a href="{{ show.show_url }}">{{ show.wiki_show_title }}</a>{% else %}none yet{% endif %}
+  <button type="submit"{% if not can_write_page or not show.date or not show.venue %} disabled{% endif %}>{% if show.wiki_show_title %}Bring it up to date{% else %}Make its Show page{% endif %}</button>
+  <span class="muted" style="font-size:12px">{% if not can_write_page %}magenta's wiki bot isn't set up here.{% elif not show.date %}It needs its date first.{% elif not show.venue %}It needs a venue first.{% else %}The venue, date, doors and show time go up, and the block it starts at. Nothing private does.{% endif %}</span>
+</form>
+{% endif %}
+{% include "whirly/_magic.html" with of="show" pk=show.pk about="this show" eg="Their email, or: doors are at 7 now, and they'll do $500" %}
+<form class="box moves" method="post">
+  {% csrf_token %}<input type="hidden" name="form" value="move">
+  <span class="muted">Move it:</span>
+  {% for st in onward %}<button type="submit" name="status" value="{{ st }}">{{ st }}</button>{% endfor %}
+  <select name="status" aria-label="Any status" onchange="this.form.requestSubmit()" style="width:auto">
+    <option value="">or any status…</option>
+    {% for value, label in statuses %}{% if value != show.status %}<option value="{{ value }}">{{ label }}</option>{% endif %}{% endfor %}
+  </select>
+  <input type="text" name="note" placeholder="why (optional)" style="flex:1; min-width:140px; width:auto">
+</form>
+
+<div class="grid" style="margin-top:16px">
+  <section>
+    {% if mail or write_to %}<h2 id="mail" style="margin-top:0">Mail</h2>
+    <p class="muted" style="font-size:12px; margin:0 0 4px">With its contact, whoever it was pitched to, and the venue's people. File an email under one show, and it leaves the others.</p>
+    {% include "whirly/_mail_list.html" %}
+    {% if write_to %}<p class="muted" style="font-size:13px">Write to {% for c in write_to %}{% if not forloop.first %}, {% endif %}<a href="{% url 'whirly:mail' %}?write={{ c.email|urlencode }}&show={{ show.pk }}">{{ c.name }}</a>{% endfor %}</p>{% endif %}{% endif %}
+    <h2>What was said</h2>
+    <form class="box" method="post">
+      {% csrf_token %}<input type="hidden" name="form" value="note">
+      <div class="row">
+        <div><label for="kind">Kind</label><select id="kind" name="kind">{% for value, label in kinds %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+      </div>
+      <label for="body">Paste an email or a text, or note a call</label>
+      <textarea id="body" name="body" required></textarea>
+      <p><button type="submit">Keep it</button></p>
+    </form>
+    <form class="box" method="post" enctype="multipart/form-data" style="margin-top:8px">
+      {% csrf_token %}<input type="hidden" name="form" value="eml">
+      <label for="eml">Or an email saved as a file (.eml), one or several</label>
+      <input type="file" id="eml" name="eml" accept=".eml,message/rfc822" multiple required>
+      <p class="muted" style="font-size:12px">Its sender, recipients, date, subject and words are kept; attachments only by name.</p>
+      <p style="margin-bottom:0"><button type="submit">Keep them</button></p>
+    </form>
+    {% for n in notes %}
+    <div class="note {{ n.kind }}">
+      <div class="meta">{{ n.get_kind_display }} · {{ n.written_by|default:"someone" }} · {% if n.happened_at %}{{ n.happened_at|date:"j M Y, H:i" }}{% else %}{{ n.created_at|date:"j M Y, H:i" }}{% endif %}</div>
+      <div class="body">{{ n.body }}</div>
+    </div>
+    {% empty %}<p class="muted">Nothing yet.</p>{% endfor %}
+    {% if texts %}<h2>Texts</h2>
+    {% for t in texts %}<div class="note"><div class="meta"><a href="{% url 'whirly:text_thread' t.theirs %}">{% if t.contact %}{{ t.contact.name }}{% else %}{{ t.number }}{% endif %}</a> · {% if t.direction == 'out' %}sent{% if t.sent_by %} by {{ t.sent_by }}{% endif %}{% else %}from them{% endif %} · {{ t.at|date:"j M Y, H:i" }}</div><div class="body">{{ t.text|default:"(a picture)" }}</div></div>{% endfor %}{% endif %}
+  </section>
+
+  <section>
+    <h2>Details</h2>
+    <form class="box" method="post">
+      {% csrf_token %}<input type="hidden" name="form" value="details">
+      <div class="row">
+        <div><label for="d-date">Date</label><input type="date" id="d-date" name="date" value="{{ show.date|date:'Y-m-d' }}"></div>
+        <div><label for="d-window">or a window, in words</label><input type="text" id="d-window" name="date_note" value="{{ show.date_note }}"></div>
+      </div>
+      {% include "whirly/_show_kind.html" with p="d-" %}
+      <div class="row3">
+        <div><label for="d-doors">Doors</label><input type="time" id="d-doors" name="doors_time" value="{{ show.doors_time|time:'H:i' }}"></div>
+        <div><label for="d-start">Show time</label><input type="time" id="d-start" name="show_time" value="{{ show.show_time|time:'H:i' }}"></div>
+        <div><label for="d-zone">On whose clock</label><input type="text" id="d-zone" name="time_zone" value="{{ show.time_zone }}" placeholder="{{ band_zone }}" list="zones">
+          <datalist id="zones"><option value="America/New_York"><option value="America/Chicago"><option value="America/Denver"><option value="America/Los_Angeles"><option value="Europe/Prague"><option value="Europe/London"></datalist></div>
+      </div>
+      <label style="margin-top:8px">Merch we'll mint and sell there</label>
+      <div style="display:flex; gap:16px; font-size:13px">
+        <label style="display:inline-flex; gap:5px; align-items:center; margin:0; color:var(--ink); font-size:13px"><input type="checkbox" name="ticket_stubs"{% if show.ticket_stubs %} checked{% endif %}> ticket stubs</label>
+        <label style="display:inline-flex; gap:5px; align-items:center; margin:0; color:var(--ink); font-size:13px"><input type="checkbox" name="set_stones"{% if show.set_stones %} checked{% endif %}> set stones</label>
+      </div>
+      {% if not show.confirmed %}<label for="d-maybe">Possible dates, until it's settled: a range or several (they show on the calendar)</label>
+      <input type="text" id="d-maybe" name="maybe_dates" value="{{ show.maybe_text }}" placeholder="March 12 to 14, 3/20/2027">{% endif %}
+      <label for="d-contact">With</label>
+      <select id="d-contact" name="contact"><option value="">nobody yet</option>
+        {% for c in contacts %}<option value="{{ c.pk }}"{% if c.pk == show.contact_id %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+      <label for="d-deal">Deal (guarantee, split, door): private</label><textarea id="d-deal" name="deal">{{ show.deal }}</textarea>
+      <label for="d-lodging">Where we sleep: private</label><textarea id="d-lodging" name="lodging">{{ show.lodging }}</textarea>
+      {% if show.venue %}<label for="d-venue-wiki">The venue's PickiPedia page: its town, website and the like go there</label><input type="text" id="d-venue-wiki" name="venue_wiki_title" value="{{ show.venue.wiki_title }}" list="venue-pages" placeholder="{{ show.venue.name }}">
+      <datalist id="venue-pages">{% for t in wiki_venues %}<option value="{{ t }}">{% endfor %}</datalist>{% endif %}
+      <label for="d-wiki">Its Show page on PickiPedia, once confirmed</label><input type="text" id="d-wiki" name="wiki_show_title" value="{{ show.wiki_show_title }}" placeholder="Show:JustinHolmes-…">
+      <label for="d-notes">Notes</label><textarea id="d-notes" name="notes">{{ show.notes }}</textarea>
+      <p><button type="submit">Save</button></p>
+    </form>
+
+    <h2 id="money">Money{% if money %} <span class="left{% if sum.low < 0 %} short{% endif %}" style="font-size:13px">{{ sum.left_shown }} left over</span>{% endif %}</h2>
+    <div class="box">{% include "whirly/_money.html" %}</div>
+
+    <h2>Pitches</h2>
+    {% for p in pitches %}<div class="note"><div class="meta">{{ p.sent_on|date:"j M Y" }}</div><div>{{ p }}{% if p.notes %}: {{ p.notes }}{% endif %}</div></div>
+    {% empty %}<p class="muted">None sent.</p>{% endfor %}
+    <form class="box" method="post" style="margin-top:8px">
+      {% csrf_token %}<input type="hidden" name="form" value="pitch">
+      <div class="row">
+        <div><label for="p-epk">EPK</label><select id="p-epk" name="epk"><option value="">none named</option>{% for e in epks %}<option value="{{ e.pk }}">{{ e.name }}</option>{% endfor %}</select></div>
+        <div><label for="p-to">To</label><select id="p-to" name="contact"><option value="">nobody named</option>{% for c in contacts %}<option value="{{ c.pk }}"{% if c.pk == show.contact_id %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
+        <div><label for="p-on">Sent</label><input type="date" id="p-on" name="sent_on"></div>
+      </div>
+      <label for="p-notes">Notes</label><input type="text" id="p-notes" name="notes">
+      <p><button type="submit" class="quiet">Record a pitch</button></p>
+    </form>
+  </section>
+</div>
+{% endblock %}

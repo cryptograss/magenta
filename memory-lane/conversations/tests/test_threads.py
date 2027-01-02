@@ -311,18 +311,18 @@ class MoveThreadTest(TestCase):
         self.assertEqual(self.said('shows.setlist') + self.said('jams') + self.said('shows'), [])
 
     def test_its_worktrees_go_under_the_mood_its_turns_run_in(self):
-        Mood.objects.create(slug='shows.fall', title='fall', thread_of=self.shows)
-        r = self.move(to='shows.fall', inform=True)
+        r = self.move(to='shows', inform=True)
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()['slug'], 'shows.fall.setlist')
-        self.assertIn('/moods/shows/threads/setlist/', self.said('shows.fall.setlist')[0])
+        self.assertIn('/moods/shows/threads/setlist/', self.said('shows.setlist')[0])
 
     def test_refused_and_nothing_done(self):
         from conversations.services import settings as knobs
         Mood.objects.create(slug='jams.setlist.encore', title='encore', thread_of=self.thread)
+        Mood.objects.create(slug='shows.fall', title='fall', thread_of=self.shows)
         knobs.change('archived', True, mood=Mood.objects.create(slug='old-shows'), by=self.justin)
         for to, why in (('jams', 'already'), ('nowhere', 'no Mood'), ('jams.setlist', 'under itself'),
-                        ('jams.setlist.encore', 'under itself'), ('old-shows', 'archived')):
+                        ('jams.setlist.encore', 'under itself'), ('shows.fall', 'is a thread itself'),
+                        ('old-shows', 'archived')):
             with self.subTest(to=to):
                 r = self.move(to=to, incorporate_from=True, inform=True)
                 self.assertEqual(r.status_code, 400)
@@ -360,6 +360,14 @@ class ThreadNamespaceTest(TestCase):
     def open_thread(self, parent, title='threads'):
         return self.client.post('/api/moods/new/', json.dumps({'title': title, 'thread_of': parent}),
                                 content_type='application/json')
+
+    def test_threads_go_one_deep(self):
+        """Justin, #interfaces, 30 Dec 2026: "I don't think we even want threads-in-threads. Just one level." """
+        self.assertEqual(self.open_thread('interfaces', 'setlist').status_code, 201)
+        r = self.open_thread('interfaces.setlist', 'encore')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('open this one from #interfaces', r.json()['error'])
+        self.assertFalse(Mood.objects.filter(title='encore').exists())
 
     def test_same_thread_name_in_different_moods_and_dotted_links(self):
         from conversations.services.mood_view import render_html

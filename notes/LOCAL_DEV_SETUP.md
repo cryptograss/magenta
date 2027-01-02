@@ -7,7 +7,7 @@ This guide covers running the magenta development environment on your laptop, co
 ## Prerequisites
 
 - Docker and docker-compose installed
-- SSH access to maybelle.cryptograss.live
+- SSH access to maybelle.pickipedia.xyz
 - Ansible vault password (for extracting secrets from maybelle-config)
 - Clone of maybelle-config repo (for vault access)
 
@@ -45,7 +45,7 @@ networks:
 In a dedicated terminal, keep this running:
 
 ```bash
-ssh -L 0.0.0.0:15432:localhost:5432 root@maybelle.cryptograss.live
+ssh -L 0.0.0.0:15432:localhost:5432 root@maybelle.pickipedia.xyz
 ```
 
 This tunnels your local port 15432 (listening on all interfaces) to maybelle's postgres on port 5432.
@@ -168,7 +168,7 @@ The `host.docker.internal` mapping isn't working. Make sure `docker-compose.loca
 The tunnel will drop if your laptop sleeps or network changes. Just restart it:
 
 ```bash
-ssh -L 0.0.0.0:15432:localhost:5432 root@maybelle.cryptograss.live
+ssh -L 0.0.0.0:15432:localhost:5432 root@maybelle.pickipedia.xyz
 ```
 
 ### "Temporary failure in name resolution" in SSH tunnel

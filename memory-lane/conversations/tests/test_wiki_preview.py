@@ -14,7 +14,7 @@ SERVER = """{{Infobox resource
 </pre>
 | role = the integrator
 | type = Server
-| hostname = maybelle.cryptograss.live
+| hostname = maybelle.pickipedia.xyz
 | services = Jenkins, GlitchTip
 | namesake = [[wikipedia:Maybelle Carter|Maybelle Carter]]
 }}

@@ -177,7 +177,8 @@ def notification(notice):
     # Who and where in the title; the body, only what they said (Justin, 29 Oct: a phone's fill up fast).
     where = (f'#{mood.slug}' if mood.thread_of_id else (mood.title or mood.slug)) if mood else 'a Mood'
     title = {'answer': f"{turn['sender']} answered you in {where}", 'mention': f"{turn['sender']} mentioned you in {where}",
-             'talk': f"{turn['sender']} edited your talk page"}.get(notice['kind'], f"{turn['sender']} in {where}")
+             'talk': f"{turn['sender']} edited your talk page",
+             'deployed': f"🚀 {turn.get('repo')}:{turn.get('branch')}"}.get(notice['kind'], f"{turn['sender']} in {where}")
     at = parse_datetime(turn.get('created_at') or '')
     return {'title': title, 'body': plain_text(turn.get('text'))[:200], 'tag': turn['id'],
             # When it was said, not when the phone got it: one held while the phone slept shows its own time.
@@ -188,7 +189,7 @@ def notification(notice):
 # A mention or an answer is for someone to see now: a phone asleep (Android's Doze)
 # holds a normal push until it next wakes, which can be long after, and then
 # delivers all it held at once. Every message, asked for besides, can wait.
-URGENCY = {'mention': 'high', 'answer': 'high', 'talk': 'high'}
+URGENCY = {'mention': 'high', 'answer': 'high', 'talk': 'high', 'deployed': 'high'}
 
 
 def send(subscription, payload, now=None, urgency='normal'):

@@ -1,5 +1,12 @@
 # Magenta MCP Server Setup
 
+> **Retired.** This is the first setup, of Nov 2025: a `mcp-server` container beside the database, reached
+> with `docker exec`, with six tools. That container no longer runs anywhere. The memory server is
+> `magenta-memory-v2`, over HTTP on maybelle's private address (`http://10.0.0.2:8000`), and each emergent's
+> container is given it, with a key of its own, when the container starts (maybelle-config:
+> `hunter/container_startup.py` and `hunter/ansible/roles/recovery/`). Its tools are listed by the server
+> itself; start with `bootstrap_memory`. The rest of this page is kept as the record of how it was.
+
 This document describes how to configure Claude Code to use the Magenta Memory Recovery MCP server for automatic context bootstrapping.
 
 ## Server Implementation

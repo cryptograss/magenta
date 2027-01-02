@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+import unittest.mock
 from unittest import skipUnless
 
 from django.core.cache import cache
@@ -205,6 +206,32 @@ class MergeButtonTest(TestCase):
         self.assertEqual(said, 'magenta#8 is built on re/under, which has merged since, so there is nothing to merge it '
                                'into. Its author rebases it onto production and points its pull request at production; then it can merge.')
 
+    def test_a_name_that_merged_or_closed_says_so(self):
+        # Justin, #rabbithole, 15 Dec: he merged rabbithole:magent/short-addresses, which carried
+        # magent/deliveries-tidy; the pill for that one then said "githouse has no ...: its author pushes it".
+        bare, work = str(self.githouse / 'magenta.git'), self.dir / 'carried'
+        git('clone', '--quiet', bare, str(work))
+        self.addCleanup(git, 'update-ref', 'refs/heads/production', git('rev-parse', 'refs/heads/production', cwd=bare), cwd=bare)
+        under = git('rev-parse', 'origin/re/foo', cwd=work)
+        git('checkout', '--quiet', '-b', 're/over', under, cwd=work)
+        (work / 'more.py').write_text('print("more")\n')
+        git('add', '.', cwd=work)
+        git('commit', '--quiet', '-m', 'more', cwd=work)
+        git('checkout', '--quiet', 'production', cwd=work)
+        git('merge', '--quiet', '--no-ff', '-m', 'Merge magenta:re/over (12345678)', 're/over', cwd=work)
+        git('push', '--quiet', 'origin', 'production', cwd=work)
+        for ref, sha in (('refs/merged/re/under', under), ('refs/closed/re/dropped', under)):
+            git('update-ref', ref, sha, cwd=bare)
+            self.addCleanup(git, 'update-ref', '-d', ref, cwd=bare)
+        self.as_('justin')
+        self.assertEqual(self.preview(branch='re/under').json()['error'],
+                         f'magenta:re/under ({under[:8]}) has merged already: it came into production with '
+                         '"Merge magenta:re/over (12345678)"')
+        self.assertEqual(self.preview(branch='re/dropped').json()['error'],
+                         'magenta:re/dropped was closed without merging. A name is used once: its author pushes it '
+                         'again under a new one, then that can merge.')
+        self.assertIn('githouse has no magenta:re/nonesuch', self.preview(branch='re/nonesuch').json()['error'])
+
     def test_the_pages_offer_it_only_to_a_merger(self):
         from unittest import mock
         card = {'repo': 'magenta', 'number': 7, 'branch': 're/foo', 'base': 'main', 'state': 'open', 'title': 'x',
@@ -252,6 +279,92 @@ class MergeButtonTest(TestCase):
             {'outcome': 'merged', 'merge': 'd' * 40, 'order': quiet.order, 'signature': quiet.signature}))
         self.client.get('/api/merge-orders/pending/')
         self.assertFalse(Message.objects.filter(source_file='merged').exists())
+
+    # --- Close without merging (Justin, #ramp, 18 Dec 2026: "yes please do build that Close button") ---
+
+    def close(self, **change):
+        body = {'repo': 'magenta', 'branch': 're/foo', 'commit': self.head, 'reason': 'superseded by re/bar',
+                'mood': 'ramp', **change}
+        return self.client.post('/api/merge-orders/close/', json.dumps(body), content_type='application/json')
+
+    def test_a_close_is_an_order_signed_by_memory_lane_with_the_presser_s_reason(self):
+        self.as_('justin')
+        said = self.close(reason='  superseded\n by   re/bar ')
+        self.assertEqual(said.status_code, 201, said.content)
+        kept = MergeOrder.objects.get()
+        self.assertEqual((kept.by, kept.pressed, kept.mood, kept.branch), ('memory-lane', 'justin', 'ramp', 're/foo'))
+        self.assertEqual(kept.order.splitlines()[0], merge_orders.CLOSE_HEADER)
+        fields = dict(line.split(': ', 1) for line in kept.order.splitlines()[1:])
+        self.assertEqual(fields, {'repo': 'magenta', 'branch': 're/foo', 'commit': self.head, 'by': 'memory-lane',
+                                  'nonce': kept.nonce, 'expires': str(kept.expires), 'reason': 'superseded by re/bar',
+                                  'for': 'justin'})  # githouse.CLOSE_FIELDS, and no 'into': nothing merges
+        self.assertTrue(merge_orders.is_close(kept))
+        signers = self.dir / 'signers'
+        signers.write_text(f'memory-lane namespaces="magenta-merge" {Path(str(self.key) + ".pub").read_text().strip()}\n')
+        sig = self.dir / 'close.sig'
+        sig.write_text(kept.signature)
+        checked = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', str(signers), '-I', 'memory-lane', '-n',
+                                  'magenta-merge', '-s', str(sig)], input=kept.order, capture_output=True, text=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertEqual([o['order'] for o in self.client.get('/api/merge-orders/pending/').json()['orders']],
+                         [kept.order])
+
+    def test_a_close_says_why_and_is_a_merger_s_and_of_what_the_sheet_showed(self):
+        self.as_('justin')
+        for reason in ('', '   ', 'x' * (merge_orders.REASON_MAX + 1)):
+            said = self.close(reason=reason)
+            self.assertEqual(said.status_code, 400, reason[:5])
+        self.assertEqual(self.close(commit='b' * 40).status_code, 409)
+        self.assertEqual(self.close(branch='re/nonesuch').status_code, 400)
+        main = git('--git-dir', str(self.githouse / 'magenta.git'), 'rev-parse', 'main')
+        self.assertIn('deploy branch', self.close(branch='main', commit=main).json()['error'])
+        self.as_('rj')
+        self.assertEqual(self.close().status_code, 403)
+        with override_settings(GITHOUSE_MERGERS=('justin',)):
+            self.as_('skyler')
+            self.assertEqual(self.close().status_code, 403)
+        self.client.cookies.clear()
+        self.assertEqual(self.close().status_code, 401)
+        self.assertFalse(MergeOrder.objects.exists())
+
+    def test_what_closed_is_said_in_the_mood_it_was_pressed_in_once(self):
+        from conversations.models import Message, Mood
+        from conversations.services import ticker, voice
+        from conversations.services.mood_view import event_line
+        Mood.objects.create(slug='ramp')
+        self.as_('justin')
+        kept = MergeOrder.objects.get(id=self.close().json()['id'])
+        pending = lambda: self.client.get('/api/merge-orders/pending/')
+        pending()
+        self.assertFalse(Message.objects.filter(mood__slug='ramp', source_file='merged').exists())
+        (self.githouse / '.merges' / f'{kept.nonce}.json').write_text(json.dumps(
+            {'outcome': 'closed', 'closed': self.head, 'reason': 'superseded by re/bar', 'order': kept.order,
+             'signature': kept.signature, 'at': int(time.time())}))
+        self.assertEqual(self.client.get(f'/api/merge-orders/{kept.id}/').json()['status'], 'closed')
+        pending()
+        pending()  # and again: said once
+        said = Message.objects.filter(mood__slug='ramp', source_file='merged')
+        self.assertEqual(said.count(), 1)
+        self.assertEqual(said.get().content['type'], 'closed')
+        self.assertEqual(event_line(said.get().content),
+                         f"✕ Closed by justin: re's foo, in magenta · {self.head[:8]}: superseded by re/bar")
+        with self.settings(ELEVENLABS_API_KEY=''), \
+                unittest.mock.patch('conversations.services.wiki_auth.local_name_for', lambda n: n):
+            self.assertEqual(voice.merge_words(MergeOrder.objects.get(id=kept.id)),
+                             "Closed by Justin: Re's foo, in magenta: superseded by re/bar.")
+        with unittest.mock.patch('conversations.services.ticker.shown_who', lambda n: n):
+            line = next(i for i in ticker.merge_items() if i['id'] == f'merge:{kept.id}')
+        self.assertEqual((line['state'], line['words'], line['merged']),
+                         ('ok', 'magenta:re/foo closed by justin: superseded by re/bar',
+                          {'repo': 'magenta', 'branch': 're/foo', 'closed': True}))
+
+    def test_the_sheet_offers_close_beside_merge(self):
+        self.as_('justin')
+        sheet = self.client.get('/moods/').content.decode()
+        self.assertIn('class="drop"', sheet)
+        self.assertIn('Close without merging', sheet)
+        self.assertIn("/api/merge-orders/close/", sheet)
+        self.assertIn('placeholder="Why close it without merging? (required)"', sheet)
 
 
 @skipUnless(HAS_SSH_KEYGEN, 'needs ssh-keygen')
@@ -325,6 +438,8 @@ class PromoteButtonTest(TestCase):
         self.as_('justin')
         seen = self.preview('pickipedia-mcp').json()
         self.assertEqual((seen['commit'], seen['into'], seen['tip']), (self.production, 'master', self.main))
+        self.assertEqual(seen['title'], 'Promote pickipedia-mcp: master up to production')
+        self.assertIn('master moves up to production', seen['about'])
 
     def test_main_s_own_commits_are_said(self):
         git('fetch', '--quiet', 'origin', cwd=self.work)

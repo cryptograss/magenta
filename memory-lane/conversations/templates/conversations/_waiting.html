@@ -1,0 +1,2 @@
+{# Who waits to be told this is merged and deployed (services/deploy_watches.with_waiting; Justin, 23 Dec 2026). w: the work. #}
+{% if w.waiting %}<span class="waited" title="{% for p in w.waiting %}{{ p.by }}{% if not forloop.last %}, {% endif %}{% endfor %} asked to be told when this is merged and deployed" style="font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid #e8a33a; background: rgba(232,163,58,.22); white-space: nowrap">🔔 {% for p in w.waiting %}{{ p.by }}{% if not forloop.last %}, {% endif %}{% endfor %} waiting</span>{% endif %}

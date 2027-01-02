@@ -12,7 +12,7 @@
 
 '''full-tools-offer''': after full-tools: the asks a person grants (merge, redeploy).
 
-{{Sent to agents|dial=line|value=full-tools-offer|text=What the standing orders won't let you do alone: <merge to="a few words on which candidate branch"/> for a merge (🔀), <deploy to="a few words on which server"/> for a redeploy (🔄). Each posts a visible line here, and an icon sits by the Mood's name until a person does it.
+{{Sent to agents|dial=line|value=full-tools-offer|text=What the standing orders won't let you do alone: <merge to="which candidate branch, as repo:branch" deploy="which servers to redeploy after it, or none"/> for a merge and what it needs deployed (🔀), <deploy to="a few words on which server"/> for a redeploy (🔄). Each posts a visible line here, and an icon sits by the Mood's name until a person does it.
 }}
 
 '''look-only''': the close of a look-only wake. Must keep the words "can look but not touch": the record reads them.
@@ -22,7 +22,7 @@
 
 '''tools-offer''': after look-only: how to ask for full tools, a merge or a redeploy.
 
-{{Sent to agents|dial=line|value=tools-offer|text=If answering needs your full tools, reply with only <tools to="a few words on what for"/>: the Mood shows "you requested tools for …" and 🔨 by its name, and someone trusted can wake you with them. To grant a <tools> request, mention the agent whose request it is and it is woken with its tools. The same ask, other things you cannot do on a look-only turn (Justin, 29 Oct): <merge to="a few words on which candidate branch"/> for a merge (🔀), <deploy to="a few words on which server"/> for a redeploy (🔄). Each posts a visible line here, and an icon sits by the Mood's name until a person does it.
+{{Sent to agents|dial=line|value=tools-offer|text=If answering needs your full tools, reply with only <tools to="a few words on what for"/>: the Mood shows "you requested tools for …" and 🔨 by its name, and someone trusted can wake you with them. To grant a <tools> request, mention the agent whose request it is and it is woken with its tools. The same ask, other things you cannot do on a look-only turn (Justin, 29 Oct): <merge to="which candidate branch, as repo:branch" deploy="which servers to redeploy after it, or none"/> for a merge and what it needs deployed (🔀), <deploy to="a few words on which server"/> for a redeploy (🔄). Each posts a visible line here, and an icon sits by the Mood's name until a person does it.
 }}
 
 '''after-loop''': on the wakes after a turn the tool-loop guard ended. {why} is the guard's own words.
@@ -143,6 +143,16 @@
 '''announced''': above the /announce posts made in other Moods since the last wake.
 
 {{Sent to agents|dial=line|value=announced|text=Announced to every Mood since you were last woken here (with /announce, in another Mood: not said here, but meant for you here too):
+}}
+
+'''todo-brief-missing''': the Mood's to-do list has five or more items waiting on people and no summary (Justin, #docs-tests-qa, 28 Dec 2026). {slug} is the Mood, {count} how many wait on people.
+
+{{Sent to agents|dial=line|value=todo-brief-missing|text=The to-do list here (VersionControl:Todo/{slug}) has {count} items waiting on people and no summary. If this turn has your full tools and you know the work, put one first in the list: "- brief: |", then what needs whom, most urgent first, and what can wait, in 80 plain words or fewer, for someone who has read nothing here; then "by:" your name and "at:" the block.
+}}
+
+'''todo-brief-behind''': the list has moved on from its summary. {slug} is the Mood, {said} what changed ("2 new, 1 done").
+
+{{Sent to agents|dial=line|value=todo-brief-behind|text=The to-do list here (VersionControl:Todo/{slug}) has moved on from its summary: {said} since it was written. If this turn has your full tools, rewrite its "brief" (and "by" and "at") to say what needs people now, most urgent first, and what can wait, in 80 plain words or fewer, for someone who has read nothing here.
 }}
 
 '''candidates''': above the open candidate branches, one a line, on every wake (Justin, 9 Nov, #ramp). {count} is how many are open.

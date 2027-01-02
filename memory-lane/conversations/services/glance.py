@@ -124,14 +124,14 @@ def needs(todos=None, asks=None):
                           'type': r.get('kind') or '',   # merge and deploy are to-do types too; tools is an ask's own
                           'kind': r.get('kind') or '', 'who': [], 'priority': None, 'ask': True,
                           'link': f"/moods/{slug}/#m-{r['id']}" if r.get('id') else f'/moods/{slug}/',
-                          'said_url': f"/messages/{r['id']}" if r.get('id') else '',
+                          'said_url': '',   # an ask's own link is already its message: no second way there
                           '_order': (0, 0, 0)})
-    from .todo_types import headline, rank, said_url, type_of
+    from .todo_types import headline, own, rank, said_url, type_of
     for n, item in enumerate(todos.get('items') or []):
         if item.get('done') or item.get('merged') or item.get('archived'):
             continue
         who = list(dict.fromkeys(person_key(w) for w in item.get('who') or []))
-        if item.get('type') == 'work' or (who and all(w in emergents for w in who)):
+        if own(item, emergents):
             continue
         found.append({'mood': item.get('mood') or '', 'mood_title': item.get('mood_title') or item.get('mood') or '',
                       'task': item.get('task') or '', 'kind': item.get('kind') or item.get('type') or '',

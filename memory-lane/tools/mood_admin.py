@@ -29,7 +29,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_BASE = 'https://magenta.cryptograss.live'
+DEFAULT_BASE = 'https://magenta.pickipedia.xyz'
 NAMESPACE = 'magenta-moods'  # fixed here: a server must not choose what your key signs for
 
 

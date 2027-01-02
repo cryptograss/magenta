@@ -21,7 +21,7 @@ class TypeTest(TestCase):
             self.assertEqual(tt.type_of({'kind': kind}), want, kind)
 
     def test_no_kind_but_a_branch_page_is_a_merge(self):
-        self.assertEqual(tt.type_of({'link': 'https://magenta.cryptograss.live/ramp/magenta/magent/foo/'}), 'merge')
+        self.assertEqual(tt.type_of({'link': 'https://magenta.pickipedia.xyz/ramp/magenta/magent/foo/'}), 'merge')
         self.assertEqual(tt.type_of({'link': 'https://example.com/'}), 'work')
 
     def test_summary_counts_open_per_type(self):
@@ -30,6 +30,16 @@ class TypeTest(TestCase):
         self.assertEqual(list(rows), list(tt.TYPES))
         self.assertEqual((rows['deploy']['open'], rows['deploy']['total']), (1, 2))
         self.assertEqual(rows['decide']['open'], 1)
+
+
+class MergeHeadlineTest(TestCase):
+
+    def test_a_merges_row_says_what_it_does_not_what_its_branch_is_called(self):
+        line = lambda task, kind='merge': tt.headline({'task': task, 'kind': kind})
+        self.assertEqual(line('Merge magenta:re/pi-look-only-paths: a look-only turn on Pi reads only its files'),
+                         'a look-only turn on Pi reads only its files')
+        self.assertEqual(line('Merge magenta:magent/foo'), 'magenta:magent/foo')
+        self.assertEqual(line('Say what magenta:re/foo: does', 'decide'), 'Say what magenta:re/foo: does')
 
 
 class SaidTest(TestCase):
@@ -44,8 +54,8 @@ class SaidTest(TestCase):
 
     def test_a_message_link_is_where_it_came_from(self):
         self.assertEqual(self.said(f'#m-{self.UUID}'), f'/messages/{self.UUID}')
-        self.assertEqual(self.said(f'https://magenta.cryptograss.live/moods/interfaces/#m-{self.UUID}'),
-                         f'https://magenta.cryptograss.live/moods/interfaces/#m-{self.UUID}')
+        self.assertEqual(self.said(f'https://magenta.pickipedia.xyz/moods/interfaces/#m-{self.UUID}'),
+                         f'https://magenta.pickipedia.xyz/moods/interfaces/#m-{self.UUID}')
         self.assertEqual(self.said(f'/moods/interfaces/#m-{self.UUID}'), f'/moods/interfaces/#m-{self.UUID}')
 
     def test_an_id_on_its_own_or_cut_short_is_read_too(self):
@@ -81,7 +91,7 @@ class HeadlineTest(TestCase):
 
     def test_the_type_s_own_verb_is_left_to_its_glyph(self):
         self.assertEqual(self.line('Merge magenta:magent/at-a-glance: the right pane\'s second leaf, who\'s on what',
-                                   'merge'), 'magenta:magent/at-a-glance')
+                                   'merge'), "the right pane's second leaf, who's on what")
         self.assertEqual(self.line('Redeploy maybelle', 'deploy'), 'maybelle')
         self.assertEqual(self.line('Decide: unpin all 11 Coconut remnants?', 'decide'), 'unpin all 11 Coconut remnants?')
         self.assertEqual(self.line('Merge', 'merge'), 'Merge')                       # nothing else to show
@@ -291,11 +301,11 @@ class PageTest(TestCase):
                 found = (params or {}).get('title') == 'Cryptograss:Moods/m1/todo'
                 return mock.Mock(status_code=200 if found else 404, text=page)
         make, merge = todo.all_todos(http=Wiki())['items']   # newest first: the page's last
-        self.assertEqual((merge['headline'], merge['type'], merge['who_keys']), ('magenta:magent/foo', 'merge', ['justin']))
+        self.assertEqual((merge['headline'], merge['type'], merge['who_keys']), ('a long account of what it does and why it matters', 'merge', ['justin']))
         self.assertEqual((make['headline'], make['who_keys']), ('Chart a song', []))
         self.assertLess(merge['rank'], make['rank'])
         html = self.client.get('/todo/?embed=1').content.decode()
         self.assertIn('id="todo-items"', html)                 # the items, for the page to group, sort and filter
-        self.assertIn('"headline": "magenta:magent/foo"', html)
+        self.assertIn('"headline": "a long account of what it does and why it matters"', html)
         self.assertIn('id="todoWhos"', html)
         self.assertEqual(self.client.get(f'/api/moods/{m.slug}/todo/').json()['types']['merge'][0], '🪢')

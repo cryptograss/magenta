@@ -95,6 +95,13 @@
   .thelink.release .download a.bt:hover { text-decoration: none; filter: brightness(1.08); }
   .thelink.release .download a.btfile { font-size: 13px; }
   .thelink.release .download.pending { display: block; }
+  /* Into Rabbithole (tidings.rabbithole_of): the same video in the one player, with its bacon graph. The
+     wiki's green pill, as Listen in Rabbithole is on a wiki page's tiding. */
+  .thelink.release .inrabbit { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 12.5px; }
+  .thelink.release .inrabbit a { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px;
+    background: #4a7c59; border: 1px solid #3c6749; color: #fff; font-size: 15px; font-weight: 650; line-height: 1.2;
+    text-decoration: none; box-shadow: 0 2px 8px rgba(40, 70, 48, .28); }
+  .thelink.release .inrabbit a:hover { filter: brightness(1.08); text-decoration: none; }
   /* Moments: every time said about it, in the order they play -- the video's own table of contents. */
   .momentsec { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
   .momentsec h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
@@ -122,6 +129,9 @@
   .wikilead p { margin: 0 0 10px; overflow-wrap: anywhere; }
   .wikilead figure { float: right; margin: 2px 0 10px 18px; max-width: 42%; }
   .wikilead figure.tall { max-width: 34%; }
+  /* A File: page: its picture is the thing, whole and first; what its page says under it. */
+  .wikilead.file figure, .wikilead.file figure.tall { float: none; max-width: 100%; margin: 0 0 14px; }
+  .wikilead.file figure img { width: auto; max-width: 100%; max-height: 75vh; }
   .wikilead figure img { display: block; width: 100%; height: auto; border-radius: 8px; background: var(--code); }
   .wikilead figcaption { margin-top: 4px; font-size: 12px; line-height: 1.35; color: var(--muted); }
   /* Its links as the wiki draws them (Justin, 12 Nov): blue for a page, red for one not written yet. */
@@ -410,6 +420,7 @@
     }
   }
 </script>
+{% if tiding.wiki.bands %}{% include "conversations/_bands.html" %}{% endif %}
 {% include "conversations/mood_tiding_tools.html" %}
 {% if viewer %}
 <script>
@@ -605,6 +616,7 @@
   });
 </script>
 {% endif %}
+{% include "conversations/content_warning.html" %}
 </head>
 <body>
 <main{% if tiding.release %} class="wide"{% endif %}>
@@ -616,7 +628,7 @@
   <div class="stage{% if r.portrait %} portrait{% endif %}">
     <div class="player">
       <div class="embed" id="theEmbed">
-        <video data-hls="{{ tiding.embed.hls }}" data-src="{{ tiding.embed.src }}" poster="{{ tiding.embed.poster }}" controls playsinline preload="metadata"></video>
+        {% if tiding.embed.warning %}<div class="cw">{% if tiding.embed.warning %}<button type="button" class="cwveil" aria-label="Content warning: {{ tiding.embed.warning }}. Show it"><span class="cwhead">⚠ Content warning</span><span class="cwsaid">{{ tiding.embed.warning }}</span><span class="cwshow">Show the video</span></button>{% endif %}{% endif %}<video data-hls="{{ tiding.embed.hls }}" data-src="{{ tiding.embed.src }}" poster="{{ tiding.embed.poster }}" controls playsinline preload="metadata"></video>{% if tiding.embed.warning %}</div>{% endif %}
         <!-- Each comment that names a moment ("2:14 that slide!") is a mark on this line, and a link that plays from it. -->
         <div class="moments" aria-label="Moments people talked about" hidden></div>
         <div class="quality" aria-label="Quality" hidden></div>
@@ -637,6 +649,9 @@
             {% if tiding.may_withdraw %}<button type="button" class="mute" data-mute="/api/tidings/{{ tiding.id }}/" title="{% if tiding.muted %}Its 'new comment by' lines are quiet in the Mood; click to hear them again{% else %}Keep this link's 'new comment by' lines out of the Mood{% endif %}">{% if tiding.muted %}🔇 muted in mood{% else %}🔊 in mood{% endif %}</button>{% endif %}</div>
           <!-- BitTorrent is the big way to take it home (Justin, 8 Nov: "louder and prouder"): it's what more
                people know and can open at once. IPFS stays, smaller, with the other links below. -->
+          <!-- The same video in Rabbithole, playing, with its graph (Justin, 15 Dec: "the same ultimate state"). A
+               tab of its own, so this page and its talk stay; this page's player stops, so there is one sound. -->
+          {% if r.rabbithole %}<div class="inrabbit"><a href="{{ r.rabbithole }}" target="_blank" rel="noopener" title="Opens this in Rabbithole: the one player, its bacon graph, and this talk beside it"><span aria-hidden="true">▶</span> Watch in Rabbithole <span aria-hidden="true">🐰🥕</span></a><span class="muted">with its bacon graph, and whatever plays next</span></div>{% endif %}
           {% if r.torrent %}<div class="download"><a class="bt" href="{{ r.torrent.magnet }}" title="Opens in your BitTorrent client">⬇ Download with BitTorrent</a>{% if r.torrent.file %}<a class="btfile" href="{{ r.torrent.file }}" download>.torrent file</a>{% endif %}</div>
           {% elif r.page %}<div class="download pending muted">The BitTorrent download is still being made. Meanwhile it's <a href="{{ tiding.embed.src }}" target="_blank" rel="noopener">on IPFS</a>.</div>{% endif %}
           {% if r.performers %}<div class="with">with {% for p in r.performers %}<a href="{{ p.page }}" target="_blank" rel="noopener">{{ p.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
@@ -657,7 +672,13 @@
             title="{% if tiding.mine %}Take your upvote back{% else %}Upvote{% endif %}" aria-label="upvote">▲</button>
       <span class="score">{{ tiding.score }}</span></span>
     <span class="body">
+      {% if tiding.wiki.bands %}{% with w=tiding.wiki %}
+      <!-- A short post marked __POSTER__: its poster, whole, as its page on PickiPedia has it; its words stand for a title. -->
+      <article class="bands">{% for band in w.bands %}<p class="band" style="--n:{{ band.n }};--w:{{ band.w }}">{{ band.html|safe }}</p>{% endfor %}</article>
+      <div class="bands-by">{% if w.post.author.avatar %}<img src="{{ w.post.author.avatar }}" alt="" width="30" height="30">{% endif %}<span>{% if w.post.author.url %}<a class="who" href="{{ w.post.author.url }}" target="_blank" rel="noopener">{{ w.post.author.name }}</a>{% else %}<b class="who">{{ w.post.author.name }}</b>{% endif %}{% if w.post.published %} · {{ w.post.published }}{% endif %} · <a href="{{ tiding.url }}" target="_blank" rel="noopener">on PickiPedia</a> · <button type="button" class="copybands">copy the words</button></span></div>
+      {% endwith %}{% else %}
       <a class="title" href="{{ tiding.url }}" rel="noopener noreferrer" target="_blank">{{ tiding.title }}</a><span class="host">({{ tiding.host }})</span>{% if tiding.may_retitle %}<button type="button" class="retitle" data-tiding="{{ tiding.id }}" title="Give it another title">✎</button>{% endif %}
+      {% endif %}
       <div class="meta muted">{% if tiding.embed.kind == 'release' %}uploaded by {{ tiding.said_by|default:"someone" }} · promoted by {{ tiding.by|default:"someone" }}{% elif tiding.said_by == tiding.by %}posted and promoted by {{ tiding.by|default:"someone" }}{% else %}posted by {{ tiding.said_by|default:"someone" }} · promoted by {{ tiding.by|default:"someone" }}{% endif %}
         · {{ tiding.at|date:"M j, g:i A" }} · <a href="/moods/{{ tiding.mood }}/#m-{{ tiding.message }}" title="as said, in #{{ tiding.mood }}">in #{{ tiding.mood }}</a>{% if not work %} · <a class="share" href="/tidings/{{ tiding.id }}/" target="_top" title="This tiding's own address, to share: on a phone, the share sheet; elsewhere, copied">🔗 share</a>{% endif %}{% if tiding.may_withdraw %}<button type="button" class="withdraw" data-tiding="{{ tiding.id }}" data-back="/tidings/?embed=1" title="Take it off Tidings">take it off</button>{% endif %}
         {% if tiding.may_withdraw %}<button type="button" class="mute" data-mute="/api/tidings/{{ tiding.id }}/" title="{% if tiding.muted %}Its 'new comment by' lines are quiet in the Mood; click to hear them again{% else %}Keep this link's 'new comment by' lines out of the Mood{% endif %}">{% if tiding.muted %}🔇 muted in mood{% else %}🔊 in mood{% endif %}</button>{% endif %}</div>
@@ -667,10 +688,10 @@
       <div class="post"><div class="words">{{ tiding.post|safe }}</div></div>
       {% endif %}
       {% if tiding.tags %}<div class="tags">{% for tag in tiding.tags %}<span class="chip">#{{ tag }}</span>{% endfor %}</div>{% endif %}
-      {% if tiding.wiki %}{% with w=tiding.wiki %}
+      {% if tiding.wiki and not tiding.wiki.bands %}{% with w=tiding.wiki %}
       <!-- A PickiPedia page, as an article opens (Justin, 11 Nov: "the first couple paragraphs or so ... as well
            as a pic if there is one"): its picture, its first paragraphs (services/wiki_lead), and the way to the rest. -->
-      <article class="wikilead{% if w.post %} broadside{% if w.more %} more{% endif %}{% endif %}">
+      <article class="wikilead{% if w.post %} broadside{% if w.more %} more{% endif %}{% endif %}{% if w.file %} file{% endif %}">
         {% if w.post %}{% with post=w.post %}
         <!-- A post: the masthead its own page has on PickiPedia (wiki_lead.post_of), so that page is this one continued. -->
         <header class="bs-hero">
@@ -696,7 +717,7 @@
         <a class="readon" href="{{ tiding.url }}" target="_blank" rel="noopener">{% if w.post and w.more %}Keep reading on PickiPedia →{% elif w.more %}Read the rest on PickiPedia →{% else %}On PickiPedia →{% endif %}</a>
       </article>
       {% endwith %}{% endif %}
-      {% if tiding.embed %}<div class="embed" id="theEmbed">{% if tiding.embed.kind == 'iframe' %}<iframe src="{{ tiding.embed.src }}" title="{{ tiding.title }}" loading="lazy" allowfullscreen allow="autoplay; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>{% elif tiding.embed.kind == 'release' %}<video data-hls="{{ tiding.embed.hls }}" data-src="{{ tiding.embed.src }}" poster="{{ tiding.embed.poster }}" controls playsinline preload="metadata"></video>
+      {% if tiding.embed %}<div class="embed" id="theEmbed">{% if tiding.embed.kind == 'iframe' %}<iframe src="{{ tiding.embed.src }}" title="{{ tiding.title }}" loading="lazy" allowfullscreen allow="autoplay; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>{% elif tiding.embed.kind == 'release' %}{% if tiding.embed.warning %}<div class="cw">{% if tiding.embed.warning %}<button type="button" class="cwveil" aria-label="Content warning: {{ tiding.embed.warning }}. Show it"><span class="cwhead">⚠ Content warning</span><span class="cwsaid">{{ tiding.embed.warning }}</span><span class="cwshow">Show the video</span></button>{% endif %}{% endif %}<video data-hls="{{ tiding.embed.hls }}" data-src="{{ tiding.embed.src }}" poster="{{ tiding.embed.poster }}" controls playsinline preload="metadata"></video>{% if tiding.embed.warning %}</div>{% endif %}
         <!-- Each comment that names a moment ("2:14 that slide!") is a mark on this line, and a link that plays from it. -->
         <div class="moments" aria-label="Moments people talked about" hidden></div>
         <div class="speed" aria-label="Speed"></div>{% else %}<video src="{{ tiding.embed.src }}" controls preload="metadata"></video>
@@ -754,6 +775,9 @@
     const embed = document.getElementById('theEmbed');
     if (!embed) return;
     const v = embed.querySelector('video'), frame = embed.querySelector('iframe');
+    // Off to Rabbithole, where the same video plays: this one stops, so there is one sound.
+    const inRabbit = document.querySelector('.inrabbit a');
+    if (inRabbit && v) inRabbit.addEventListener('click', () => v.pause());
     const fmt = s => {
       s = Math.max(0, Math.floor(s));
       const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0');
@@ -1083,6 +1107,15 @@
     }
   })();
 </script>
+{% if tiding.wiki.bands %}<script>
+  // A poster's words, copied as they were written.
+  document.querySelector('.copybands').addEventListener('click', async e => {
+    const b = e.currentTarget, was = 'copy the words';
+    const words = [...document.querySelectorAll('.bands .band')].map(p => p.textContent.replace(/\s+/g, ' ').trim()).join('\n\n');
+    try { await navigator.clipboard.writeText(words); b.textContent = '✓ copied'; } catch (err) { b.textContent = "couldn't copy"; }
+    setTimeout(() => { b.textContent = was; }, 1500);
+  });
+</script>{% endif %}
 <script>
   // 🔗 share: the tiding's own address, never this frame's ?embed=1, which has no card where it's pasted
   // (Justin, 13 Nov). A phone's share sheet where there is one; else it's copied, and says so.
@@ -1091,7 +1124,7 @@
     if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
     e.preventDefault();
     const url = new URL(a.getAttribute('href'), location.origin).href;
-    const title = (document.querySelector('.thelink .title') || {}).textContent || document.title;
+    const title = JSON.parse(document.getElementById('tidingTitle').textContent) || document.title;
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
       try { await navigator.share({ title: title.trim(), url }); return; } catch (err) { if (err.name === 'AbortError') return; }
     }

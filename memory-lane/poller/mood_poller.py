@@ -76,7 +76,7 @@ except ImportError:  # run as a script from poller/
 
 logger = logging.getLogger('mood_poller')
 
-DEFAULT_BASE = 'https://memory-lane.maybelle.cryptograss.live'
+DEFAULT_BASE = 'https://memory-lane.maybelle.pickipedia.xyz'
 SILENT = '<silent/>'
 # A silent reply, with or without a reason: <silent/> or <silent>why</silent>; and a reaction instead of a
 # reply, <react emoji="🎻" to="re"/> (memory-lane services/reactions.py), which says nothing either; nor does a
@@ -244,11 +244,14 @@ class MoodAPI:
                                   headers={'Authorization': f'Bearer {self.key}'}, timeout=30)
         return response.status_code == 200
 
-    def running(self, slug, since):
-        """Say the agent's turn in `slug` is still running, since `since` (epoch seconds); None, that it ended."""
+    def running(self, slug, since, tasks=None):
+        """Say the agent's turn in `slug` is still running, since `since` (epoch seconds); None, that it ended.
+        `tasks`: the task lines a task's turn answers, so its answer goes to /tasks/ (memory-lane
+        services/task_answers.py)."""
         if not self.key:
             return False
-        response = self.http.post(f'{self.base}/api/moods/{slug}/running/', json={'since': since},
+        response = self.http.post(f'{self.base}/api/moods/{slug}/running/',
+                                  json={'since': since, **({'tasks': list(tasks)} if tasks else {})},
                                   headers={'Authorization': f'Bearer {self.key}'}, timeout=30)
         return response.status_code == 200
 
@@ -413,6 +416,53 @@ class FinalUsage:
         return {'type': 'usage', 'uuids': uuids, 'usage': usage, 'session_id': event.get('session_id')}
 
 
+class HowItStopped:
+    """The agent's own assistant events, held until their response says how it stopped, and posted with it.
+
+    With --include-partial-messages, Claude Code's assistant events carry stop_reason null: a response's stop
+    comes only in its message_delta. So a line said on the way to a tool call ("Now the tests.") reached the record
+    with no stop, and the page drew it as a post, and voice mode read it aloud, instead of folding it, dimmed,
+    into the steps it led to, as a stop of 'tool_use' does (Justin, #ops, 20 Dec 2026: "it was overwhelming in
+    voice mode"). Every lead-in since partial messages went on (2 Nov) was posted so. Held only while its
+    response is under way: the tool it calls can't run before that response ends, so nothing waits on it."""
+
+    def __init__(self):
+        self.held = collections.OrderedDict()  # a response's id: its events, oldest first
+        self.current = None  # the agent's own response under way (message_start)
+
+    def hold(self, event):
+        """True if this event waits for its response's stop."""
+        message = event.get('message') or {}
+        if (event.get('type') != 'assistant' or event.get('parent_tool_use_id') or not message.get('id')
+                or message.get('stop_reason') or message['id'] != self.current):
+            return False
+        self.held.setdefault(message['id'], []).append(event)
+        return True
+
+    def see(self, event):
+        """A stream_event: the events it lets go, each marked with how its response stopped."""
+        inner = event.get('event') or {}
+        if event.get('parent_tool_use_id'):
+            return []
+        if inner.get('type') == 'message_start':
+            self.current = (inner.get('message') or {}).get('id')
+            return []
+        if inner.get('type') != 'message_delta':
+            return []
+        stop = (inner.get('delta') or {}).get('stop_reason')
+        out = self.held.pop(self.current, [])
+        for held in out:
+            if stop:
+                held['message']['stop_reason'] = stop
+        return out
+
+    def rest(self):
+        """Whatever is still held (a stream that ended without its delta): let go as it is."""
+        out = [e for events in self.held.values() for e in events]
+        self.held.clear()
+        return out
+
+
 class StreamPoster:
     """Posts a running turn's events to its Mood as they come out of it.
 
@@ -507,6 +557,16 @@ class ClaudeCodeScreen:
               '{agent}: people coordinating among themselves, thanks, small talk that needs nothing. '
               'When in doubt, PASS.')
 
+    # Where its people set discretion to reserved: the screen holds to what reserved asks of the agent itself
+    # (Justin, #emergence, 17 Dec 2026: a bare link in #general woke magent on 'reserved', and it answered;
+    # "it probably makes sense to always screen reserved wakes"). In doubt, here, it lets the post go by.
+    RESERVED = ('You screen a group conversation for {agent}, an AI who takes part in it alongside people. Its people '
+                'have asked it to be reserved here: to speak up unasked only when it matters. PASS only if a new post '
+                'asks {agent} or the emergents something, corrects or answers something {agent} said, or brings news '
+                'that changes a decision someone is making. DISMISS everything else: a link shared without a question, '
+                'news, commentary, small talk, people talking among themselves. Answer with exactly one line: PASS or '
+                'DISMISS, then a few words of reason. When in doubt, DISMISS.')
+
     # A long quiet: is anything waiting on the agent? Waking it to wonder reads its
     # whole session, nothing cached after an hour away -- $2 to $3.40 a look at
     # 400k tokens of context, mostly to say nothing.
@@ -544,6 +604,10 @@ class ClaudeCodeScreen:
     def quiet(self, prompt):
         """After a long quiet: ('pass' or 'dismiss', reason, cost in USD), as for posts."""
         return self(prompt, system=self.QUIET)
+
+    def reserved(self, prompt):
+        """New posts in a Mood set to reserved: ('pass' or 'dismiss', reason, cost in USD), held to reserved's bar."""
+        return self(prompt, system=self.RESERVED)
 
     def __call__(self, prompt, system=None):
         """('pass' or 'dismiss', reason, cost in USD)."""
@@ -702,7 +766,15 @@ class ClaudeCodeWaker:
                # carry the count from its start, a handful of tokens (FinalUsage).
                '--include-partial-messages',
                # A helper's words and thinking too, not only its tool calls (#interfaces, 2 Nov).
-               '--forward-subagent-text']
+               '--forward-subagent-text',
+               # Its thinking as the API's summary of it, not omitted. Omitted is Claude Code's default: the stream
+               # and transcript keep an empty thinking block and its signature, so every Anthropic turn's thinking
+               # is "(the thinking itself was not recorded)", and a turn's posts read as if something before them
+               # was dropped (Justin, #ops, 20 Dec 2026: 'almost all the anthropic turns ... start with "Now the..."').
+               # maybelle-config's showThinkingSummaries never reached a turn: container_startup writes it to
+               # root's ~/.claude, and turns run as the emergent's own user. In -p, only this flag did it: tried on
+               # Claude Code 2.1.322, the setting gave 0 characters of thinking, the flag 77.
+               '--thinking-display', 'summarized']
         if full:
             # A wake only trusted people asked for: the agent's own tools and
             # MCP servers, as in its terminal (MoodPoller.full_tools_for).
@@ -794,7 +866,14 @@ class ClaudeCodeWaker:
         # stdin to warn through, so a ceiling here only ended long turns unanswered.
         guard, killed = LoopGuard(max_calls=CLAUDE_TOOL_MAX_CALLS), None
         asked = {}  # tool_use id -> (name, input): judged when its result comes back (LoopGuard.see)
-        final = FinalUsage()
+        final, stops = FinalUsage(), HowItStopped()
+
+        def post(event):
+            if on_event:
+                try:
+                    on_event(event)
+                except Exception as e:  # never let reporting stop the turn
+                    logger.warning(f'on_event failed: {e}')
         try:
             for raw in proc.stdout:
                 heard[0] = time.monotonic()
@@ -805,7 +884,9 @@ class ClaudeCodeWaker:
                 if not isinstance(event, dict):
                     continue
                 if event.get('type') == 'stream_event':
-                    # A response's pieces as they come: not posted, only its closing usage.
+                    # A response's pieces as they come: not posted, only how it stopped, and its closing usage.
+                    for held in stops.see(event):
+                        post(held)
                     event = final.see(event)
                     if event is None:
                         continue
@@ -841,13 +922,15 @@ class ClaudeCodeWaker:
                     # with the result, so the record keeps the turn's own cost.
                     event['run_cost_usd'] = max(0.0, float(event.get('total_cost_usd') or 0.0) - spent_before)
                     result = event
-                if on_event:
-                    try:
-                        on_event(event)
-                    except Exception as e:  # never let reporting stop the turn
-                        logger.warning(f'on_event failed: {e}')
+                    for held in stops.rest():
+                        post(held)
+                if stops.hold(event):
+                    continue
+                post(event)
             proc.wait()
         finally:
+            for held in stops.rest():  # killed or broken off: what it said is still posted
+                post(held)
             done.set()
         drain.join(5)
         self.last_result = dict(result or {})
@@ -964,14 +1047,29 @@ class Harnesses:
         return waker.compact(session_id, keep, **options) if hasattr(waker, 'compact') else None
 
     def catalog(self):
-        """Pi's list of what it can run, with Anthropic's models usable when Claude Code is here."""
+        """Pi's list of what it can run, with Anthropic's models usable when Claude Code is here, and those
+        Claude Code runs that Pi doesn't list yet (CLAUDE_CODE_MODELS)."""
         pi = self.wakers.get('pi')
         found = pi.catalog() if hasattr(pi, 'catalog') else None
         if found and 'claude-code' in self.wakers:
-            for vendor in found.get('vendors', ()):
-                if vendor.get('name') == 'anthropic':
-                    vendor['usable'] = True
+            vendors = found.setdefault('vendors', [])
+            anthropic = next((v for v in vendors if v.get('name') == 'anthropic'), None)
+            if anthropic is None:
+                anthropic = {'name': 'anthropic', 'models': []}
+                vendors.append(anthropic)
+            anthropic['usable'] = True
+            have = {m[0] for m in anthropic.setdefault('models', [])}
+            anthropic['models'] += [list(m) for m in CLAUDE_CODE_MODELS if m[0] not in have]
         return found
+
+
+# Anthropic's models Claude Code runs before Pi lists them: the model menu is Pi's list, so a model Anthropic
+# released after the Pi here was built is missing from it however new Claude Code is (Justin, #interfaces, 21 Dec
+# 2026: Opus 5.6 not in the menu after a Claude Code bump). Pi's own entry wins once it has one; this one can then go.
+CLAUDE_CODE_MODELS = (
+    ('claude-opus-5-6', 1000000),
+    ('claude-sonnet-5-6', 1000000),
+)
 
 
 # What a session started with none of its history is told, for finding it again. Who it is comes with every
@@ -1054,13 +1152,21 @@ def harness_new_opening(slug, was, now, instructions=True, texts=None):
 # brought in by another agent's handoff, or a task started for the agent
 # (memory-lane services/tasks.py). None is owed a wait, and only a wake
 # that carried one answers it.
-UNLISTENED = ('web', 'handoff', 'task')
+UNLISTENED = ('web', 'handoff', 'task', 'trouble')
 
 
 def signed_in_with_key(turn):
     """Typed into magenta by a person whose device was enrolled with an SSH key
     (mood_auth: tier 'key'), not signed in with PickiPedia (tier 'wiki')."""
     return turn.get('via') == 'web' and bool(turn.get('is_human')) and turn.get('tier') != 'wiki'
+
+
+def lent_tools(turn):
+    """Typed into magenta by a person signed in with PickiPedia while someone with an SSH key had lent them
+    waking with tools ('/lend <name> tools', memory-lane services/wake_loans.py; Justin, #ops, 14 Dec 2026).
+    Marked so as it was posted; a loan look-only, or none, says otherwise."""
+    return (turn.get('via') == 'web' and bool(turn.get('is_human')) and turn.get('tier') == 'wiki'
+            and turn.get('lent') == 'tools')
 
 
 FRESH_EVERY = timedelta(minutes=10)
@@ -1446,6 +1552,8 @@ def pronouns_shown(said, known):
 TYPING_NOTE = recovered('line', 'typing')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
 ANNOUNCED_NOTE = recovered('line', 'announced')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
 REACTED_NOTE = recovered('line', 'reacted')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
+BRIEF_MISSING = recovered('line', 'todo-brief-missing')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
+BRIEF_BEHIND = recovered('line', 'todo-brief-behind')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
 CANDIDATES_NOTE = recovered('line', 'candidates')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
 CANDIDATES_TOLD = 80   # candidates listed at most; the rest counted
 
@@ -1456,8 +1564,11 @@ def candidate_line(c):
     where = [c.get('branch') if c.get('number') else 'no pull request', c.get('who') or '',
              ', '.join(f'#{m}' for m in c.get('moods') or [])]
     draft = ' [draft]' if c.get('state') == 'draft' else ''
+    # Its author reads this on its next wake: from 17 to 22 Dec 2026, 30 of magenta's 41 merges went in failing a test,
+    # and only the ramp's pages had said so (magent and re, #docs-tests-qa and #emergence).
+    failed = f" [its tests failed: {c['failed']}console]" if c.get('failed') else ''
     about = f" {c['about']}" if c.get('about') and c['about'] != c.get('title') else ''
-    return f"- {c.get('ref')} ({'; '.join(w for w in where if w)}){draft}: {c.get('title') or ''}{about}".rstrip(': ')
+    return f"- {c.get('ref')} ({'; '.join(w for w in where if w)}){draft}{failed}: {c.get('title') or ''}{about}".rstrip(': ')
 
 
 CANDIDATES_CHANGED = recovered('line', 'candidates-changed')  # words: Cryptograss:Emergents/Wake (poller/wake_texts.md)
@@ -2186,7 +2297,13 @@ class MoodPoller:
         tools (justin, 2026-10-15: "you can wake an agent with tools, but only
         if you yourself have tools"), so a chain started by a trusted person
         keeps its tools. A PickiPedia sign-in, an agent woken look-only, or a
-        terminal session's turn wakes it look-only."""
+        terminal session's turn wakes it look-only. A PickiPedia sign-in does so
+        even when its name is in full_tools_for (re): its tools come only from a
+        loan of them, said so as it was posted ('/lend <name> tools'; memory-lane
+        services/wake_loans.py), never from the name, which is only as safe as
+        the sign-in behind it."""
+        if turn.get('tier') == 'wiki':
+            return lent_tools(turn)
         if turn['sender'] in self.full_tools_for or signed_in_with_key(turn):
             return True
         return not turn.get('is_human', True) and turn.get('full_tools') is True
@@ -2211,7 +2328,7 @@ class MoodPoller:
             turn = m['turn']
             # Its own words never wake it, but a handoff it sent itself from
             # another Mood does (the server lets those through only with
-            # `wake: yes`, a few an hour).
+            # `wake: yes`).
             if (turn['sender'] == self.agent and turn.get('via') != 'handoff') or turn['id'] in handled:
                 continue
             pending.setdefault(m['mood'], []).append(turn)
@@ -2334,7 +2451,9 @@ class MoodPoller:
             prompt = self.prompt(slug, owed, full=full, again=[i for f in cut_off for i in f.get('handed', ())])
             if cut_off:
                 prompt = cut_off_note(cut_off[0]['started']) + prompt
-        session, switched = (None, []) if fresh or lost or commands else self.session_for(slug, sessions)
+        how = {} if commands else self.task_how(owed)
+        session, switched = ((None, []) if fresh or lost or commands
+                             else self.session_for(slug, sessions, model=how.get('model')))
         if commands:
             session = sessions[0]
         if fresh:
@@ -2353,8 +2472,8 @@ class MoodPoller:
         self.state['handled'] = sorted(set(self.state['handled']) | set(settled))
         flight = self.take_off(slug, owed, str(uuid.uuid4()), command=bool(commands))
         self.save()
-        options = dict(effort=self.knob(slug, 'mention_effort', self.mention_effort), model=self.knob(slug, 'model'),
-                       full=full)
+        options = dict(effort=how.get('effort') or self.knob(slug, 'mention_effort', self.mention_effort),
+                       model=how.get('model') or self.knob(slug, 'model'), full=full)
         if not commands and (incorporate_of(owed) or handoff_of(owed)):
             options.update(self.handoff_options(slug))
         if commands:
@@ -2366,11 +2485,16 @@ class MoodPoller:
         if full and self.knob(slug, 'ultracode'):
             options['ultracode'] = True
         options['new_session'] = flight
+        # What it answers: memory-lane puts the answer on Tidings too, under whatever there asked
+        # (a comment, or a reply in a link's discussion) -- routed, not left to the agent to remember. A command's
+        # turn answers its post too, so the day's report names who typed it, not a self-awakening.
+        options['answers'] = [t['id'] for t in owed]
+        if not commands and all(t.get('via') == 'task' for t in owed):
+            # A task's turn: its answer goes to /tasks/, not the Mood's stream (memory-lane services/task_answers.py;
+            # Justin, #ramp, 20 Dec 2026).
+            options['tasks'] = [t['id'] for t in owed]
         if not commands:
             options['flight'] = flight
-            # What it answers: memory-lane puts the answer on Tidings too, under whatever there asked
-            # (a comment, or a reply in a link's discussion) -- routed, not left to the agent to remember.
-            options['answers'] = [t['id'] for t in owed]
 
         def settled_turn(_outcome):
             self.land(flight)
@@ -2756,7 +2880,7 @@ class MoodPoller:
 
     RUNNING_EVERY = 120  # seconds between "still running" (mood_view.RUNNING_FOR is 300)
 
-    def heartbeat(self, slug):
+    def heartbeat(self, slug, tasks=None):
         """Tell the Mood, until the returned event is set, that this agent's turn there is still running:
         a tool call can run half an hour and write nothing, and the record alone then reads it as dead
         (Justin, #usage, 28 Oct). Ends by saying it has ended, so the Mood needn't wait out the lapse."""
@@ -2767,7 +2891,10 @@ class MoodPoller:
 
         def say(value):
             try:
-                self.api.running(slug, value)
+                if tasks:
+                    self.api.running(slug, value, tasks=tasks)
+                else:
+                    self.api.running(slug, value)
             except Exception as e:  # the indicator lapsing is no reason to stall a turn
                 logger.warning(f'{slug}: could not say whether the turn is running: {e}')
 
@@ -2818,6 +2945,7 @@ class MoodPoller:
         new_session = options.pop('new_session', None) or str(uuid.uuid4())
         answers = options.pop('answers', None)
         crosstalk = options.pop('crosstalk', False)
+        tasks = options.pop('tasks', None)  # a task's turn: the task lines it answers (heartbeat)
         began = self.now().isoformat()
         if session_id is None:  # a new session starts in its Mood's directory; one resumed stays where it ran
             home = self.mood_dir(slug)
@@ -2883,7 +3011,7 @@ class MoodPoller:
                 limits[info.get('rateLimitType') or ''] = info
             if put:
                 put(event)
-        beating = self.heartbeat(slug)
+        beating = self.heartbeat(slug, tasks=tasks)
         try:
             new_session, reply = self.waker.wake(session_id, prompt, new_session_id=new_session,
                                                  on_event=on_event, stop=stop,
@@ -2943,6 +3071,8 @@ class MoodPoller:
     def prompt(self, slug, owed, full=False, again=()):
         if all(t.get('via') == 'web' for t in owed):
             why = 'this was posted from the web, where no session is listening.'
+        elif all(t.get('via') == 'trouble' for t in owed):
+            why = "voice mode reported a failure here; nobody typed this (memory-lane services/voice_trouble.py)."
         elif all(t.get('via') == 'task' for t in owed):
             why = 'one of your tasks was started here (memory-lane services/tasks.py).'
         elif all(t.get('via') in UNLISTENED and t.get('sender') == self.agent for t in owed):
@@ -2953,6 +3083,21 @@ class MoodPoller:
             why = 'another emergent mentioned you here, from its own session.'
         else:
             why = f'nobody answered this in {int(self.grace.total_seconds() // 60)} minutes.'
+        # Woken by a pin, no @ said (voice mode's pill; memory-lane services/wake_pins.py): say so, or the post
+        # reads as if it weren't to it at all.
+        pinned_by = sorted({t['sender'] for t in owed if t.get('summoned')})
+        if pinned_by:
+            why += (f" {' and '.join(pinned_by)} pinned you in voice mode here, so every voice memo they post here "
+                    "wakes you, @ or not.")
+        # Whose say-so a PickiPedia sign-in's wake rests on: the key holder who lent it (/lend), and how.
+        for t in owed:
+            if t.get('tier') == 'wiki' and t.get('lent'):
+                how = 'with your full tools' if t['lent'] == 'tools' else 'look-only'
+                by = t.get('lent_by') or 'someone with an SSH key'
+                why += (f" {t['sender']} signs in with PickiPedia; {by} lent them waking ({how}, until "
+                        f"{(t.get('lent_until') or '')[:16]}Z)."
+                        + (f" Your tools this turn rest on {by}'s trust in them." if t['lent'] == 'tools' else ''))
+                break
         lines = mention_opening(slug, why)
         budget = MAX_PROMPT_CHARS
         for turn in owed:
@@ -3114,7 +3259,7 @@ class MoodPoller:
         except Exception:
             page = None
         return (self.typing_lines(page, slug) + self.pronoun_lines(page) + self.local_time_lines(page) + self.announced_lines(slug, page) + self.reacted_lines(slug, page)
-                + self.nearmiss_lines(slug, page)
+                + self.nearmiss_lines(slug, page) + self.brief_lines(slug, page)
                 + self.candidates_slot(slug)
                 # Open polls, on every kind of wake: a quiet look too (re's review of #157).
                 + (open_polls(self.agent, page) if page else [])
@@ -3177,6 +3322,15 @@ class MoodPoller:
             if local:
                 shown.append(f'{"you" if name == self.agent else name} {local}')
         return ['', wake_line(self.texts, 'local-time', LOCAL_TIME_NOTE, said='; '.join(shown))] if shown else []
+
+    def brief_lines(self, slug, page):
+        """The Mood's to-do list has moved on from its summary, or waits on people with none: who's woken here knows
+        the work, so is asked to write it (Justin, #docs-tests-qa, 28 Dec 2026: "an always-updated executive summary")."""
+        behind = (page or {}).get('todo_brief') or {}
+        if behind.get('missing'):
+            return ['', wake_line(self.texts, 'todo-brief-missing', BRIEF_MISSING, slug=slug, count=behind['missing'])]
+        said = ', '.join(f'{behind[k]} {k}' for k in ('new', 'done') if behind.get(k))
+        return ['', wake_line(self.texts, 'todo-brief-behind', BRIEF_BEHIND, slug=slug, said=said)] if said else []
 
     def typing_lines(self, page, slug=None):
         """Who is typing or recording here right now (Justin, 28 Oct: "the emergents are able to see both and
@@ -3410,9 +3564,18 @@ class MoodPoller:
                 poster.close()
 
 
-    def session_for(self, slug, sessions):
+    @staticmethod
+    def task_how(owed):
+        """{'model', 'effort'} a task's page asks for (memory-lane services/tasks.py), over the Mood's settings:
+        only when every turn owed is a task's, so a person's post that comes in with it is answered as the Mood
+        is set. Two tasks asking differently: the first's."""
+        if not owed or not all(t.get('via') == 'task' for t in owed):
+            return {}
+        return {k: next((t[k] for t in owed if t.get(k)), None) for k in ('model', 'effort')}
+
+    def session_for(self, slug, sessions, model=None):
         """(session, opening): which of the agent's sessions in `slug` (newest first) a turn there
-        resumes, and what it's told first. The newest, unless the Mood's model runs on the other of two
+        resumes, and what it's told first. The newest, unless the Mood's model (or the task's, `model`) runs on the other of two
         harnesses (Harnesses): then that harness's newest, told it has been away; past the size cap
         (the Mood's session_cap_mb, else SESSION_BYTES_CAP), a new session, told why; with none, a new
         session (None), told where to catch up. Only asked once the newest is this machine's."""
@@ -3428,7 +3591,7 @@ class MoodPoller:
         harness_for = getattr(self.waker, 'harness_for', None)
         if harness_for is None:
             return newest, []
-        harness, was = harness_for(self.knob(slug, 'model')), self.waker.owner(sessions[0])
+        harness, was = harness_for(model or self.knob(slug, 'model')), self.waker.owner(sessions[0])
         if was in (None, harness):
             return sessions[0], []
         own = next((s for s in sessions if self.waker.wakers[harness].can_wake(s)), None)
@@ -3569,7 +3732,9 @@ class MoodPoller:
                                  'Recent conversation, newest last; ► marks what is new:', '',
                                  *lines[-60:], '',
                                  f'Should {self.agent} look closely at the new posts?'])
-            verdict, reason, screen_cost = self.screen(prompt)
+            # Reserved has a bar of its own, which the screen holds to; normal lets anything in doubt through.
+            ask = self.screen.reserved if discretion == 'reserved' and hasattr(self.screen, 'reserved') else self.screen
+            verdict, reason, screen_cost = ask(prompt)
             self.spend(screen_cost)
             if verdict == 'dismiss':
                 if not self.dry_run and not self.api.quiet(slug, reason or 'not for me', by='screen', cost=screen_cost):
@@ -3782,8 +3947,10 @@ class MoodPoller:
         since = self.state['since']
         ordered = sorted((m['turn'] for m in mentions), key=lambda t: t['created_at'])
         seen = {t['id']: t['created_at'] for t in ordered}
+        # A handoff the agent sent itself is owed a turn as anyone's mention is: held behind a turn under
+        # way, it must come back from the API on the next pass (11 Dec 2026: two were held, then gone).
         owed = [parse_time(t['created_at']) for t in ordered
-                if t['sender'] != self.agent and t['id'] not in handled]
+                if (t['sender'] != self.agent or t.get('via') == 'handoff') and t['id'] not in handled]
         for turn in ordered:
             # The API returns created_at > since, so since must stay strictly
             # before anything still owed, even a mention at the same instant.

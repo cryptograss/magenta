@@ -46,7 +46,7 @@ class MemoCutoffTest(TestCase):
         self.assertIn('syncScreenWake()', html)
         # Background loop and wait ticks stay silent while recording a memo.
         self.assertIn('if (on) { keepAwake(false); reader.pause();', html)
-        self.assertIn('if (readNow === now && !readHeld && !readRecording)', html)
+        self.assertIn('if (readNow === now && !readHeld && !readRecording && reader.paused)', html)
         # Audible alert chime and #voiceMode warning bar with record-again & discard.
         self.assertIn('drop: [[587.3, .13]', html)
         self.assertIn('alertDrop()', html)

@@ -16,6 +16,7 @@ import re
 from urllib.parse import unquote, urlparse
 
 from django.conf import settings
+from django.utils.functional import cached_property
 
 MACHINERY_SENDERS = {'tool-result', 'system'}
 # Claude Code's own notes to an agent (an isMeta line: "Already available in this conversation: ..."): kept,
@@ -34,7 +35,7 @@ NEW_MOOD_SOURCE = 'mood-new'
 WORK_SOURCE = 'work'  # services/work_pages.SOURCE: the line a work's page hangs on, never drawn
 EVENT_SOURCES = ('deploy', INTERRUPT_SOURCE, NEW_MOOD_SOURCE, 'wiki', 'release', 'access', 'wiki-upload', 'handoff',
                  'merged', 'release-draft', 'tiding-comment', 'agent-settings', 'task', 'instructions', 'sprint-note', 'bloom-note',
-                 'helper', 'alarm', 'wiki-missed', 'wiki-hook', 'work')  # work: services/work_pages.py, a work's page opened  # wiki-missed: services/wiki_changes.py; wiki-hook: services/wiki_hooks.py  # helper: a helper its run stopped before it reported (views_runner.finish_turn); alarm: services/alarms.py  # wiki: services/wiki_feed.py; access: services/access.py; wiki-upload: services/wiki_upload.py; handoff: services/handoff.py; merged: services/todo.py; release-draft: services/delivery_kid.py
+                 'helper', 'alarm', 'alarm-line', 'wiki-missed', 'wiki-hook', 'work')  # work: services/work_pages.py, a work's page opened  # wiki-missed: services/wiki_changes.py; wiki-hook: services/wiki_hooks.py  # helper: a helper its run stopped before it reported (views_runner.finish_turn); alarm: services/alarms.py  # wiki: services/wiki_feed.py; access: services/access.py; wiki-upload: services/wiki_upload.py; handoff: services/handoff.py; merged: services/todo.py; release-draft: services/delivery_kid.py
 # Words posted into a Mood directly, not typed into a session: from the
 # composer, or attested with a key (magenta.sh attest).
 POSTED = ('mood-web', 'mood-attest')
@@ -94,17 +95,33 @@ _TOOLS = re.compile(r'^\s*<tools\s+to="([^"<>]{1,600})"\s*/>\s*$')
 # The same shape, other asks (Justin, 29 Oct): <merge to="…"/> -> a merge asked of a person (🪢),
 # <deploy to="…"/> -> a redeploy (🖥️). Both posted as a line in the Mood and an icon by its title,
 # as the tools ask is, until the event lands (a full-tools wake, a merged event, a deploy event).
-_MERGE = re.compile(r'^\s*<merge\s+to="([^"<>]{1,600})"\s*/>\s*$')
+_MERGE = re.compile(r'^\s*<merge\s+to="([^"<>]{1,600})"(?:\s+deploy="([^"<>]{0,200})")?\s*/>\s*$')
 _DEPLOY = re.compile(r'^\s*<deploy\s+to="([^"<>]{1,600})"\s*/>\s*$')
 # The same asks after words, one or several at the very end (Justin, 31 Oct, #interfaces: every merge and redeploy
 # ask that night went out as text, since each came with a sentence saying what it was for). The words are said,
 # and each ask stands as it would alone; only the tags are taken out of the words.
-_ASK_TAIL = re.compile(r'\s*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"\s*/>\s*$')
+_ASK_TAIL = re.compile(r'\s*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"(?:\s+deploy="([^"<>]{0,200})")?\s*/>\s*$')
 ASK_EMOJI = {'tools': '🔨', 'merge': '🪢', 'deploy': '🖥️'}  # Justin, 1 Nov
 
 
-def _ask_reason(kind, to):
-    """How an ask reads in the Mood: 'requested a merge for #313', from its to="…"."""
+# A merge ask names what the merge will need deployed: deploy="maybelle, hunter", or deploy="none" (Justin, #ramp,
+# 21 Dec 2026: "let's have that form specify which servers need redeploy for that CB, so that the merge and redeploy
+# are unified. Currently, there are occasions when you forget to request redeploy"). Its servers go on the standing
+# list of deploys at once (tools_ask._need), waiting on the merge; one that names none says so in its line.
+THEN = ' · then redeploy '
+NO_DEPLOY = ' · no redeploy needed'
+UNSAID = ' · ⚠ which servers to redeploy not said'
+
+
+def _ask_reason(kind, to, deploy=None):
+    """How an ask reads in the Mood: 'requested a merge for #313', from its to="…" (and a merge's deploy="…")."""
+    if kind == 'merge':
+        said = ' '.join((deploy or '').replace(',', ' ').split())
+        # Unsaid: the reason as it always read; the line under the words says it's missing (timeline, UNSAID).
+        then = '' if not said else NO_DEPLOY if said.lower() == 'none' else THEN + said[:120]
+        return _ask_reason('merge-words', to) + then
+    if kind == 'merge-words':
+        kind = 'merge'
     to = to.split()
     if kind == 'deploy':
         return 'requested a redeploy of ' + ' '.join((to[1:] if to and to[0].lower() in ('to', 'of', 'for') else to)[:10])
@@ -117,7 +134,7 @@ def _ask_reason(kind, to):
 # Or on a line of its own anywhere, words after it too (Justin, 10 Nov: "I see <merge to=…/> instead of getting the
 # merge ask" -- magent had closed with a goodnight under it). Not in a fenced code block: a tag shown there is an
 # example. A tag inside a sentence, or in backticks, is still words.
-_ASK_LINE = re.compile(r'^[ \t]*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"\s*/>[ \t]*$', re.M)
+_ASK_LINE = re.compile(r'^[ \t]*<(tools|merge|deploy)\s+to="([^"<>]{1,600})"(?:\s+deploy="([^"<>]{0,200})")?\s*/>[ \t]*$', re.M)
 _FENCED = re.compile(r'```.*?(?:```|\Z)', re.S)
 
 
@@ -130,14 +147,16 @@ def trailing_asks(text):
         m = _ASK_TAIL.search(words)
         if not m:
             break
-        tail.insert(0, {'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2))})
+        tail.insert(0, {'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2), m.group(3)),
+                        **({'unsaid': True} if m.group(1) == 'merge' and not (m.group(3) or '').strip() else {})})
         words = words[:m.start()]
     fences = [(f.start(), f.end()) for f in _FENCED.finditer(words)]
     asks, kept, at = [], [], 0
     for m in _ASK_LINE.finditer(words):
         if any(a <= m.start() < b for a, b in fences):
             continue
-        asks.append({'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2))})
+        asks.append({'type': m.group(1), 'reason': _ask_reason(m.group(1), m.group(2), m.group(3)),
+                     **({'unsaid': True} if m.group(1) == 'merge' and not (m.group(3) or '').strip() else {})})
         kept.append(words[at:m.start()])
         at = m.end() + (words[m.end():m.end() + 1] == '\n')  # the line goes, its newline with it
     asks += tail
@@ -160,7 +179,8 @@ def quiet_reason(text):
         for kind, pattern in (('tools', _TOOLS), ('merge', _MERGE), ('deploy', _DEPLOY)):
             ask = pattern.match(text or '')
             if ask:
-                return {'reason': _ask_reason(kind, ask.group(1)), 'by': '', 'type': kind}
+                return {'reason': _ask_reason(kind, ask.group(1), ask.group(2) if kind == 'merge' else None), 'by': '',
+                        'type': kind}
         take = _TAKE.match(text or '')
         if take:
             to = take.group(1).split()
@@ -246,10 +266,15 @@ _IMAGE = re.compile(r'!\[([^\]\n]*)\]\((/(?:moods|motions)/media/[0-9a-f]{64}\.(
 _MD_LINK = re.compile(r'\[([^\]]+)\]\((https?://[^)\s]+)\)')
 # [label](a stored recording): a voice memo, played in place (services/voice.py).
 _AUDIO = re.compile(r'\[([^\]\n]*)\]\((/(?:moods|motions)/media/[0-9a-f]{64}\.(?:webm|ogg|m4a|mp3|wav))\)')
+# [name.pdf](a stored PDF): a link by its name, opened in a tab of its own (services/media.pdf_markdown).
+_PDF = re.compile(r'\[([^\]\n]+)\]\((/(?:moods|motions)/media/[0-9a-f]{64}\.pdf)\)')
 _URL = re.compile(r'(https?://(?:(?!&quot;|&#x27;|&lt;|&gt;)[^\s<>"\x01\x02])+)')
 # Placeholders the renderer uses for markup it has already made; never input.
 _PLACEHOLDER_CHARS = re.compile(r'[\x00\x01\x02]')
-_TRAILING_PUNCT = '.,;:!?)]\'"'
+# After a URL, these close the sentence, or the **bold**, *soft* or ~~struck~~ the URL sits in. A link
+# that swallowed the stars was to a page nobody has: https://delivery-kid.pickipedia.xyz/** (Skyler,
+# #uploads-and-embeds, 15 Dec 2026: "both of those links are not working").
+_TRAILING_PUNCT = '.,;:!?)]\'"*~'
 _HEADING = re.compile(r'^#{1,6}\s+(.+)$')
 _BULLET = re.compile(r'^\s*[-*–]\s+(.*)$')
 _NUMBERED = re.compile(r'^\s*(\d+)[.)]\s+(.*)$')
@@ -303,6 +328,8 @@ def _release_embed(cid):
     player = (f'<video controls preload="none" playsinline data-hls="{hls}" data-src="{src}"{poster}></video>'
               if found['kind'] == 'video' else f'<audio controls preload="none" src="{src}"></audio>')
     mark = '🎬' if found['kind'] == 'video' else '🎵'
+    if found.get('warning'):
+        player = f'<span class="cw">{embeds.veil(found["warning"])}{player}</span>'
     return f'<span class="embed release">{player}<a class="caption" href="{page}"{_OUT}>{mark} {title}</a></span>'
 
 
@@ -317,7 +344,9 @@ def _page_embed(title):
 
 
 _COMMONS_FILE = re.compile(r'^https://commons\.wikimedia\.org/wiki/((?:File|Image):[^\s?#<>"]+)$')
-_GATEWAY_CID = re.compile(r'^https://ipfs\.delivery-kid\.cryptograss\.live/ipfs/([A-Za-z0-9]{46,64})/?$')
+# delivery-kid's gateway, by its name now and by the one older messages carry (cryptograss.live lapsed,
+# 13 Dec 2026).
+_GATEWAY_CID = re.compile(r'^https://ipfs\.delivery-kid\.(?:pickipedia\.xyz|cryptograss\.live)/ipfs/([A-Za-z0-9]{46,64})/?$')
 
 
 def _wikilink(match):
@@ -354,8 +383,21 @@ def pickipedia_page(url):
     return (title, section) if title else None
 
 
+# Our servers' names under cryptograss.live, which lapsed on 13 Dec 2026: magenta, hunter, maybelle, delivery-kid and
+# the names under them. Each is the same name under pickipedia.xyz now, and an old link in the record is drawn to the
+# new one, so a click reaches us whoever holds the old domain (Justin, #ops, 14 Dec 2026). The words stay as written;
+# only where the link goes moves. The apex (cryptograss.live's own site) and pickipedia.cryptograss.live are left.
+_MOVED = re.compile(r'^https?://((?:[\w-]+\.)*(?:magenta|hunter|maybelle|delivery-kid))\.cryptograss\.live(?=[:/?#]|$)',
+                    re.I)
+
+
+def moved(url):
+    """`url`, with an old cryptograss.live name of one of our servers moved to its pickipedia.xyz name."""
+    return _MOVED.sub(lambda m: f'https://{m.group(1)}.pickipedia.xyz', url, count=1)
+
+
 def _image(match):
-    alt, url = match.group(1), match.group(2)
+    alt, url = match.group(1), moved(match.group(2))
     if _ours(url):
         # A picture stored here is shown small and opened larger, neither of them the whole file:
         # SHOWN_KB in the thread, LARGE_KB in the lightbox, the stored bytes behind "full size"
@@ -544,6 +586,10 @@ def event_line(content):
         return f"💬 {by or 'someone'} commented on {c.get('title', 'Tidings')}" + (f": {said}" if said else '')
     if kind == 'merged':
         return f"✓ {c.get('pull') or c.get('title', 'a pull request')}{commit} merged{by_}: {c.get('title', '')}".rstrip(': ')
+    if kind == 'closed':  # the merge sheet's Close (merge_orders.announce_merged)
+        owner, _, topic = str(c.get('branch') or '').partition('/')
+        named = f"{owner}'s {topic}" if topic else (c.get('branch') or 'a branch')
+        return f"✕ Closed{by_}: {named}, in {c.get('repo', '')}{commit}: {c.get('reason', '')}".rstrip(': ')
     if kind == 'release':
         return f"💿 a new release: {c.get('title') or c.get('cid', '')}{by_}"
     if kind == 'release-draft':
@@ -692,13 +738,38 @@ def client_parts(msg):
 
 
 def from_wiki_tier(msg):
-    """Posted from a PickiPedia (wiki-tier) device: its @agent is just text."""
+    """Posted from a PickiPedia (wiki-tier) device. Its @agent is just text, unless waking was lent (wakes_nobody)."""
     return 'wiki' in client_parts(msg)
 
 
+def lent(msg):
+    """Posted from a PickiPedia sign-in while waking was lent to its sender (services/wake_loans.py)."""
+    return 'lent' in client_parts(msg)
+
+
+def wakes_nobody(msg):
+    """A PickiPedia sign-in's post with no loan of waking behind it: its @agent is just text. A lent one wakes:
+    its tier is still 'wiki' to the poller, and its turn says 'lent' (turn_payload)."""
+    return from_wiki_tier(msg) and not lent(msg)
+
+
+def loan_payload(msg):
+    """What a post's turn says of a loan of waking behind it: {'lent': 'look' or 'tools', 'lent_by', 'lent_until'},
+    or {'lent': ''}. Tools only if the post was marked so as it was made; the loan's row says who lent it."""
+    if not (from_wiki_tier(msg) and lent(msg)):
+        return {'lent': ''}
+    from . import wake_loans
+    out = {'lent': 'tools' if 'tools' in client_parts(msg) else 'look'}
+    row = wake_loans.at(msg.sender_id, msg.created_at)
+    if row is not None:
+        out.update(lent_by=row.lent_by, lent_until=row.until.isoformat())
+    return out
+
+
 def _trim_url(url):
-    """(url, tail): sentence punctuation after a URL isn't part of it. A
-    closing parenthesis is, when it closes one the URL opened, as in
+    """(url, tail): sentence punctuation after a URL isn't part of it, nor
+    the stars or tildes that close the emphasis it sits in. A closing
+    parenthesis is, when it closes one the URL opened, as in
     /wiki/Tony_Rice_(guitarist)."""
     tail = ''
     while url and url[-1] in _TRAILING_PUNCT:
@@ -722,6 +793,21 @@ def yarn_clip(url):
     return match.group(2) if match and match.group(1) in YARN_HOSTS else None
 
 
+# An Instagram post or reel (Justin, 1 Dec: "we need some kind of way to show instagram vids here. I hate to
+# say it, but it's true"): a card that becomes Instagram's own embed when pressed, as a Yarn clip does. Nothing
+# is asked of Instagram, by this server or a reader's browser, until someone presses it.
+_INSTAGRAM = re.compile(r'https://(?:www\.)?instagram\.com/(?:[A-Za-z0-9_.]{1,30}/)?(p|reels?|tv)/([A-Za-z0-9_-]{5,40})/?'
+                        r'(?:\?[^#\s]*)?(?:#\S*)?$')
+
+
+def instagram_post(url):
+    """'reel/<code>', 'p/<code>' or 'tv/<code>' when url is an Instagram post's page, else None."""
+    match = _INSTAGRAM.match(url)
+    if not match:
+        return None
+    return f'{"reel" if match.group(1).startswith("reel") else match.group(1)}/{match.group(2)}'
+
+
 # A clip of our own (`magenta.sh clips save`, models.YarnClip with made_by): /clips/<id> here.
 _OWN_CLIP = re.compile(r'https?://[a-z0-9.-]+(?::\d+)?/clips/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?$')
 
@@ -740,7 +826,7 @@ def own_clip_card(clip, url):
         return None
     still = f' data-still="{found.still.url}"' if found.still else ''
     caption = html.escape(found.caption, quote=True)
-    return (f'<a class="yarn own" href="{url}" data-yarn="{clip}" data-kept="{found.media.url}"{still} '
+    return (f'<a class="yarn own" href="{moved(url)}" data-yarn="{clip}" data-kept="{found.media.url}"{still} '
             f'data-own="1" title="{caption}">▶ {caption or "clip"}</a>')
 
 
@@ -846,6 +932,10 @@ def _link_url(match):
     own = own_clip(url)
     if own and (card := own_clip_card(own, url)):
         return card + tail
+    post = instagram_post(url)
+    if post:
+        what = 'Instagram reel' if post.startswith('reel/') else 'Instagram video' if post.startswith('tv/') else 'Instagram post'
+        return f'<a class="insta" href="{url}" data-insta="{post}"{_OUT}>▶ {what}</a>{tail}'
     clip = yarn_clip(url)
     if clip:
         # Kept here already (services/yarn_kept.py): ▶ plays our copy, never asking Yarn.
@@ -858,12 +948,12 @@ def _link_url(match):
         title, section = page
         label = html.escape(title + (f' § {section}' if section else ''), quote=False)
         return f'<a class="wikilink" href="{url}"{_OUT}>{label}</a>{tail}'
-    return f'<a href="{url}"{_OUT}>{url}</a>{tail}'
+    return f'<a href="{moved(url)}"{_OUT}>{url}</a>{tail}'
 
 
 def plain_links(text):
     """The web links in what was said that show as plain links -- not a picture, a release, a page
-    of PickiPedia, a Yarn clip or a message here -- in order, each once: the ones a card is for
+    of PickiPedia, a Yarn clip, an Instagram post or a message here -- in order, each once: the ones a card is for
     (services/unfurl.py)."""
     text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
     text = _INLINE_CODE.sub(' ', text)
@@ -872,12 +962,30 @@ def plain_links(text):
         url, _ = _trim_url(match.group(1))
         if url in found or urlparse(url).hostname in OWN_HOSTS:
             continue
-        if _link_url(match).startswith(f'<a href="{url}"'):
+        if _link_url(match).startswith(f'<a href="{moved(url)}"'):
             found.append(url)
     return found
 
 
-OWN_HOSTS = {'magenta.cryptograss.live', 'memory-lane.maybelle.cryptograss.live'}
+# Ours, by today's names and by those older messages carry (cryptograss.live lapsed, 13 Dec 2026).
+OWN_HOSTS = {'magenta.pickipedia.xyz', 'memory-lane.maybelle.pickipedia.xyz',
+             'magenta.cryptograss.live', 'memory-lane.maybelle.cryptograss.live'}
+
+
+def wiki_alone(text):
+    """PickiPedia pages whose address is a line of its own in what was said, in order, each once: pasted to
+    be shared, each gets a card (services/unfurl.py) as any other site's link does (Justin, #interfaces, 3 Dec
+    2026). A page's address amid words stays the link it shows as, its title, with no card."""
+    text = re.sub(r'```.*?(```|$)', ' ', text or '', flags=re.S)
+    found = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not _URL.fullmatch(line):
+            continue
+        url, _ = _trim_url(line)
+        if url == line and url not in found and pickipedia_page(url):
+            found.append(url)
+    return found
 
 
 def _inline(text, mentionable=()):
@@ -911,9 +1019,17 @@ def _inline(text, mentionable=()):
     text = _IMAGE.sub(lambda m: stash(_image(m)), text)
     text = _WIKILINK.sub(lambda m: stash(_wikilink(m)), text)
     text = _AUDIO.sub(lambda m: stash(f'<span class="memo">{m.group(1)}</span>'
-                                      f'<audio controls preload="none" src="{m.group(2)}" title="{m.group(1)}"></audio>'), text)
-    text = _MD_LINK.sub(lambda m: stash(f'<a href="{m.group(2)}"{_OUT}>{m.group(1)}</a>'), text)
-    text = _URL.sub(lambda m: stash(_link_url(m)), text)
+                                      f'<audio controls preload="none" src="{moved(m.group(2))}" title="{m.group(1)}"></audio>'), text)
+    text = _PDF.sub(lambda m: stash(f'<a class="pdf" href="{m.group(2)}"{_OUT}>{m.group(1)}</a>'), text)
+    text = _MD_LINK.sub(lambda m: stash(f'<a href="{moved(m.group(2))}"{_OUT}>{m.group(1)}</a>'), text)
+    def bare(match):
+        # What follows the URL stays in the text, so the bold or strike it closes still closes.
+        linked, (_, tail) = _link_url(match), _trim_url(match.group(1))
+        if tail and linked.endswith(tail):
+            return stash(linked[:-len(tail)]) + tail
+        return stash(linked)
+
+    text = _URL.sub(bare, text)
     text = _CANDIDATE.sub(lambda m: stash(link) if (link := _candidate_link(m)) else m.group(0), text)
     text = _HASH.sub(lambda m: stash(_hash_link(m)), text)
     if mentionable:
@@ -1102,8 +1218,14 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
     """
     from conversations.models import ThinkingEntity
 
+    from .task_answers import answer_of, windows
+
     speakers = set(ThinkingEntity.objects.values_list('name', flat=True))
-    rows = mood.messages.filter(is_sidechain=False).select_related('sender', 'tooluse', 'thought')
+    answers = windows(mood)  # a task's answer is on /tasks/, not here (Justin, #ramp, 20 Dec 2026)
+    # What tools sent back is never an item, and is most of an emergent's bytes: left in the database, not read here
+    # and dropped. sender__thinkingentity: who is a person, for every turn at once (turn_payload).
+    rows = (mood.messages.filter(is_sidechain=False).exclude(sender_id='tool-result')
+            .select_related('sender__thinkingentity', 'tooluse', 'thought'))
     if after is not None:
         rows = rows.filter(created_at__gt=after.created_at)
     if start is not None:
@@ -1118,11 +1240,15 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
         if msg.source_file == WORK_SOURCE:
             return None
         if msg.source_file in EVENT_SOURCES and isinstance(msg.content, dict):
+            if msg.content.get('quiet') and msg.source_file in ('alarm', 'task'):
+                return None  # what Jenkins said, and the wake it made: on /alarms/; #ops has 'alarm-line' (services/alarms.py)
             return ('event', msg, msg.content)  # a server redeployed, someone stopped an agent: a line in the thread
         if msg.sender_id == HARNESS:
             text = prose(msg.content)
             return ('note', msg, text) if text else None
         if msg.sender_id in MACHINERY_SENDERS or msg.sender_id not in speakers:
+            return None
+        if answers and answer_of(msg, answers):
             return None
         if hasattr(msg, 'tooluse'):
             return ('step', msg, None)
@@ -1147,7 +1273,8 @@ def timeline(mood, after=None, before=None, limit=None, start=None):
                 return None
         words, asks = trailing_asks(text)
         if asks:  # its asks, each a line under its words, as a reply of only the ask shows it
-            text = words + '\n\n' + '\n'.join(f"{ASK_EMOJI[a['type']]} {a['reason']}" for a in asks)
+            text = words + '\n\n' + '\n'.join(f"{ASK_EMOJI[a['type']]} {a['reason']}{UNSAID if a.get('unsaid') else ''}"
+                                               for a in asks)
         return ('turn', msg, text)
 
     if limit is None:
@@ -1281,6 +1408,7 @@ def model_label(model):
 # would have cost through the API. The first prefix that matches is the model's;
 # a model not listed gets no price rather than a guess.
 PRICES = (
+    ('claude-opus-5-6', (4.00, 20.00, 0.20, 8.00)),
     ('claude-opus-5-5', (4.00, 20.00, 0.20, 8.00)),
     ('claude-opus-5', (5.00, 25.00, 0.50, 10.00)),
     ('claude-opus-4-8', (5.00, 25.00, 0.50, 10.00)),
@@ -1288,6 +1416,8 @@ PRICES = (
     ('claude-opus-4-6', (5.00, 25.00, 0.50, 10.00)),
     ('claude-sonnet-5', (2.00, 10.00, 0.20, 4.00)),     # Sonnet 5.5 and Sonnet 5
     ('claude-sonnet-4-6', (3.00, 15.00, 0.30, 6.00)),
+    ('claude-fable-5-2', (8.00, 40.00, 0.20, 16.00)),
+    ('claude-mythos-5-2', (8.00, 40.00, 0.20, 16.00)),
     ('claude-fable-5-1', (10.00, 50.00, 0.25, 20.00)),
     ('claude-mythos-5-1', (10.00, 50.00, 0.25, 20.00)),
     ('claude-fable-5', (10.00, 50.00, 1.00, 20.00)),
@@ -1444,16 +1574,37 @@ def attestation_of(msg):
     return {k: c.get(k, '') for k in ('signed', 'signature', 'key', 'namespace')}
 
 
-def turn_payload(msg, text, mentionable=()):
+class TurnLookups:
+    """What every turn_payload asks that is the same for each: read once for a page of them, not once a turn
+    (each was a query, or a file of the shared cache unpickled: 190 of them in #general, 31 Dec 2026)."""
+
+    @cached_property
+    def agents(self):
+        return agent_names()
+
+    @cached_property
+    def uploaded(self):
+        from .tiding_links import uploaded
+        return uploaded()
+
+    @cached_property
+    def tidings(self):
+        from .tiding_links import by_message
+        return by_message()
+
+
+def turn_payload(msg, text, mentionable=(), lookups=None):
     from . import tiding_links
     from .links import linked_from
     # A ```voice block is how its writer wants it read aloud: performed, not shown.
     # A ```handoff block went to another Mood (services/handoff.py): a line says so, not the block.
     from .handoff import split as split_handoffs
     from .voice import split_voices
-    if from_wiki_tier(msg):
+    lookups = lookups or TurnLookups()
+    if wakes_nobody(msg):
         # Signed in with PickiPedia: an @emergent is plain text, not a mention (Justin, 3 Nov). People still are.
-        mentionable = set(mentionable) - agent_names()
+        # Unless waking was lent to them (services/wake_loans.py).
+        mentionable = set(mentionable) - lookups.agents
     text, directions = split_voices(text)
     text, _ = split_handoffs(text)
     target, said = reply_to(text)
@@ -1461,8 +1612,10 @@ def turn_payload(msg, text, mentionable=()):
     return {
         'voiced': bool(directions),
         'mobile': 'mobile' in client_parts(msg),  # posted from a phone or tablet
-        # Signed in with PickiPedia, not an SSH key: chat and mentions of people only.
+        # Signed in with PickiPedia, not an SSH key: chat and mentions of people only. Still 'wiki' when waking
+        # was lent; 'lent' says how ('look' or 'tools'), and the poller gives full tools only for 'tools'.
         'tier': 'wiki' if from_wiki_tier(msg) else None,
+        **loan_payload(msg),
         # Several blocks (auditions, a dialogue): one ▶ each, named for its voice.
         'voices': [d['voice'] or 'the house voice' for d in directions] if len(directions) > 1 else [],
         'attested': attestation_of(msg),
@@ -1486,8 +1639,8 @@ def turn_payload(msg, text, mentionable=()):
         # Who linked here, or replied (services/links.py): shown under it.
         'linked_from': linked_from(msg.id),
         # Its links, which can be put on Tidings, and the one that is (services/tiding_links.py).
-        'links': tiding_links.links_in(said),
-        'tidings': tiding_links.by_message().get(str(msg.id), []),
+        'links': tiding_links.links_of(msg.id, said, lookups.uploaded),
+        'tidings': lookups.tidings.get(str(msg.id), []),
         # A poll (services/polls.py): drawn as its card, its votes from the Mood's 'polls'.
         'poll': poll_of(said, mentionable),
     }
@@ -1673,24 +1826,44 @@ def running_in(slug, now=None):
     return {agent: r for agent, r in (cache.get(_running_key(slug)) or {}).items() if now - r['at'] < RUNNING_FOR}
 
 
-def set_running(slug, agent, since=None, now=None):
-    """`agent`'s turn in `slug` is running, since `since` (epoch seconds); None says it has ended."""
+def set_running(slug, agent, since=None, now=None, tasks=None):
+    """`agent`'s turn in `slug` is running, since `since` (epoch seconds); None says it has ended. `tasks`: the
+    task lines the turn answers, when it is a task's: at its end, each is stamped with its answer's window
+    (services/task_answers.py), and the stream leaves the answer to /tasks/."""
     from django.core.cache import cache
     import time
     now = now or time.time()
     running = running_in(slug, now)
     if since is not None:
-        running[agent] = {'since': since, 'at': now}
+        running[agent] = {'since': since, 'at': now, **({'tasks': [str(t) for t in tasks][:10]} if tasks else {})}
     else:
-        running.pop(agent, None)
+        ended = running.pop(agent, None)
+        if ended and ended.get('tasks'):
+            from .task_answers import stamp
+            stamp(slug, agent, ended['since'], now, ended['tasks'])
     cache.set(_running_key(slug), running, RUNNING_FOR)
     return running
+
+
+def _at_rest(mood, now=None):
+    """Whether nobody can be at work here, told by one quick look: nothing but the system's own lines for
+    ACTIVITY_WINDOW, and no runner holding or running a turn. _activity says None for every agent then, after
+    reading a hundred rows and more for each, tool results and all."""
+    import time
+    now = now or time.time()
+    if held_in(mood.slug, now) or running_in(mood.slug, now):
+        return False
+    newest = (mood.messages.filter(is_sidechain=False).exclude(sender_id='system').order_by('-created_at')
+              .values_list('created_at', flat=True).first())
+    return newest is None or now - newest.timestamp() > ACTIVITY_WINDOW
 
 
 def activity(mood, now=None, only=None):
     """What an agent in this Mood is doing now, or None: see _activity.
     Someone stopping the agent since that began ends it at once, without
     waiting for its runner to notice."""
+    if _at_rest(mood, now):
+        return None
     doing = _activity(mood, now, only)
     if doing and doing['doing'] != 'held':
         stopped = latest_interrupt(mood, doing['emergent'])
@@ -1706,6 +1879,8 @@ def activities(mood, now=None):
     thinking, as activity() says only whose line is newest). Each is read from its own
     lines and the posts that name it, as activity() reads them all."""
     from conversations.models import ThinkingEntity
+    if _at_rest(mood, now):
+        return []
     agents = sorted(ThinkingEntity.objects.filter(is_biological_human=False).values_list('name', flat=True))
     found = [a for a in (activity(mood, now, only=agent) for agent in agents) if a]
     return sorted(found, key=lambda a: a['since'])
@@ -1715,7 +1890,7 @@ def latest_interrupt(mood, agent=None):
     """{'emergent', 'by', 'at', 'at_ts'} for the newest time someone stopped
     `agent` (any agent, if None) here; None if nobody ever has."""
     for msg in (mood.messages.filter(source_file=INTERRUPT_SOURCE).order_by('-created_at')
-                .only('content', 'timestamp', 'created_at')[:20]):
+                .only('content', 'timestamp', 'created_at', 'mood')[:20]):  # mood: see last_said
         c = msg.content if isinstance(msg.content, dict) else {}
         if agent is None or c.get('agent') == agent:
             at = _when(msg)
@@ -1773,7 +1948,7 @@ def _activity(mood, now=None, only=None):
 
     def named_in(msg):
         # A wiki-tier post's @agent is just text: no agent is waking for it.
-        return [] if from_wiki_tier(msg) else [n for n in addressed_in(prose(msg.content), agents, by=msg.sender_id)]
+        return [] if wakes_nobody(msg) else [n for n in addressed_in(prose(msg.content), agents, by=msg.sender_id)]
     if only:  # a post for someone else neither wakes this agent nor ends its turn
         recent = [m for m in recent if m.source_file not in POSTED or only in named_in(m)]
         # Nor a wake addressed to another: the poller's prompt opens that agent's new session before the
@@ -2017,8 +2192,10 @@ def last_said(mood, scan=200):
     Not an agent's silences (the dots), nor its thinking and tool calls on the
     way to one, nor the system's rows (a redeploy, a rename, a turn's tally):
     a Mood where an agent quietly looked and let it pass hasn't become active."""
+    # .only() from mood.messages names 'mood' too: Django reads it off every row to tie it to this Mood, and left out
+    # it was a query a row, up to 200 of them each time a word landed here (31 Dec 2026).
     rows = (mood.messages.filter(is_sidechain=False, thought__isnull=True, tooluse__isnull=True, toolresult__isnull=True)
-            .exclude(sender_id__in=MACHINERY_SENDERS).order_by('-created_at').only('content', 'created_at')[:scan])
+            .exclude(sender_id__in=MACHINERY_SENDERS).order_by('-created_at').only('content', 'created_at', 'mood')[:scan])
     oldest = None
     for msg in rows:
         oldest = msg.created_at

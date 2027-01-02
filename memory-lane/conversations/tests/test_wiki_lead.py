@@ -1,6 +1,7 @@
 """A PickiPedia page on Tidings, drawn as an article's opening (Justin, 11 Nov, #interfaces: "pickipedia pages
 posted as tidings need to have a special look ... the first couple paragraphs or so ... as well as a pic")."""
 
+import time
 import uuid
 from unittest import mock
 
@@ -8,7 +9,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 
 from conversations.models import Message, Mood, ThinkingEntity, Tiding
-from conversations.services.wiki_lead import is_post, lead_of, post_of, title_of
+from conversations.services.wiki_lead import bands, is_post, lead_of, post_of, title_of
 
 BASE = 'https://pickipedia.xyz'
 URL = f"{BASE}/wiki/Kuba's_Last_Merged_Commits:_the_story_of_arthel159"
@@ -34,9 +35,42 @@ class TitleTest(TestCase):
         self.assertEqual(title_of(URL, BASE), "Kuba's Last Merged Commits: the story of arthel159")
         self.assertEqual(title_of(f'{BASE}/wiki/Kuba_Hejhal#Music', BASE), 'Kuba Hejhal')
         self.assertEqual(title_of(f'{BASE}/wiki/Doc%20Watson', BASE), 'Doc Watson')
-        for url in (f'{BASE}/wiki/Special:Search', f'{BASE}/wiki/File:Kuba.jpeg', f'{BASE}/wiki/Release:Qmabc',
+        self.assertEqual(title_of(f'{BASE}/wiki/File:Kuba.jpeg', BASE), 'File:Kuba.jpeg')  # a page too (3 Dec)
+        self.assertEqual(title_of(f'{BASE}/wiki/Image:Kuba.jpeg', BASE), 'File:Kuba.jpeg')
+        for url in (f'{BASE}/wiki/Special:Search', f'{BASE}/wiki/Release:Qmabc',
                     f'{BASE}/wiki/Kuba_Hejhal?action=edit', 'https://example.com/wiki/Kuba_Hejhal', f'{BASE}/wiki/'):
             self.assertIsNone(title_of(url, BASE), url)
+
+
+class FileLeadTest(TestCase):
+    """A File: page on Tidings: its picture, large, then what its page says."""
+
+    def test_the_picture_then_its_words(self):
+        from conversations.services.wiki_lead import _fetch
+
+        class Wiki:
+            def get(self, url, params=None, timeout=None, headers=None):
+                class A:
+                    def __init__(self, body):
+                        self.body = body
+
+                    def json(self):
+                        return self.body
+                if params.get('action') == 'parse':
+                    return A({'parse': {'text': '<div class="mw-parser-output"><h2>Summary</h2><p>Saturday night on '
+                                                'the porch at the Hillberry, everyone in.</p><h2>Licensing</h2>'
+                                                '<p>Released under CC BY-SA 4.0 by its author.</p></div>'}})
+                return A({'query': {'pages': [{'imageinfo': [{
+                    'mime': 'image/jpeg', 'url': f'{BASE}/images/a/ab/Porch.jpg', 'width': 4000, 'height': 3000,
+                    'thumburl': f'{BASE}/images/thumb/a/ab/Porch.jpg/1600px-Porch.jpg', 'thumbwidth': 1600,
+                    'thumbheight': 1200}]}]}})
+
+        lead = _fetch('File:Porch.jpg', BASE, Wiki())
+        self.assertTrue(lead['file'])
+        self.assertEqual((lead['picture']['src'], lead['picture']['width'], lead['picture']['page']),
+                         (f'{BASE}/images/thumb/a/ab/Porch.jpg/1600px-Porch.jpg', 1600, f'{BASE}/wiki/File:Porch.jpg'))
+        self.assertEqual(len(lead['paragraphs']), 1)
+        self.assertIn('the porch at the Hillberry', lead['paragraphs'][0])
 
 
 class LeadTest(TestCase):
@@ -398,7 +432,7 @@ class PostOfTest(TestCase):
             'headline': 'My Long Forgotten Dream', 'kicker': '', 'dek': '',
             'author': {'name': 'Justin Holmes', 'url': f'{BASE}/wiki/User:JMyles',
                        'avatar': f'{BASE}/images/thumb/a/ab/Justin.jpg/96px-Justin.jpg'},
-            'published': '29 January 2026', 'reads': "8 minutes' read"})
+            'published': '29 January 2026', 'poster': False, 'reads': "8 minutes' read"})
         short = {**POST_CARD, 'post': {**POST_CARD['post'], 'minutes': 1, 'kicker': '  Letters to\nemergents ',
                                        'published': 'when'}}
         got = post_of(short, BASE)
@@ -502,3 +536,104 @@ class PostPageTest(TestCase):
             html = self.client.get(f'/tidings/{self.tiding.id}/?embed=1').content.decode()
         rule = html[html.index('.wikilead.broadside a.wiki, .wikilead.broadside a.ext {'):]
         self.assertIn('text-decoration: underline;', rule[:rule.index('}')])
+
+
+SHORT = ('<div class="mw-parser-output"><p>One of the few rights I believe is absolute is the right to copy ideas/sounds/'
+         'energies to which you are <a href="/wiki/A/B" title="x">otherwise</a> privy.</p><p>You can learn our tradition - and '
+         'make it your own.</p><p>The <b>core</b> of peace &amp; justice.</p>\n<!-- limit report --></div>')
+CARD = {'kind': 'post', 'post': {'headline': 'The Right To Copy', 'kicker': '', 'dek': '', 'minutes': 1, 'poster': True,
+                                 'published': '2026-12-28T01:27:20Z',
+                                 'author': {'name': 'Some Picker', 'url': f'{BASE}/wiki/User:Picker', 'avatar': None}}}
+
+
+class BandsTest(TestCase):
+
+    def test_every_paragraph_is_a_band_its_words_as_written(self):
+        found = bands(SHORT, BASE)
+        self.assertEqual(len(found), 3)
+        self.assertIn('ideas/<wbr>sounds/<wbr>energies', found[0]['html'])
+        self.assertIn(f'href="{BASE}/wiki/A/B"', found[0]['html'])  # an address is not broken
+        self.assertNotIn('<a', found[0]['plain'])
+        self.assertIn('otherwise privy.', found[0]['plain'])
+        self.assertEqual(found[2]['html'], 'The <b>core</b> of peace &amp; justice.')
+        self.assertLess(float(found[2]['n']), float(found[0]['n']))  # shorter is louder
+        self.assertEqual([b['w'] for b in found], [9, 9, 8])
+
+    def test_a_paragraph_that_is_one_link_is_a_band_too(self):
+        self.assertEqual(len(bands('<div class="mw-parser-output"><p>A line.</p><p><a href="/wiki/A">A</a></p></div>', BASE)), 2)
+
+    def test_not_a_poster_after_all(self):
+        for html in ('<p>A line.</p><h2>Next</h2><p>More.</p>', '<p>A line.</p>' * 9, '<p>' + 'word ' * 260 + '</p>', ''):
+            self.assertEqual(bands(f'<div class="mw-parser-output">{html}</div>', BASE), [])
+
+
+class PosterPageTest(TestCase):
+    """A short post marked __POSTER__, on Tidings: its first band on the list, all of it on its page."""
+
+    def setUp(self):
+        cache.clear()
+        self.justin, _ = ThinkingEntity.objects.get_or_create(name='justin', defaults={'is_biological_human': True})
+        self.url = f'{BASE}/wiki/User:Picker/The_Right_To_Copy'
+        said = Message.objects.create(id=uuid.uuid4(), sender=self.justin, mood=Mood.objects.create(slug='general', title='general'),
+                                      content=self.url, source_file='mood-web', timestamp=1)
+        self.tiding = Tiding.objects.create(message=said, url=self.url, by=self.justin, title='User:Picker/The Right To Copy')
+        # A reading made behind the page is made at once here.
+        spawn = mock.patch('conversations.services.mood_cache.spawn', side_effect=lambda fn, *args: fn(*args))
+        spawn.start()
+        self.addCleanup(spawn.stop)
+
+    def wiki(self, text=SHORT, card=CARD):
+        def get(url, params=None, **kwargs):
+            answer = mock.Mock()
+            answer.json.return_value = {'parse': {'text': text}} if params['action'] == 'parse' else {'pagecard': [card]}
+            return answer
+        return mock.patch('requests.get', side_effect=get)
+
+    def page(self, path=''):
+        return self.client.get(f'/tidings/{path}?embed=1').content.decode()
+
+    def test_its_page_is_the_poster(self):
+        with self.wiki():
+            html = self.page(f'{self.tiding.id}/')
+        self.assertEqual(html.count('<p class="band"'), 3)
+        self.assertNotIn('<article class="wikilead', html)
+        self.assertNotIn('<a class="title"', html)
+        self.assertIn('Some Picker', html)
+        self.assertIn('28 December 2026', html)
+
+    def test_the_list_never_waits_for_the_wiki_and_draws_it_at_the_next_look(self):
+        with self.wiki():
+            first, second = self.page(), self.page()
+        self.assertIn('>User:Picker/The Right To Copy</a>', first)
+        self.assertIn('<span class="band">One of the few rights', second)
+        self.assertEqual(second.count('<span class="band stripe"'), 2)
+        self.assertNotIn('<a class="title"', second)
+
+    def test_a_silent_wiki_leaves_what_was_drawn(self):
+        with self.wiki():
+            self.page()
+        with mock.patch('requests.get', side_effect=OSError('down')), \
+             mock.patch('conversations.services.wiki_lead.time.time', return_value=time.time() + 3600):
+            self.page()
+            self.assertIn('<span class="band">', self.page())
+
+    def test_an_edit_is_on_the_list_at_the_next_look(self):
+        from conversations.services import wiki_changes
+        with self.wiki():
+            self.page()
+        with self.wiki(SHORT.replace('One of the few', 'One of the many')):
+            wiki_changes.forget('User:Picker/The_Right_To_Copy')
+            self.assertIn('One of the many', self.page())
+        with self.wiki(card={**CARD, 'post': {**CARD['post'], 'poster': False}}):
+            wiki_changes.forget('User:Picker/The_Right_To_Copy')
+            self.assertNotIn('<span class="band">', self.page())
+
+    def test_a_post_that_is_no_poster_opens_as_posts_do(self):
+        with self.wiki(card={**CARD, 'post': {**CARD['post'], 'poster': False}}):
+            html = self.page(f'{self.tiding.id}/')
+        self.assertIn('<article class="wikilead broadside', html)
+        self.assertNotIn('class="band"', html)
+
+    def test_its_type_is_served(self):
+        got = self.client.get('/moods/caprasimo.woff2')
+        self.assertEqual((got.status_code, got['Content-Type'], got.content[:4]), (200, 'font/woff2', b'wOF2'))

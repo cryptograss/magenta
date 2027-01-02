@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from pathlib import Path
+import hashlib
 import os
 from dotenv import load_dotenv
 
@@ -33,7 +34,10 @@ SECRET_KEY = os.getenv('DJANGO_SECRET_KEY') or 'django-insecure-zqun#rs1hda@a#za
 DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
 
 # Base allowed hosts
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.hunter.cryptograss.live', 'memory-lane', '5.78.83.4', 'justin-arthel', '172.18.0.2']
+# Hunter's previews: pickipedia.xyz since cryptograss.live lapsed (13 Dec 2026), and the old
+# name still, for as long as it answers.
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.hunter.pickipedia.xyz', '.hunter.cryptograss.live', 'memory-lane',
+                 '5.78.83.4', '172.18.0.2']
 
 # Add any additional hosts from environment
 extra_hosts = os.getenv('DJANGO_ALLOWED_HOSTS', '')
@@ -51,6 +55,8 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'conversations',
+    'whirly',
+    'dropoff',
 ]
 
 MIDDLEWARE = [
@@ -58,6 +64,7 @@ MIDDLEWARE = [
     # of JSON uncompressed. (Django's GZip pads against BREACH.)
     'django.middleware.gzip.GZipMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whirly.app.OwnHost',  # at Whirly's own hostname, only Whirly
     'conversations.middleware.BannerMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -116,6 +123,14 @@ DATABASES = {
         'CONN_HEALTH_CHECKS': True,
     }
 }
+
+# Whirly (booking: contacts, deal terms, lodging) keeps its tables in a database of its own, on the
+# same Postgres, as the same user (Justin and magent, #interfaces.other-web, 16 Dec 2026): magenta's
+# own is mostly public, Whirly's is all private. Branch previews connect as memory_lane_preview,
+# which maybelle gives no CONNECT on it, and its dumps are its own. whirly/routers.py sends Whirly's
+# models here; a settings module without this alias (CI's SQLite) keeps them in 'default'.
+DATABASES['whirly'] = {**DATABASES['default'], 'NAME': os.getenv('WHIRLY_DB_NAME', 'magenta_whirly')}
+DATABASE_ROUTERS = ['whirly.routers.WhirlyRouter']
 
 # The watcher posts transcript lines in batches, and one line can hold a
 # base64 screenshot (1 MB+). Django's 2.5 MB default refused such batches
@@ -242,7 +257,7 @@ ELEVENLABS_API_KEY = os.getenv('ELEVENLABS_API_KEY', '')
 # makes one). Unset: no push, and the bell notifies only while a page is open.
 WEBPUSH_VAPID_PRIVATE_KEY = os.getenv('WEBPUSH_VAPID_PRIVATE_KEY', '')
 # Who push services may contact about our pushes: a mailto: or https: URL.
-WEBPUSH_CONTACT = os.getenv('WEBPUSH_CONTACT', 'https://magenta.cryptograss.live')
+WEBPUSH_CONTACT = os.getenv('WEBPUSH_CONTACT', 'https://magenta.pickipedia.xyz')
 # Signing in with PickiPedia (conversations/services/wiki_auth.py): the
 # client registered at the wiki's Special:OAuthConsumerRegistration. Unset:
 # no wiki sign-in, only SSH keys.
@@ -260,6 +275,14 @@ PICKIPEDIA_UPLOAD_CLIENT_SECRET = os.getenv('PICKIPEDIA_UPLOAD_CLIENT_SECRET', '
 # ReleaseDraft page. Unset: the composer takes pictures only.
 DELIVERY_KID_UPLOAD_KEY = os.getenv('DELIVERY_KID_UPLOAD_KEY', '')
 DELIVERY_KID_URL = os.getenv('DELIVERY_KID_URL', '')
+# Where magenta is, for the links it writes elsewhere (the wiki, the front page, notices). One
+# setting, read from the environment; MAGENTA_URL is the same, by the name some services use.
+MAGENTA_PUBLIC_URL = os.getenv('MAGENTA_PUBLIC_URL', 'https://magenta.pickipedia.xyz').rstrip('/')
+MAGENTA_URL = MAGENTA_PUBLIC_URL
+# Whirly's own hostname, where it's an app of its own (whirly/app.py). Unset: no app.
+WHIRLY_APP_HOST = os.getenv('WHIRLY_APP_HOST', '').strip().lower()
+if WHIRLY_APP_HOST:
+    ALLOWED_HOSTS.append(WHIRLY_APP_HOST)
 # Whose faces are in a picture (conversations/services/faces.py): the faces service on hunter
 # (memory-lane faces/), and its key, faces_api_key in the vault. Unset: no "Who's in it?".
 FACES_URL = os.getenv('FACES_URL', '')
@@ -287,7 +310,7 @@ MOOD_RECOVERY_PUBLIC_KEY = os.getenv('MOOD_RECOVERY_PUBLIC_KEY', '')
 # and branches.json is served from it at /api/branches/. Missing: GitHub is asked instead.
 GITHOUSE_DIR = os.getenv('GITHOUSE_DIR', '/srv/git')
 # Jenkins, read anonymously for the ramp's red and green (branch-tests; services/ramp.test_runs).
-JENKINS_URL = os.getenv('JENKINS_URL', 'https://maybelle.cryptograss.live')
+JENKINS_URL = os.getenv('JENKINS_URL', 'https://maybelle.pickipedia.xyz')
 # The merge button (services/merge_orders.py; Plan, section 10): who may press it (githouse_mergers, as
 # deployed), and memory-lane's key to sign with. githouse checks both again; no key, no button.
 GITHOUSE_MERGERS = tuple(n.strip().lower() for n in os.getenv('GITHOUSE_MERGERS', '').split(',') if n.strip())
@@ -303,6 +326,10 @@ GITHUB_WEBHOOK_SECRET = os.getenv('GITHUB_WEBHOOK_SECRET', '')
 # (X-Magenta-Signature); the hooks for the page run at once (conversations/services/wiki_hooks.py).
 # Unset: the minute sweep alone, and no push is expected.
 WIKI_HOOK_SECRET = os.getenv('WIKI_HOOK_SECRET', '')
+# Rabbithole's relay, on the wiki's box, says here what is said in a dig (conversations/services/digs.py), with a key
+# made from that secret: maybelle-config's rabbithole-together role makes the same one, so the vault has nothing new to
+# hold, and the relay is never given the secret itself. Unset: nobody can.
+DIG_KEY = hashlib.sha256(f'digs:{WIKI_HOOK_SECRET}'.encode()).hexdigest() if WIKI_HOOK_SECRET else ''
 # A merged pull request's to-do item, ticked on PickiPedia too (conversations/services/todo_ticks.py):
 # a bot password with "Edit existing pages" and "High-volume (bot) access". Unset: ticked in magenta only.
 PICKIPEDIA_TODO_BOT_USER = os.getenv('PICKIPEDIA_TODO_BOT_USER', '')
@@ -311,6 +338,7 @@ PICKIPEDIA_TODO_BOT_PASSWORD = os.getenv('PICKIPEDIA_TODO_BOT_PASSWORD', '')
 # Who may kick, ban, scram (AZ5) and lift, with their SSH key
 # (conversations/views_admin.py): "justin,skyler". Unset, nobody can.
 MOOD_ADMINS = tuple(n.strip().lower() for n in os.getenv('MOOD_ADMINS', '').split(',') if n.strip())
+
 
 # Hosts a Mood may embed images from by URL, besides its own stored media.
 MOOD_IMAGE_HOSTS = {'pickipedia.xyz', 'www.pickipedia.xyz', 'upload.wikimedia.org', 'raw.githubusercontent.com',
@@ -325,7 +353,7 @@ MOOD_ALLOWED_SIGNERS = os.getenv('MOOD_ALLOWED_SIGNERS', '')
 # Django knows the request was https and a POST's Origin matches its own
 # host. CSRF_TRUSTED_ORIGINS is only for *other* origins allowed to post
 # here: exact hosts, never a wildcard -- every preview on hunter is a
-# *.hunter.cryptograss.live origin, and none of them should post here.
+# *.hunter.pickipedia.xyz origin, and none of them should post here.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 CSRF_TRUSTED_ORIGINS = [f'https://{h}' for h in ALLOWED_HOSTS
                         if '.' in h and not h.startswith('.') and not h[0].isdigit()]

@@ -53,6 +53,10 @@ KNOBS = {
 }
 GLOBAL_KNOBS = {
     'consider_usd_per_day': (10.0, 'Dollars a day across screens and considerations (mentions not counted).'),
+    # A task's turn on the Claude plan (Claude Code) reports the API's list price, not what's paid: it counts toward
+    # the task's cap divided by this (Justin, #ops, 20 Dec 2026: "divide anthropic usage by 5 or something").
+    'task_plan_divisor': (5.0, "A task's turns on the Claude plan count toward its cap at list price divided by "
+                               "this: 1, list price; 5, a fifth. Pi's count at what was billed."),
     'voice_usd_per_day': (10.0, 'Dollars a day for voice: messages read aloud and memos transcribed (ElevenLabs).'),
     'voice': ('', "The voice messages are read in unless one directs otherwise: a name from /api/voice/voices/. "
                   "Empty: the first ElevenLabs offers."),
@@ -145,8 +149,10 @@ ANSI = ['#000000', '#0000aa', '#00aa00', '#00aaaa', '#aa0000', '#aa00aa', '#aa55
 _CELL = re.compile(r'^(?:\.?|[0-9a-f]|#[0-9a-f]{6})$')
 # The page behind a name, and its ink, light and dark (moods.html's --bg/--panel and --ink).
 PAGES = (('#fbfaf7', '#1f1d1a'), ('#ffffff', '#1f1d1a'), ('#161417', '#ece7e1'), ('#1f1c20', '#ece7e1'))
-ON_ITS_BACK = 3.0   # a letter against a background it chose: WCAG's least for large text
-ON_THE_PAGE = 1.6   # a letter in a colour, on the page's own (either theme): never near-invisible
+# The least contrast a letter of the name may have; moods.html's lookProblem has the same two. A fifth less than
+# they were, 3.0 and 1.6 (Justin, #interfaces, 22 Dec 2026).
+ON_ITS_BACK = 2.4    # against a background it chose
+ON_THE_PAGE = 1.28   # in a colour, on the page's own (either theme): never near-invisible
 
 
 def cells(codes):
@@ -314,6 +320,14 @@ def clean(key, value):
         value = str(value or '').strip().lower()
         if value and not re.fullmatch(r'#[0-9a-f]{6}', value):
             raise Invalid(f'{key}: a colour as #rrggbb')
+        return value
+    if key == 'task_plan_divisor':
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            raise Invalid('task_plan_divisor: a number')
+        if not 1 <= value <= 100:
+            raise Invalid('task_plan_divisor: from 1 to 100')
         return value
     if key == 'voice_usd_per_day':
         try:

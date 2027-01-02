@@ -375,6 +375,60 @@ async def handle_read_mood(arguments):
     return [types.TextContent(type="text", text=text)]
 
 
+def voice_log_text(who=None, start=None, end=None, mood=None, kinds=None, limit=200):
+    """Voice's own rows, oldest first: what a person's reader did with each clip (heard: ended, paused, failed,
+    yielded...), what was made for them and how long ElevenLabs took (spoken), memos heard (transcribed), and
+    failures voice mode reported (trouble). Justin, #ramp, 11 Dec 2026: "make a way for magent to read them"."""
+    from django.utils import timezone
+    from django.utils.dateparse import parse_datetime
+    from conversations.models import Message
+    from conversations.services.voice import SOURCE
+    rows = Message.objects.filter(source_file=SOURCE)
+    if who:
+        rows = rows.filter(content__by=who)
+    if mood:
+        rows = rows.filter(mood__slug=mood.lstrip('#'))
+    kinds = [k.strip() for k in (kinds or '').split(',') if k.strip()]
+    if kinds:
+        rows = rows.filter(content__type__in=kinds)
+
+    def when(value):
+        t = parse_datetime(str(value)) if value else None
+        if t is not None and t.tzinfo is None:
+            t = t.replace(tzinfo=datetime.timezone.utc)
+        return t
+    since, until = when(start), when(end)
+    if start and since is None or end and until is None:
+        return "from and until are ISO times (2026-12-11T20:05:00Z)."
+    if since is None and until is None:
+        since = timezone.now() - datetime.timedelta(hours=1)
+    if since:
+        rows = rows.filter(created_at__gte=since)
+    if until:
+        rows = rows.filter(created_at__lte=until)
+    limit = max(1, min(int(limit or 200), 1000))
+    found = list(rows.select_related('mood').order_by('-created_at')[:limit])[::-1]
+    if not found:
+        return 'No voice rows there.'
+    skip = {'type', 'by', 'key', 'media', 'voice', 'request_id'}
+    lines = [f"{len(found)} voice rows, oldest first" + (' (the newest of more)' if len(found) == limit else '') + ':']
+    for m in found:
+        c = m.content if isinstance(m.content, dict) else {}
+        details = ' '.join(f"{k}={v}" for k, v in c.items() if k not in skip and v not in ('', None, False))
+        lines.append(f"{m.created_at.strftime('%H:%M:%S')}Z #{m.mood.slug if m.mood else '?'} {c.get('type')} "
+                     f"{c.get('by', '')} {details}".rstrip())
+    return '\n'.join(lines)
+
+
+async def handle_voice_log(arguments):
+    arguments = arguments or {}
+    text = await sync_to_async(with_fresh_connection(
+        lambda: voice_log_text(arguments.get('who'), arguments.get('from'), arguments.get('until'),
+                               arguments.get('mood'), arguments.get('kinds'), arguments.get('limit', 200))
+    ))()
+    return [types.TextContent(type="text", text=text)]
+
+
 # Tool registry - maps tool names to handlers
 async def handle_list_threads(arguments):
     """List distinct threads, most recently active first"""
@@ -428,4 +482,5 @@ TOOL_HANDLERS = {
     "search_messages": handle_search_messages,
     "get_recent_work": handle_get_recent_work,
     "random_messages": handle_random_messages,
+    "voice_log": handle_voice_log,
 }

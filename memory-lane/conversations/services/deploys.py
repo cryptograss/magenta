@@ -42,6 +42,8 @@ import re
 
 from django.core.cache import cache
 
+from . import deploy_needs
+
 log = logging.getLogger(__name__)
 
 KEY = 'deploys:queue'
@@ -182,9 +184,10 @@ def _mine(server, repo, merge, held):
     return bool(touched & set(PATHS.get(server, ()) + SHARED))
 
 
-def owed(server, runs=None, finished=None):
+def owed(server, runs=None, finished=None, limit=MERGES_SHOWN):
     """[{'repo', 'branch', 'commit', 'at', 'who', 'subject', 'link', 'by_time'}]: every merge waiting for this
-    box's next deploy, newest first. by_time marks one read from the deploy's clock rather than its commit."""
+    box's next deploy, newest first. by_time marks one read from the deploy's clock rather than its commit.
+    limit=None reads them all: what deploy_needs clears by must not stop at the twelve a card shows."""
     from . import githouse, ramp, servers as srv
     from .todo_types import _started
     runs = ramp.running() if runs is None else runs
@@ -202,7 +205,7 @@ def owed(server, runs=None, finished=None):
         # so a merge is owed until a deploy *started* after it -- not one that merely finished after (re, 26 Nov).
         since = _started(last) if by_time else None
         found = merges(repo, since_commit=running or '',
-                       since_ts=max(since, _month_ago()) if by_time else None)
+                       since_ts=max(since, _month_ago()) if by_time else None, limit=limit or 2000)
         for merge in found:
             if not _mine(server, repo, merge, held):
                 continue
@@ -211,7 +214,7 @@ def owed(server, runs=None, finished=None):
                         'subject': merge['subject'], 'by_time': by_time,
                         'link': _link(repo, merge)})
     out.sort(key=lambda m: m['at'] or 0, reverse=True)
-    return out[:MERGES_SHOWN]
+    return out[:limit] if limit else out
 
 
 def _month_ago():
@@ -398,7 +401,10 @@ def queue(fresh=False):
         log.warning('deploys: running: %s', e)
     all_asks = {}
     try:
-        all_asks = asks()
+        from .todo import all_todos
+        items = (all_todos() or {}).get('items') or []
+        all_asks = asks(items)
+        deploy_needs.from_todo(items)   # the old way of asking, folded into the standing list while any are left
     except Exception as e:  # noqa: BLE001 -- the lists are PickiPedia's; the boxes stand without them
         log.warning('deploys: asks: %s', e)
     boxes = []
@@ -420,21 +426,39 @@ def queue(fresh=False):
         except Exception as e:  # noqa: BLE001 -- githouse unreadable: the box still says what has merged
             log.warning('deploys: coming %s: %s', name, e)
             soon = []
+        try:
+            deploy_needs.sync_merged(name, waiting)
+            needs = deploy_needs.standing(name)[name]
+            done_lately = deploy_needs.cleared(name, limit=6)
+        except Exception as e:  # noqa: BLE001 -- the standing list unreadable: the box still says what merged
+            log.warning('deploys: needs %s: %s', name, e)
+            needs, done_lately = [], []
+        asked = {(n['repo'], n['branch']) for n in needs if n['kind'] == 'branch'}
+        soon = [c for c in soon if (c['repo'], c['branch']) not in asked]   # asked for already: listed as a need
         mine = all_asks.get(name) or []
         boxes.append({
             'name': name, 'about': server.get('about') or '', 'page': srv.page_url(name),
             'deploy': {k: v for k, v in last.items() if k in ('at', 'at_ts', 'by', 'commit', 'commits', 'note')},
             'running': {repo: (where or {}).get(name) for repo, where in runs.items() if (where or {}).get(name)},
             'owed': waiting, 'pinned': holds, 'asks': mine, 'coming': soon,
+            'needs': needs, 'cleared': done_lately,
+            'standing': [n for n in needs if n['kind'] != 'branch' or n['state'] == 'merged'],
+            'waiting_merge': [n for n in needs if n['kind'] == 'branch' and n['state'] != 'merged'],
+            'asked': [n for n in needs if n['kind'] == 'reason' or (n['kind'] == 'branch' and n['state'] == 'merged'
+                                                                    and (n['repo'], n['branch']) not in
+                                                                    {(m['repo'], m['branch']) for m in waiting})],
             'held': sorted({f"{w['repo']}:{w['branch']}" for ask in mine for w in ask['held']}),
-            'ready': bool(waiting),
+            'ready': bool(waiting) or deploy_needs.ready(needs),
         })
+        boxes[-1]['asked_n'] = len(boxes[-1]['asked']) + len(boxes[-1]['waiting_merge'])
     # A box that is owed something first: that is what anyone opening this came to see. Within each half,
     # servers.py's order, so the page doesn't shuffle under a reader.
-    boxes.sort(key=lambda b: not (b['owed'] or any(p['behind'] for p in b['pinned'])))
+    boxes.sort(key=lambda b: not (b['ready'] or any(p['behind'] for p in b['pinned'])))
     found = {'boxes': boxes, 'owed': sum(len(b['owed']) for b in boxes),
              'ready': sum(1 for b in boxes if b['ready']), 'asks': sum(len(b['asks']) for b in boxes),
-             'coming': sum(len(b['coming']) for b in boxes)}
+             'coming': sum(len(b['coming']) for b in boxes),
+             'standing': {b['name']: [n['branch'] and f"{n['repo']}:{n['branch']}" or n['reason'][:120] or n['commit'][:12]
+                          for n in b['standing']] for b in boxes}}
     cache.set(KEY, found, KEEP)
     return found
 

@@ -1,0 +1,16 @@
+{# A business card or a flyer, by the phone's camera or from a photo taken before; read in private the moment it's picked. The form around it is multipart and posts to whirly:front. The types are named, not image/*, so an iPhone hands over its photo as a JPEG. #}
+<label class="scan" for="card" title="Take a photo of a business card or a flyer; it's read in private, and the photo isn't kept">📷 Scan a card</label>
+<input type="file" id="card" name="card" accept="image/*" capture="environment" hidden>
+<label class="scan" for="card-photo" title="A photo of a card you already took; it's read in private, and the photo isn't kept">🖼️ Use a photo</label>
+<input type="file" id="card-photo" name="card" accept="image/jpeg,image/png,image/webp" hidden>
+<script>
+['card', 'card-photo'].forEach(id => {
+  const input = document.getElementById(id), label = document.querySelector('label[for="' + id + '"]'), words = label.textContent;
+  const reading = on => {
+    label.textContent = on ? 'Reading the card…' : words;
+    input.form.querySelectorAll('label.scan').forEach(l => l.classList.toggle('reading', on));
+  };
+  input.addEventListener('change', () => { if (input.files.length) { reading(true); input.form.submit(); } });
+  window.addEventListener('pageshow', e => { if (e.persisted) { input.value = ''; reading(false); } });
+});
+</script>

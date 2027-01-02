@@ -64,7 +64,7 @@ class RenderHtmlTest(TestCase):
                    'ul': set(), 'ol': set(), 'li': set(), 'h4': set(), 'table': set(), 'thead': set(),
                    'tbody': set(), 'tr': set(), 'th': set(), 'td': set(),
                    'a': {'href', 'class', 'target', 'rel', 'data-yarn', 'data-who', 'data-mood', 'data-reveal', 'data-full',
-                         'data-original', 'data-kept', 'data-still'},
+                         'data-original', 'data-kept', 'data-still', 'data-insta'},
                    'span': {'class', 'data-who'},
                    'img': {'src', 'alt', 'loading'},
                    'video': {'controls', 'preload', 'playsinline', 'src', 'poster', 'data-hls', 'data-src'},
@@ -87,7 +87,7 @@ class RenderHtmlTest(TestCase):
                                                 r'(/fit/(100|800))?$'
                                                 r'|/moods/[a-z0-9-]+/(#m-[0-9a-f-]{36})?$)', (source, out))
                     if name in ('data-hls', 'data-src'):  # the page plays it: delivery-kid's gateway, nothing else
-                        case.assertRegex(value, r'^https://ipfs\.delivery-kid\.cryptograss\.live/ipfs/[A-Za-z0-9]{46,64}'
+                        case.assertRegex(value, r'^https://ipfs\.delivery-kid\.pickipedia\.xyz/ipfs/[A-Za-z0-9]{46,64}'
                                                 r'(/master\.m3u8)?$', (source, out))
                     if name == 'data-still':  # the card shows it: a picture kept here, nothing else
                         case.assertRegex(value, r'^/moods/media/[0-9a-f]{64}\.(gif|jpg|png|webp)$', (source, out))
@@ -193,6 +193,18 @@ class RenderHtmlTest(TestCase):
         out = render_html('(at https://example.com/a). And https://example.com/b, ok')
         self.assertIn('<a href="https://example.com/a" target="_blank" rel="noopener">https://example.com/a</a>).', out)
         self.assertIn('<a href="https://example.com/b" target="_blank" rel="noopener">https://example.com/b</a>, ok', out)
+
+    def test_a_url_in_bold_or_struck_or_soft_links_without_the_marks(self):
+        # Skyler, #uploads-and-embeds, 15 Dec 2026: "both of those links are not working". They went to /**.
+        out = render_html("it's live at **https://delivery-kid.pickipedia.xyz/**\n"
+                          'was ~~https://old.test/a~~, see *https://x.test/b*. And **https://x.test/c**.')
+        self.assertIn('<strong><a href="https://delivery-kid.pickipedia.xyz/" target="_blank" rel="noopener">'
+                      'https://delivery-kid.pickipedia.xyz/</a></strong>', out)
+        self.assertIn('<del><a href="https://old.test/a" target="_blank" rel="noopener">https://old.test/a</a></del>', out)
+        self.assertIn('<em><a href="https://x.test/b" target="_blank" rel="noopener">https://x.test/b</a></em>.', out)
+        self.assertIn('<strong><a href="https://x.test/c" target="_blank" rel="noopener">https://x.test/c</a></strong>.', out)
+        self.assertNotIn('*"', out)
+        self.assertNotIn('~"', out)
 
     def test_inline_code_is_literal(self):
         out = render_html('write `**bold**` and `x = [[x]]` and `https://a.b` literally')
@@ -399,6 +411,47 @@ class YarnClipTest(TestCase):
         for attack in (f'https://www.yarn.co/yarn-clip/{self.CLIP}"onmouseover="alert(1)',
                        f'https://www.yarn.co/yarn-clip/{self.CLIP}?x=" data-yarn="javascript:alert(1)'):
             RenderHtmlTest.assertSafe(self, render_html(attack), attack)
+
+
+class InstagramTest(TestCase):
+    """A pasted Instagram post or reel becomes a card; pressed, the page puts Instagram's embed in its place
+    (Justin, 1 Dec). Nothing is asked of Instagram until then."""
+
+    def test_posts_and_reels_however_they_are_copied(self):
+        from conversations.services.mood_view import instagram_post
+        for url, post in (('https://www.instagram.com/reel/DgajH3MR9S2/?utm_source=ig_web_copy_link&evlk=NTc4MTIwNjQ2YQ==',
+                           'reel/DgajH3MR9S2'),
+                          ('https://instagram.com/reels/DgajH3MR9S2', 'reel/DgajH3MR9S2'),
+                          ('https://www.instagram.com/mistercam/reel/DgajH3MR9S2/', 'reel/DgajH3MR9S2'),
+                          ('https://www.instagram.com/p/C1a2b3c4d5E/', 'p/C1a2b3c4d5E'),
+                          ('https://www.instagram.com/tv/C1a2b3c4d5E', 'tv/C1a2b3c4d5E')):
+            self.assertEqual(instagram_post(url), post, url)
+        for url in ('http://www.instagram.com/reel/DgajH3MR9S2/', 'https://www.instagram.com/mistercam/',
+                    'https://instagram.com.evil.example/reel/DgajH3MR9S2/', 'https://www.instagram.com/reel/DgajH3MR9S2/embed/',
+                    'https://www.instagram.com/stories/mistercam/123/'):
+            self.assertIsNone(instagram_post(url), url)
+
+    def test_shown_as_a_card_that_still_links_to_instagram(self):
+        out = render_html('This shit is hilarious: https://www.instagram.com/reel/DgajH3MR9S2/?utm_source=ig_web_copy_link')
+        self.assertIn('<a class="insta" href="https://www.instagram.com/reel/DgajH3MR9S2/?utm_source=ig_web_copy_link" '
+                      'data-insta="reel/DgajH3MR9S2" target="_blank" rel="noopener">▶ Instagram reel</a>', out)
+        self.assertNotIn('<iframe', out)  # the page makes the embed, and only when asked
+
+    def test_no_preview_card_is_fetched_for_it(self):
+        from conversations.services.mood_view import plain_links
+        self.assertEqual(plain_links('https://www.instagram.com/reel/DgajH3MR9S2/'), [])
+
+    def test_nothing_can_ride_along_into_the_card(self):
+        for attack in ('https://www.instagram.com/reel/DgajH3MR9S2/"onmouseover="alert(1)',
+                       'https://www.instagram.com/reel/DgajH3MR9S2/?x=" data-insta="javascript:alert(1)'):
+            RenderHtmlTest.assertSafe(self, render_html(attack), attack)
+
+    def test_the_page_embeds_it_when_pressed(self):
+        from django.test import Client
+        from django.test.utils import override_settings  # noqa: F401
+        html = Client().get('/moods/').content.decode()
+        self.assertIn("frame.src = `https://www.instagram.com/${a.dataset.insta}/embed/`;", html)
+        self.assertIn("const INSTA_POST = /^(p|reel|tv)\\/[A-Za-z0-9_-]{5,40}$/;", html)
 
 
 class LastSaidTest(TestCase):

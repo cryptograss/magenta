@@ -1,6 +1,6 @@
 """A Mood's to-do list: what its people have to do, kept on PickiPedia.
 
-Each Mood may have a page, Cryptograss:Moods/<slug>/todo, whose list is
+Each Mood may have a page, VersionControl:Todo/<slug>, whose list is
 YAML between <todo> tags -- on the wiki so anyone can edit it and see who
 changed what, and plain enough to write by hand. PickiPedia shows it as a
 checklist with real links (PickiPediaContent's <todo> tag); a list inside
@@ -27,12 +27,26 @@ conversation behind an item is one click from its row (Justin, 21 Nov, #at-a-gla
 TASK_MAX characters or fewer (120); a longer one is marked `long`, and what it says beyond its first clause
 belongs in `note`.
 
+**In short.** The list's first item may be its `brief`: what needs people here, in a few plain lines, and what can
+wait (Justin, #docs-tests-qa, 28 Dec 2026: the list was "at 45 and I don't know what almost any of them are"; it
+"needs like an always-updated executive summary"). It heads the list. An emergent or a person writes it; magenta
+says when the list has moved on from it (brief_state), on the page and to the emergents woken in the Mood.
+
+    - brief: |
+        **Justin, first:** merge [[...]] and redeploy hunter; the backups wait on it.
+        - Whenever you're at a big screen: nine pages to verify. Nothing breaks until then.
+      by: re
+      at: 26725435
+
 The page shows it beside the Mood
 (views_moods.api_mood_todo); agents keep it current -- their instructions
 point them to it (Cryptograss:Moods/Instructions) -- adding what they leave someone to do,
 and ticking off what's been done.
 
-A renamed Mood's list is found under its old name too, until it's moved.
+A renamed Mood's list is found under its old name too, until it's moved. So is a list still at its old title,
+Cryptograss:Moods/<slug>/todo: the lists moved into VersionControl beside the contemplations they serve (Justin,
+#ramp, 14-18 Dec 2026), one page at a time, and a list not moved yet is read where it is. A moved one's old title
+is a redirect, and a redirect is never read as the list.
 
 **Merges tick themselves.** An open item whose link is a candidate branch's page in the ramp,
 /ramp/<repo>/<branch>/, shows as done once githouse has merged that branch ('merged': true), or closed it
@@ -49,9 +63,11 @@ from django.core.cache import cache
 
 from .repos import same
 
-PAGE = 'Cryptograss:Moods/{slug}/todo'
+PAGE = 'VersionControl:Todo/{slug}'
+OLD_PAGE = 'Cryptograss:Moods/{slug}/todo'   # where every list was until 18 Dec 2026: read while one is still there
+_REDIRECT = re.compile(r'^\s*#REDIRECT\b', re.I)
 FOR = 60          # seconds a list is kept before PickiPedia is asked again
-MAX_ITEMS = 200
+MAX_ITEMS = 200   # of a long page: everything open, and what's done up to this many in all (parse)
 FIELDS = ('task', 'who', 'kind', 'link', 'note', 'said', 'done')
 _PRE = re.compile(r'<(todo|pre)>\s*\n?(.*?)\n?\s*</\1>', re.S | re.I)
 
@@ -64,8 +80,13 @@ def page_title(slug):
     return PAGE.format(slug=slug)
 
 
-def parse(text):
-    """The items in a page's text: [{'task', 'who': [...], 'kind', 'link', 'note', 'done'}]. Unreadable if not a list."""
+def titles(slug):
+    """Where a Mood's list may be, in the order asked: its page now, then its old one."""
+    return [PAGE.format(slug=slug), OLD_PAGE.format(slug=slug)]
+
+
+def _load(text):
+    """A page's list as YAML gives it. Unreadable if it isn't one."""
     import yaml
     match = _PRE.search(text or '')
     body = match.group(2) if match else (text or '')
@@ -79,8 +100,25 @@ def parse(text):
         return []
     if not isinstance(loaded, list):
         raise Unreadable('its YAML should be a list: each item starting "- task: ..."')
+    return loaded
+
+
+BRIEF_MAX = 1500
+
+
+def brief_in(text):
+    """The list's summary: {'text', 'by', 'at'}, or None if it has none."""
+    for raw in _load(text):
+        if isinstance(raw, dict) and str(raw.get('brief') or '').strip():
+            return {'text': str(raw['brief']).strip()[:BRIEF_MAX], 'by': str(raw.get('by') or '').strip()[:60],
+                    'at': str(raw.get('at') or '').strip()[:40]}
+    return None
+
+
+def parse(text):
+    """The items in a page's text: [{'task', 'who': [...], 'kind', 'link', 'note', 'done'}]. Unreadable if not a list."""
     items = []
-    for raw in loaded[:MAX_ITEMS]:
+    for raw in _load(text):
         if isinstance(raw, str):
             raw = {'task': raw}
         if not isinstance(raw, dict) or not str(raw.get('task') or '').strip():
@@ -96,7 +134,25 @@ def parse(text):
         priority = raw.get('priority')
         if isinstance(priority, int) and not isinstance(priority, bool) and 1 <= priority <= 5:
             items[-1]['priority'] = priority
-    return items
+    return _within(items)
+
+
+def _within(items, most=MAX_ITEMS):
+    """A long page cut to `most` items, in the page's order, and never by what's open: every open item is kept,
+    and the done ones fill what room is left. The cut used to be the page's first 200 whatever they were, and
+    #connectome's page reached 295 on 10 Dec 2026 with 20 open items past the line: on the page, on nobody's
+    list (found in the to-do party, #ramp)."""
+    if len(items) <= most:
+        return items
+    room = most - sum(1 for item in items if not item['done'])
+    kept = []
+    for item in items:
+        if item['done']:
+            if room <= 0:
+                continue
+            room -= 1
+        kept.append(item)
+    return kept
 
 
 def _raw(title, http):
@@ -111,8 +167,43 @@ def _raw(title, http):
     return response.text
 
 
+# --- the summary: whether the list has moved on from it ---------------------------------------------------
+BRIEF_KEY = 'todo:brief:{}'
+WANTS_BRIEF = 5   # items waiting on people before a list with no summary is said to want one
+
+
+def _item_key(item):
+    import hashlib
+    return hashlib.sha1(item['task'].encode()).hexdigest()[:16]
+
+
+def brief_state(slug, brief, items):
+    """The brief with what's changed since it was written: {'text', 'by', 'at', 'new': [headline], 'done': n}; with
+    no brief, None. What it was written for is what waited on people when its words were first read here, kept in
+    the cache: a cleared cache takes the list as it stands. Kept with it is what a wake says (brief_behind)."""
+    import hashlib
+    waiting = {_item_key(i): i.get('headline') or i['task'] for i in items if not i.get('done') and not i.get('own')}
+    key = BRIEF_KEY.format(slug)
+    if not brief:
+        cache.set(key, {'behind': {'missing': len(waiting)} if len(waiting) >= WANTS_BRIEF else None}, None)
+        return None
+    words = hashlib.sha1(f"{brief['text']} {brief['at']}".encode()).hexdigest()
+    kept = cache.get(key) or {}
+    covers = kept['covers'] if kept.get('words') == words else list(waiting)
+    new = [headline for k, headline in waiting.items() if k not in covers]
+    done = sum(1 for k in covers if k not in waiting)
+    cache.set(key, {'words': words, 'covers': covers, 'behind': {'new': len(new), 'done': done} if new or done else None}, None)
+    return {**brief, 'new': new, 'done': done}
+
+
+def brief_behind(slug):
+    """What a wake in this Mood says of its list's summary, as last read: {'missing': n} or {'new': n, 'done': n}, or
+    None when it's up to date. Never asks PickiPedia: the page's poll carries it."""
+    return (cache.get(BRIEF_KEY.format(slug)) or {}).get('behind')
+
+
 def for_mood(mood, http=None, by='', previous_items=None):
-    """{'page', 'edit', 'items', 'error'?}: the Mood's list (under its name now, or one it had), kept a minute."""
+    """{'page', 'edit', 'items', 'brief', 'error'?}: the Mood's list (under its name now, or one it had), kept a minute."""
     key = f'todo:{mood.slug}'
     found = cache.get(key)
     if found is not None:
@@ -124,22 +215,27 @@ def for_mood(mood, http=None, by='', previous_items=None):
     names = [mood.slug] + list(mood.aliases.values_list('slug', flat=True))
     title, text, error = page_title(mood.slug), None, ''
     try:
-        for slug in names:
-            text = _raw(page_title(slug), http)
+        for candidate in [t for slug in names for t in titles(slug)]:
+            text = _raw(candidate, http)
+            if text is not None and _REDIRECT.match(text):
+                text = None  # a moved list's old title: the list is where it points, asked for in its turn
             if text is not None:
-                title = page_title(slug)
+                title = candidate
                 break
     except Exception as e:  # noqa: BLE001 -- PickiPedia unreachable: say so, and ask again soon
         error = str(e) if isinstance(e, Unreadable) else "PickiPedia couldn't be reached"
-    items = []
+    items, brief = [], None
     if text is not None and not error:
         try:
-            items = parse(text)
+            items, brief = parse(text), brief_in(text)
         except Unreadable as e:
             error = str(e)
     items = with_merges(items, http)
-    from .todo_types import with_closes
+    from .todo_types import with_closes, with_own
     items = with_closes(mood.slug, items)  # typed; deploys and verifies done once finished (services/todo_types.py)
+    items = with_own(items)
+    if not error:  # a list that couldn't be read says nothing of its summary
+        brief = brief_state(mood.slug, brief, items)
     if text is not None and not error:
         from . import ticker
         ticker.note_todos(mood.slug, items, by=by, previous_items=previous_items)
@@ -149,7 +245,7 @@ def for_mood(mood, http=None, by='', previous_items=None):
                     and item.get('link'):
                 tick_later(title, item['link'])
     page = f"{pickipedia_url()}/wiki/{quote(title.replace(' ', '_'))}"
-    found = {'page': page, 'edit': f'{page}?action=edit', 'exists': text is not None, 'items': items,
+    found = {'page': page, 'edit': f'{page}?action=edit', 'exists': text is not None, 'items': items, 'brief': brief,
              **({'error': error} if error else {})}
     cache.set(key, found, 15 if error else FOR)
     return found
